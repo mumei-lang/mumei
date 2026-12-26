@@ -137,6 +137,53 @@ def test_link_closure_region_isolation(profile: str, isolation: str) -> None:
         )
 
 
+def test_link_closure_independent_units() -> None:
+    schema = json.loads((ROOT / "schema/native-link-closure.schema.json").read_text())
+    validator = jsonschema.Draft202012Validator(schema)
+    accepted = {
+        "schema_version": "mumei.native-link-closure/v1",
+        "profile": "mumei.native-independent-units/v1",
+        "build_id": "a" * 64,
+        "outcome": "accepted",
+        "module_verified": True,
+        "linked_verified": True,
+        "dependency_freshness": "checked",
+        "effect_closure": "checked",
+        "contract_coherence": "checked",
+        "runtime_region_isolation": "unchecked",
+        "loader_closure": "checked",
+        "reason": None,
+    }
+    validator.validate(accepted)
+    for key in ("contract_coherence", "loader_closure"):
+        for value in ("unchecked", "inconsistent"):
+            assert not validator.is_valid(dict(accepted, **{key: value}))
+    assert not validator.is_valid(dict(accepted, runtime_region_isolation="checked"))
+    assert not validator.is_valid(
+        {k: v for k, v in accepted.items() if k != "loader_closure"}
+    )
+
+    merged = dict(accepted, profile="mumei.native-multifile-no-external-effects/v1")
+    assert not validator.is_valid(merged)
+    del merged["loader_closure"]
+    assert not validator.is_valid(merged)
+    validator.validate(dict(merged, contract_coherence="unchecked"))
+
+    rejected = dict(
+        accepted,
+        outcome="rejected",
+        module_verified=False,
+        linked_verified=False,
+        effect_closure="unchecked",
+        contract_coherence="inconsistent",
+        loader_closure="unchecked",
+        reason="contract_incoherence",
+    )
+    validator.validate(rejected)
+    assert not validator.is_valid(dict(rejected, outcome="inconclusive"))
+    assert not validator.is_valid(dict(rejected, dependency_freshness="unchecked"))
+
+
 PROVIDER_SCHEMA = json.loads(
     (ROOT / "schema/native-link-provider-contract.schema.json").read_text()
 )

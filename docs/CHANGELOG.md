@@ -1,5 +1,11 @@
 ## Unreleased
 
+- **Link closure for independently built objects** (#2124):
+  `mumei native-bundle build-unit` and `link-units` produce per-module objects
+  with pinned interface records, and `accept-link` checks their type and
+  contract coherence and a static loader model under
+  `mumei.native-independent-units/v1`. Merged multifile reports and verifier
+  verdicts are unchanged.
 - **Wake debt accounting** (#2110): compiled programs can record channel and
   `task_group:any` wait events with `MUMEI_WAIT_TRACE`, and
   `wake_debt::reconcile_trace` accounts for each invocation. The model adds

@@ -7,6 +7,7 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
 pub mod link_closure;
+pub mod link_units;
 
 pub const SCHEMA: &str = "mumei.native-bundle/v2";
 pub const LEGACY_SCHEMA_V1: &str = "mumei.native-bundle/v1";
@@ -1290,6 +1291,19 @@ pub fn prepare_module_source(
     source: &str,
     admission: RefinedAdmission,
 ) -> Result<ModuleSourceParts, BundleError> {
+    prepare_module_source_with(source, admission, true)
+}
+
+/// A library link unit has no `main`; every other module gate still applies.
+pub fn prepare_unit_source(source: &str) -> Result<ModuleSourceParts, BundleError> {
+    prepare_module_source_with(source, RefinedAdmission::Reject, false)
+}
+
+fn prepare_module_source_with(
+    source: &str,
+    admission: RefinedAdmission,
+    require_main: bool,
+) -> Result<ModuleSourceParts, BundleError> {
     let mut contracts =
         semantic_contract::extract_pure_i64_module_contracts(source, SOURCE_LABEL, None, admission)
             .map_err(|_| BundleError("unsupported or invalid module source"))?;
@@ -1342,7 +1356,7 @@ pub fn prepare_module_source(
             _ => return Err(BundleError("non-atom declarations")),
         }
     }
-    if mains != 1 {
+    if mains > 1 || (require_main && mains == 0) {
         return Err(BundleError("profile requires exactly one main atom"));
     }
     let mut bindings = BTreeMap::new();
@@ -1460,6 +1474,19 @@ pub fn merge_import_closure(
     sources: &BTreeMap<String, String>,
     admission: RefinedAdmission,
 ) -> Result<(String, BTreeMap<String, Vec<String>>), BundleError> {
+    let (merged, graph) = merge_unit_closure(root_name, sources, admission)?;
+    if graph[root_name].is_empty() {
+        return Err(BundleError("expected at least one import"));
+    }
+    Ok((merged, graph))
+}
+
+/// `merge_import_closure` for a link unit, which may import nothing.
+pub fn merge_unit_closure(
+    root_name: &str,
+    sources: &BTreeMap<String, String>,
+    admission: RefinedAdmission,
+) -> Result<(String, BTreeMap<String, Vec<String>>), BundleError> {
     if !sources.contains_key(root_name) {
         return Err(BundleError("root source member not pinned"));
     }
@@ -1472,9 +1499,6 @@ pub fn merge_import_closure(
         parts: Vec::new(),
     };
     visit_member(root_name, sources, &mut state)?;
-    if state.graph[root_name].is_empty() {
-        return Err(BundleError("expected at least one import"));
-    }
     Ok((format!("{}\n", state.parts.join("\n")), state.graph))
 }
 
@@ -2199,6 +2223,22 @@ pub fn recheck_multifile_source_with_options(
         bounded_aggregates,
     )?;
     let solver = Solver::new(&context);
+    solve_module_obligations(&atoms, &solver)
+}
+
+/// The source recheck of [`recheck_multifile_source_with_options`] over an
+/// already merged import closure, for callers with no multifile record.
+pub fn recheck_merged_source(
+    merged: &str,
+    admission: RefinedAdmission,
+) -> Result<SourceRecheck, BundleError> {
+    let mut config = z3::Config::new();
+    config.set_timeout_msec(BuildSettings::default().solver_timeout_ms);
+    config.set_param_value("rlimit", &RECHECK_RESOURCE_LIMIT.to_string());
+    let context = z3::Context::new(&config);
+    let atoms = semantic_contract::encode_pure_i64_module_obligations(merged, &context, admission)
+        .map_err(|_| BundleError("source outside bounded module recheck profile"))?;
+    let solver = z3::Solver::new(&context);
     solve_module_obligations(&atoms, &solver)
 }
 

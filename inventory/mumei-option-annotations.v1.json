@@ -4556,6 +4556,112 @@
         "not_applicable_capabilities": []
       }
     },
+    "mumei.cli.native_bundle.build_unit": {
+      "capabilities": [
+        "native_bundle_build"
+      ],
+      "effect_facets": [
+        "artifact_output.path_selection",
+        "execution_behavior.verification_execution",
+        "execution_behavior.compilation"
+      ],
+      "evidence_identity_roles": [
+        "artifact_shape",
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "builds one independently compiled scalar-i64 module with a pinned interface record",
+        "applicable_capabilities": [
+          "native_bundle_build"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.native_bundle.build_unit.output": {
+      "capabilities": [
+        "native_bundle_build"
+      ],
+      "effect_facets": [
+        "artifact_output.path_selection",
+        "execution_behavior.filesystem_write"
+      ],
+      "evidence_identity_roles": [
+        "artifact_shape",
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "native_bundle_build"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.native_bundle.link_units": {
+      "capabilities": [
+        "native_bundle_build"
+      ],
+      "effect_facets": [
+        "artifact_output.path_selection",
+        "execution_behavior.compilation"
+      ],
+      "evidence_identity_roles": [
+        "artifact_shape",
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "links pinned independently built units without judging coherence",
+        "applicable_capabilities": [
+          "native_bundle_build"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.native_bundle.link_units.unit": {
+      "capabilities": [
+        "native_bundle_build"
+      ],
+      "effect_facets": [
+        "artifact_output.path_selection",
+        "execution_behavior.filesystem_read"
+      ],
+      "evidence_identity_roles": [
+        "artifact_shape",
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "pinned unit directory supplying one object to the link",
+        "applicable_capabilities": [
+          "native_bundle_build"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.native_bundle.link_units.output": {
+      "capabilities": [
+        "native_bundle_build"
+      ],
+      "effect_facets": [
+        "artifact_output.path_selection",
+        "execution_behavior.filesystem_write"
+      ],
+      "evidence_identity_roles": [
+        "artifact_shape",
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "native_bundle_build"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
     "mumei.cli.native_bundle.accept_link": {
       "capabilities": [
         "native_bundle_recheck"
@@ -4570,7 +4676,7 @@
       ],
       "applicability": {
         "state": "applicable",
-        "condition": "opt-in bounded link closure on a pinned multifile bundle with optional trusted provider contract",
+        "condition": "opt-in bounded link closure on a pinned multifile or linked-unit bundle; the optional trusted provider contract applies to multifile bundles only",
         "applicable_capabilities": [
           "native_bundle_recheck"
         ],

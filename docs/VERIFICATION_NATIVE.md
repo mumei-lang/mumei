@@ -3779,8 +3779,56 @@ disallows writable static storage (including BSS, thread-local storage and commo
 symbols) unless explicitly permitted. Policy names are matched exactly as stored
 in the object, including any leading underscores. This does not check runtime
 memory accesses. Without a policy, isolation remains `unchecked`.
-Type/contract coherence across independently built modules is always
-`unchecked`.
+Merged multifile bundles have no separately built link edges, so their
+`contract_coherence` stays `unchecked`.
+
+#### Independently built units
+
+```sh
+mumei native-bundle build-unit helper.mm -o units/helper
+mumei native-bundle build-unit app.mm -o units/app
+mumei native-bundle link-units --unit units/app --unit units/helper -o out
+mumei native-bundle accept-link --expected-build-id <trusted-id> out app.mm
+```
+
+`build-unit` verifies only the atoms the module defines, assumes imported atoms
+by contract, and emits one object. `native-unit.json`
+(`mumei.native-link-unit/v1`) pins the source digest, the interface (parameter
+names and types, return type, `requires` and `ensures`, with a digest) of every
+export and of every symbol the object leaves undefined, and the LLVM IR, object
+and toolchain digests. `link-units` links the objects and pins the unit record
+digests, link arguments and executable in `native-unit-link.json`
+(`mumei.native-unit-link/v1`), whose SHA-256 is the build ID. It does not judge
+coherence.
+
+`accept-link` reports these bundles under `mumei.native-independent-units/v1`:
+
+- The unit set must be exactly the current import closure of the source, and
+  each pinned source digest must match (`stale_dependency`).
+- Each import must equal the interface its exporter pins. A missing export,
+  different types or a different contract are `missing_link_export`,
+  `interface_type_mismatch` and `contract_incoherence`. Subsumption is not
+  attempted: rebuild the importer after changing a contract.
+- Each unit is rebuilt, and therefore re-verified, from the current sources.
+  The record and object must match byte for byte (`unit_not_reproduced`), and
+  relinking must reproduce the executable (`link_not_reproduced`).
+- The merged import closure is rechecked under wrapping `i64` semantics and
+  against the linked LLVM definitions, as for a multifile bundle.
+- `loader_closure` models static binding only: every undefined symbol binds to
+  one strong definition (`duplicate_definition`, `unprovided_effect`), the
+  object's undefined symbols are its pinned imports (`undeclared_import`), and
+  there is a `main` (`entry_point_violation`). Weak, common, ifunc, TLS and
+  constructor or destructor sections are `unsupported_loader_feature`.
+- Object and translation correspondence is required for every unit. A unit with
+  no function in the machine-code comparison subset is `inconclusive`, even
+  where the merged bundle of the same sources is accepted.
+
+The system loader, C runtime startup, linker and C library are assumed, not
+checked; shared libraries, `dlopen`, LTO and objects not produced by
+`build-unit` are outside the profile. Units are limited to scalar `i64` atoms
+without effects, resources, generics, `async`, `consume` or `ref` parameters,
+all in one directory, and take no provider contract. Code that needs a runtime
+symbol, such as a `while` loop, is refused by `build-unit`.
 
 ### Object-route acceptance descriptor contract and Common Evidence projection
 

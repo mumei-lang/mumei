@@ -165,13 +165,34 @@ pub fn compile_atoms_to_binary_ll(
     extern_blocks: &[ExternBlock],
     output_ll_path: &Path,
 ) -> MumeiResult<()> {
+    compile_atoms_to_ll(hir_atoms, module_env, extern_blocks, output_ll_path, true)
+}
+
+/// Compile one independently built link unit. Callees registered in
+/// `module_env` but absent from `hir_atoms` stay undefined symbols. The C
+/// `main` wrapper is emitted only by the unit that owns `atom main`.
+pub fn compile_atoms_to_unit_ll(
+    hir_atoms: &[HirAtom],
+    module_env: &ModuleEnv,
+    output_ll_path: &Path,
+) -> MumeiResult<()> {
+    compile_atoms_to_ll(hir_atoms, module_env, &[], output_ll_path, false)
+}
+
+fn compile_atoms_to_ll(
+    hir_atoms: &[HirAtom],
+    module_env: &ModuleEnv,
+    extern_blocks: &[ExternBlock],
+    output_ll_path: &Path,
+    require_main: bool,
+) -> MumeiResult<()> {
     let context = Context::create();
     let merged_module = context.create_module("mumei_merged");
 
     // Check that a "main" atom exists and takes no parameters
     let main_atom = hir_atoms.iter().find(|h| h.signature.name == "main");
     match main_atom {
-        None => {
+        None if require_main => {
             return Err(MumeiError::codegen(
                 "No `atom main()` found. A main atom is required for binary compilation."
                     .to_string(),
@@ -220,49 +241,51 @@ pub fn compile_atoms_to_binary_ll(
         }
     }
 
-    // Generate C-compatible main wrapper
-    let i32_type = context.i32_type();
-    let ptr_type = context.ptr_type(inkwell::AddressSpace::default());
+    if main_atom.is_some() {
+        // Generate C-compatible main wrapper
+        let i32_type = context.i32_type();
+        let ptr_type = context.ptr_type(inkwell::AddressSpace::default());
 
-    // C standard requires main to return int (i32)
-    let c_main_fn_type = i32_type.fn_type(&[i32_type.into(), ptr_type.into()], false);
-    let real_main = merged_module.add_function("main", c_main_fn_type, None);
-    let entry = context.append_basic_block(real_main, "entry");
-    let builder = context.create_builder();
-    builder.position_at_end(entry);
+        // C standard requires main to return int (i32)
+        let c_main_fn_type = i32_type.fn_type(&[i32_type.into(), ptr_type.into()], false);
+        let real_main = merged_module.add_function("main", c_main_fn_type, None);
+        let entry = context.append_basic_block(real_main, "entry");
+        let builder = context.create_builder();
+        builder.position_at_end(entry);
 
-    let user_main = merged_module
-        .get_function("__mumei_user_main")
-        .ok_or_else(|| {
-            MumeiError::codegen("Internal error: __mumei_user_main not found".to_string())
-        })?;
-    let call_result = builder
-        .build_call(user_main, &[], "result")
-        .map_err(|e| MumeiError::codegen(format!("Failed to build call to main: {}", e)))?;
+        let user_main = merged_module
+            .get_function("__mumei_user_main")
+            .ok_or_else(|| {
+                MumeiError::codegen("Internal error: __mumei_user_main not found".to_string())
+            })?;
+        let call_result = builder
+            .build_call(user_main, &[], "result")
+            .map_err(|e| MumeiError::codegen(format!("Failed to build call to main: {}", e)))?;
 
-    let result = call_result
-        .try_as_basic_value()
-        .left()
-        .ok_or_else(|| MumeiError::codegen("main() must return a value".to_string()))?;
+        let result = call_result
+            .try_as_basic_value()
+            .left()
+            .ok_or_else(|| MumeiError::codegen("main() must return a value".to_string()))?;
 
-    // Convert result to i32 for C-compatible process exit code.
-    // Handle both integer and float return types from __mumei_user_main.
-    let exit_code = if result.is_int_value() {
+        // Convert result to i32 for C-compatible process exit code.
+        // Handle both integer and float return types from __mumei_user_main.
+        let exit_code = if result.is_int_value() {
+            builder
+                .build_int_truncate(result.into_int_value(), i32_type, "exit_code")
+                .map_err(|e| MumeiError::codegen(format!("Failed to build truncate: {}", e)))?
+        } else if result.is_float_value() {
+            builder
+                .build_float_to_signed_int(result.into_float_value(), i32_type, "exit_code")
+                .map_err(|e| MumeiError::codegen(format!("Failed to build float to int: {}", e)))?
+        } else {
+            return Err(MumeiError::codegen(
+                "main() must return an integer or float type for binary compilation".to_string(),
+            ));
+        };
         builder
-            .build_int_truncate(result.into_int_value(), i32_type, "exit_code")
-            .map_err(|e| MumeiError::codegen(format!("Failed to build truncate: {}", e)))?
-    } else if result.is_float_value() {
-        builder
-            .build_float_to_signed_int(result.into_float_value(), i32_type, "exit_code")
-            .map_err(|e| MumeiError::codegen(format!("Failed to build float to int: {}", e)))?
-    } else {
-        return Err(MumeiError::codegen(
-            "main() must return an integer or float type for binary compilation".to_string(),
-        ));
-    };
-    builder
-        .build_return(Some(&exit_code))
-        .map_err(|e| MumeiError::codegen(format!("Failed to build return: {}", e)))?;
+            .build_return(Some(&exit_code))
+            .map_err(|e| MumeiError::codegen(format!("Failed to build return: {}", e)))?;
+    }
 
     merged_module
         .print_to_file(output_ll_path)

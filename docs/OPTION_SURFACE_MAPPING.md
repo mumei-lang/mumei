@@ -9,9 +9,9 @@ This is static producer-local mapping, not runtime effective configuration evide
 
 | Surface kind | Count |
 |---|---:|
-| `cli_command` | 80 |
-| `cli_option` | 305 |
-| `cli_positional` | 90 |
+| `cli_command` | 82 |
+| `cli_option` | 308 |
+| `cli_positional` | 91 |
 | `config_key` | 25 |
 | `environment_variable` | 56 |
 | `mcp_parameter` | 29 |
@@ -109,7 +109,12 @@ This is static producer-local mapping, not runtime effective configuration evide
 | `mumei.cli.native_bundle.accept_object.producer_key_id` | `--producer-key-id` | `integration_injection.provenance_metadata` | producer key identifier is recorded in the acceptance evidence envelope |
 | `mumei.cli.native_bundle.accept_object.produced_at` | `--produced-at` | `integration_injection.provenance_metadata` | producer timestamp is recorded in the acceptance evidence envelope |
 | `mumei.cli.native_bundle.accept_object.signature_output` | `--signature-output` | `artifact_output.evidence_emission`, `execution_behavior.filesystem_write` | writes the detached producer-signature evidence envelope to the selected path |
-| `mumei.cli.native_bundle.accept_link` | `mumei native-bundle accept-link` | `trust_admission.native_evidence_acceptance`, `execution_behavior.verification_execution` | opt-in bounded link closure on a pinned multifile bundle with optional trusted provider contract |
+| `mumei.cli.native_bundle.build_unit` | `mumei native-bundle build-unit` | `artifact_output.path_selection`, `execution_behavior.verification_execution`, `execution_behavior.compilation` | builds one independently compiled scalar-i64 module with a pinned interface record |
+| `mumei.cli.native_bundle.build_unit.output` | `--output` | `artifact_output.path_selection`, `execution_behavior.filesystem_write` | applies whenever the owning capability executes |
+| `mumei.cli.native_bundle.link_units` | `mumei native-bundle link-units` | `artifact_output.path_selection`, `execution_behavior.compilation` | links pinned independently built units without judging coherence |
+| `mumei.cli.native_bundle.link_units.unit` | `--unit` | `artifact_output.path_selection`, `execution_behavior.filesystem_read` | pinned unit directory supplying one object to the link |
+| `mumei.cli.native_bundle.link_units.output` | `--output` | `artifact_output.path_selection`, `execution_behavior.filesystem_write` | applies whenever the owning capability executes |
+| `mumei.cli.native_bundle.accept_link` | `mumei native-bundle accept-link` | `trust_admission.native_evidence_acceptance`, `execution_behavior.verification_execution` | opt-in bounded link closure on a pinned multifile or linked-unit bundle; the optional trusted provider contract applies to multifile bundles only |
 | `mumei.cli.native_bundle.accept_link.provider_contract` | `--provider-contract` | `trust_admission.native_evidence_acceptance` | explicit caller trust in host and runtime providers with optional static region isolation policy |
 | `mumei.cli.native_bundle.recheck_evidence.expected_build_id` | `--expected-build-id` | `trust_admission.signature_pinning` | consumer-supplied artifact identity pin, not evidence by itself |
 | `mumei.cli.native_bundle.recheck_evidence.enable_bounded_aggregates` | `--enable-bounded-aggregates` | `completeness_bound.bounded_aggregates_profile` | applicable only to native-bundle lanes evaluating the bounded aggregate profile, including chain-coverage; not unrelated verify/build lanes |

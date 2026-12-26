@@ -8,6 +8,7 @@ use std::{fmt, marker::PhantomData};
 pub const SCHEMA: &str = "mumei.native-link-closure/v1";
 pub const PROFILE: &str = "mumei.native-multifile-no-external-effects/v1";
 pub const PROFILE_PROVIDED_EFFECTS: &str = "mumei.native-multifile-provided-effects/v1";
+pub const PROFILE_INDEPENDENT_UNITS: &str = "mumei.native-independent-units/v1";
 pub const PROVIDER_CONTRACT_SCHEMA: &str = "mumei.native-link-provider-contract/v1";
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -202,6 +203,9 @@ pub struct LinkClosureReport<'a> {
     pub effect_closure: LinkCheck,
     pub contract_coherence: LinkCheck,
     pub runtime_region_isolation: LinkCheck,
+    /// Reported only for independently built units.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub loader_closure: Option<LinkCheck>,
     pub reason: Option<String>,
 }
 
@@ -218,6 +222,7 @@ impl<'a> LinkClosureReport<'a> {
             effect_closure: LinkCheck::Unchecked,
             contract_coherence: LinkCheck::Unchecked,
             runtime_region_isolation: LinkCheck::Unchecked,
+            loader_closure: None,
             reason: None,
         }
     }

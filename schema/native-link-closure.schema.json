@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://mumei-lang.org/schema/native-link-closure.schema.json",
   "title": "Mumei Native Link Closure Report v1",
-  "description": "Opt-in report for a pinned multifile native bundle emitted by native-bundle accept-link. This report is not a certificate, evidence of authenticity, or a claim about system libraries, the loader or runtime behavior.",
+  "description": "Opt-in report for a pinned multifile or linked-unit native bundle emitted by native-bundle accept-link. This report is not a certificate, evidence of authenticity, or a claim about system libraries, the loader or runtime behavior.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -21,13 +21,13 @@
   "properties": {
     "schema_version": { "const": "mumei.native-link-closure/v1" },
     "profile": {
-      "enum": ["mumei.native-multifile-no-external-effects/v1", "mumei.native-multifile-provided-effects/v1"]
+      "enum": ["mumei.native-multifile-no-external-effects/v1", "mumei.native-multifile-provided-effects/v1", "mumei.native-independent-units/v1"]
     },
     "build_id": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
     "outcome": { "enum": ["accepted", "rejected", "inconclusive"] },
     "module_verified": {
       "type": "boolean",
-      "description": "The existing bounded source postcondition recheck succeeded on the merged module. False means no such result was established; it is not necessarily a refutation."
+      "description": "The existing bounded source postcondition recheck succeeded on the merged module, or on every independently built unit. False means no such result was established; it is not necessarily a refutation."
     },
     "linked_verified": {
       "type": "boolean",
@@ -42,15 +42,19 @@
       "description": "The default profile admits no external requirements. The provided-effects profile checks declared effects, resources, runtime identity and undefined object symbols against the supplied provider contract; generated stubs are not providers."
     },
     "contract_coherence": {
-      "const": "unchecked",
-      "description": "Separate link-level type and contract coherence is not checked by this profile."
+      "$ref": "#/$defs/check",
+      "description": "Independently built units only: every import edge pins the exact interface and contract its exporter pins, and both reproduce from the current sources. Merged-module profiles have no link edges and report unchecked."
     },
     "runtime_region_isolation": {
       "$ref": "#/$defs/check",
       "description": "Static sections, symbols and text relocations of the reproduced object were checked against the caller's region policy, if supplied."
     },
+    "loader_closure": {
+      "$ref": "#/$defs/check",
+      "description": "Independently built units only: each imported symbol binds to one strong definition at static link time and no unit carries loader-run code. The system loader and C runtime startup are assumed, not checked."
+    },
     "reason": {
-      "description": "Null on acceptance; otherwise a failure reason. Closure mismatches use stale_dependency, unprovided_effect and region_isolation_violation.",
+      "description": "Null on acceptance; otherwise a failure reason. Closure mismatches use stale_dependency, unprovided_effect and region_isolation_violation; independently built units add missing_link_export, interface_type_mismatch, contract_incoherence, duplicate_definition, entry_point_violation, undeclared_import, unsupported_loader_feature, unit_not_reproduced and link_not_reproduced.",
       "type": ["string", "null"]
     }
   },
@@ -106,6 +110,32 @@
         }
       },
       "then": { "properties": { "runtime_region_isolation": { "const": "inconsistent" } } }
+    },
+    {
+      "if": { "properties": { "profile": { "const": "mumei.native-independent-units/v1" } } },
+      "then": {
+        "required": ["loader_closure"],
+        "properties": { "runtime_region_isolation": { "const": "unchecked" } },
+        "if": { "properties": { "outcome": { "const": "accepted" } } },
+        "then": {
+          "properties": {
+            "contract_coherence": { "const": "checked" },
+            "loader_closure": { "const": "checked" }
+          }
+        }
+      },
+      "else": {
+        "not": { "required": ["loader_closure"] },
+        "properties": { "contract_coherence": { "const": "unchecked" } }
+      }
+    },
+    {
+      "if": { "required": ["contract_coherence"], "properties": { "contract_coherence": { "const": "inconsistent" } } },
+      "then": { "properties": { "outcome": { "const": "rejected" }, "dependency_freshness": { "const": "checked" } } }
+    },
+    {
+      "if": { "required": ["loader_closure"], "properties": { "loader_closure": { "const": "inconsistent" } } },
+      "then": { "properties": { "outcome": { "const": "rejected" }, "dependency_freshness": { "const": "checked" } } }
     }
   ],
   "if": { "properties": { "outcome": { "const": "accepted" } } },
