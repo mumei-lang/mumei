@@ -8850,6 +8850,22 @@ fn call_ref_expr_to_z3<'a>(
     }
     vc.reject_quantifier_dependent_call("call", &arg_vals)?;
     if let Some((callee_var_name, param)) = callback {
+        if let Some(resources) = &param.fn_contract_resources {
+            let held = vc.held_resources.borrow();
+            for held_name in held.keys() {
+                for resource in resources {
+                    let lower_priority = vc.module_env.get_resource(held_name);
+                    let higher_priority = vc.module_env.get_resource(resource);
+                    if !matches!((lower_priority, higher_priority),
+                        (Some(held), Some(acquired)) if held.priority < acquired.priority)
+                    {
+                        return Err(MumeiError::verification(format!(
+                            "Callback resource hierarchy violation: '{callee_var_name}' may acquire '{resource}' while '{held_name}' is held"
+                        )));
+                    }
+                }
+            }
+        }
         check_function_param_call_domains(
             vc,
             solver_opt,

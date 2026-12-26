@@ -2,10 +2,11 @@ use super::{caller_requires_obligation, contract_view, ContractView, ModuleEnv};
 use crate::parser::ast::{MatchArm, Param, Pattern};
 use crate::parser::lexer::Lexer;
 use crate::parser::token::Token;
-use crate::parser::{parse_expression_checked, Atom, Expr, Op, Stmt};
+use crate::parser::{parse_atom_body, parse_expression_checked, Atom, Expr, Op, Stmt};
+use crate::resolver::collect_acquired_resource_names_stmt;
 use serde::Serialize;
 use serde_json::{json, Value};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -457,6 +458,8 @@ struct Contract {
     requires: Clause,
     ensures: Clause,
     effects: Option<Vec<String>>,
+    resolved_effects: Vec<String>,
+    resources: Vec<String>,
     ownership: Vec<&'static str>,
     termination: Option<String>,
     termination_status: &'static str,
@@ -520,37 +523,98 @@ fn query_expr(
     output: Option<&str>,
     slot: &impl Fn(&str) -> Option<usize>,
 ) -> Option<Value> {
-    if let Expr::Variable(name) = expr {
-        return match name.as_str() {
+    fn variable(
+        name: &str,
+        ty: &str,
+        inputs: &[String],
+        output: Option<&str>,
+        slot: &impl Fn(&str) -> Option<usize>,
+    ) -> Option<Value> {
+        if name == "result" && output.is_some() {
+            return (output == Some(ty)).then(|| json!(["result"]));
+        }
+        let index = slot(name)?;
+        (inputs.get(index)?.as_str() == ty).then(|| json!(["arg", index]))
+    }
+
+    fn int_expr(
+        expr: &Expr,
+        inputs: &[String],
+        output: Option<&str>,
+        slot: &impl Fn(&str) -> Option<usize>,
+    ) -> Option<Value> {
+        let recurse = |expr| int_expr(expr, inputs, output, slot);
+        match expr {
+            Expr::Paren(inner) => recurse(inner),
+            Expr::Number(n) => Some(json!(["i64", n.to_string()])),
+            Expr::Variable(name) => variable(name, "i64", inputs, output, slot),
+            Expr::BinaryOp(left, op, right) => {
+                let op = match op {
+                    Op::Add => "add",
+                    Op::Sub => "sub",
+                    Op::Mul => "mul",
+                    _ => return None,
+                };
+                Some(json!(["int", op, recurse(left)?, recurse(right)?]))
+            }
+            _ => None,
+        }
+    }
+
+    let boolean = |expr: &Expr| query_expr(expr, inputs, output, slot);
+    match expr {
+        Expr::Paren(inner) => boolean(inner),
+        Expr::Variable(name) => match name.as_str() {
             "true" => Some(json!(["bool", true])),
             "false" => Some(json!(["bool", false])),
-            _ => None,
-        };
-    }
-    let Expr::BinaryOp(left, op, right) = expr else {
-        return None;
-    };
-    let op = match op {
-        Op::Eq => "eq",
-        Op::Neq => "ne",
-        Op::Lt => "lt",
-        Op::Le => "le",
-        Op::Gt => "gt",
-        Op::Ge => "ge",
-        _ => return None,
-    };
-    let operand = |expr: &Expr| match expr {
-        Expr::Number(n) => Some(json!(["i64", n.to_string()])),
-        Expr::Variable(name) if name == "result" && output == Some("i64") => {
-            Some(json!(["result"]))
+            _ => variable(name, "bool", inputs, output, slot),
+        },
+        // The parser desugars unary ! to this conditional.
+        Expr::IfThenElse {
+            cond,
+            then_branch,
+            else_branch,
+        } if matches!(then_branch.as_ref(), Stmt::Expr(Expr::Variable(name), _) if name == "false")
+            && matches!(else_branch.as_ref(), Stmt::Expr(Expr::Variable(name), _) if name == "true") =>
+        {
+            Some(json!(["not", boolean(cond)?]))
         }
-        Expr::Variable(name) => {
-            let index = slot(name)?;
-            (inputs.get(index)?.as_str() == "i64").then(|| json!(["arg", index]))
+        Expr::BinaryOp(left, op, right) => {
+            let connective = match op {
+                Op::And => Some("and"),
+                Op::Or => Some("or"),
+                Op::Implies => Some("implies"),
+                _ => None,
+            };
+            if let Some(connective) = connective {
+                return Some(json!([connective, boolean(left)?, boolean(right)?]));
+            }
+            let comparison = match op {
+                Op::Eq | Op::Neq => {
+                    if let (Some(left), Some(right)) = (boolean(left), boolean(right)) {
+                        return Some(json!([
+                            if *op == Op::Eq { "bool_eq" } else { "bool_ne" },
+                            left,
+                            right
+                        ]));
+                    }
+                    if *op == Op::Eq {
+                        "eq"
+                    } else {
+                        "ne"
+                    }
+                }
+                Op::Lt => "lt",
+                Op::Le => "le",
+                Op::Gt => "gt",
+                Op::Ge => "ge",
+                _ => return None,
+            };
+            let int = |expr| int_expr(expr, inputs, output, slot);
+            Some(json!(["int", comparison, int(left)?, int(right)?]))
         }
         _ => None,
-    };
-    Some(json!(["int", op, operand(left)?, operand(right)?]))
+    }
 }
 
 fn callback_slot(name: &str) -> Option<usize> {
@@ -572,13 +636,19 @@ fn source_int_mode(atom: &Atom, env: &ModuleEnv) -> bool {
         && !super::fragment::atom_requires_bitvector_semantics_in_module(atom, env)
 }
 
+fn resolved_effects(env: &ModuleEnv, effects: &[String]) -> Vec<String> {
+    let mut leaves: Vec<_> = env.resolve_leaf_effects(effects).into_iter().collect();
+    leaves.sort_unstable();
+    leaves
+}
+
 fn expected_contract(
     owner: &Atom,
     index: usize,
     param: &Param,
     env: &ModuleEnv,
 ) -> Option<Contract> {
-    if param.fn_contract_requires.is_none() && param.fn_contract_ensures.is_none() {
+    if !param.has_callback_contract() {
         return None;
     }
     let ty = param.type_ref.as_ref().filter(|ty| ty.is_fn_type())?;
@@ -606,13 +676,45 @@ fn expected_contract(
         requires: clause(&param.fn_contract_requires, None),
         ensures: clause(&param.fn_contract_ensures, Some(output.as_str())),
         effects: ty.effect_set.clone(),
+        resolved_effects: resolved_effects(env, ty.effect_set.as_deref().unwrap_or_default()),
+        resources: param.fn_contract_resources.clone().unwrap_or_default(),
+        // Indirect MIR/LLVM calls do not carry the borrow/consume ABI.
         ownership: vec!["value"; inputs.len()],
-        termination: None,
-        termination_status: "not_declared",
+        termination: param.fn_contract_termination.clone(),
+        termination_status: if param.fn_contract_termination.is_some() {
+            "declared_total"
+        } else {
+            "not_declared"
+        },
         cancellation: "not_declared",
         inputs,
         output,
     })
+}
+
+pub(crate) fn reachable_resources(atom: &Atom, env: &ModuleEnv) -> BTreeSet<String> {
+    let mut resources = BTreeSet::new();
+    let mut visited = HashSet::new();
+    let mut pending = vec![atom];
+    while let Some(callee) = pending.pop() {
+        if !visited.insert(callee.name.as_str()) {
+            continue;
+        }
+        resources.extend(callee.resources.iter().cloned());
+        let body = parse_atom_body(callee);
+        collect_acquired_resource_names_stmt(&body, &mut resources);
+        let direct = super::support::recursion::collect_call_edges_stmt(&body);
+        pending.extend(
+            direct
+                .into_iter()
+                .chain(ref_call_targets(env, callee, &body))
+                .filter_map(|name| {
+                    env.get_atom(&name)
+                        .or_else(|| env.get_atom(&name.replace('.', "::")))
+                }),
+        );
+    }
+    resources
 }
 
 fn actual_contract(atom: &Atom, env: &ModuleEnv) -> Contract {
@@ -647,13 +749,14 @@ fn actual_contract(atom: &Atom, env: &ModuleEnv) -> Contract {
         )
     };
     let tokens = Lexer::new(&atom.body_expr).tokenize();
-    let termination_status = if atom.decreases.is_some() {
-        "declared_measure"
-    } else if tokens
+    // The atom-level recursion measure is not evidence that a loop terminates.
+    let termination_status = if tokens
         .iter()
         .any(|token| matches!(token.token, Token::While | Token::For))
     {
         "unsupported_loop"
+    } else if atom.decreases.is_some() {
+        "declared_measure"
     } else {
         "not_declared"
     };
@@ -671,17 +774,19 @@ fn actual_contract(atom: &Atom, env: &ModuleEnv) -> Contract {
                     | Token::Recv
             )
         });
+    let effects: Vec<_> = atom
+        .effects
+        .iter()
+        .map(|effect| effect.name.clone())
+        .collect();
     Contract {
         owner: atom.name.clone(),
         parameter: None,
         requires: clause(Atom::DECLARED_REQUIRES, &atom.requires, requires),
         ensures: clause(Atom::DECLARED_ENSURES, &atom.ensures, ensures),
-        effects: Some(
-            atom.effects
-                .iter()
-                .map(|effect| effect.name.clone())
-                .collect(),
-        ),
+        resolved_effects: resolved_effects(env, &effects),
+        effects: Some(effects),
+        resources: reachable_resources(atom, env).into_iter().collect(),
         ownership: atom
             .params
             .iter()
@@ -715,45 +820,74 @@ fn mismatch(
     actual: &Contract,
     atom: &Atom,
 ) -> Option<&'static str> {
-    // Do not treat a component that has no representation in the callback type as a guarantee.
     if actual.inputs != expected.inputs || actual.output != expected.output {
         Some("signature mismatch")
     } else if actual.ownership != expected.ownership {
         Some("ownership mismatch")
-    } else if actual.termination_status != "not_declared" {
+    } else if expected.termination_status == "not_declared"
+        && actual.termination_status != "not_declared"
+    {
         Some("termination component has no callback type representation")
+    } else if actual.termination_status == "unsupported_loop" {
+        Some("callback termination: total does not support loops")
+    // Cancellation is not modeled in Z3, even when the callback promises totality.
     } else if actual.cancellation == "unsupported" {
         Some("cancellation/concurrency has no callback type representation")
-    } else if !atom.resources.is_empty()
-        || !atom.effect_pre.is_empty()
-        || !atom.effect_post.is_empty()
-        || atom
-            .effects
-            .iter()
-            .any(|effect| effect.negated || !effect.params.is_empty())
+    } else if actual
+        .resources
+        .iter()
+        .any(|resource| !expected.resources.contains(resource))
+    {
+        Some("resource set is not contained in the callback contract")
+    } else if atom
+        .effects
+        .iter()
+        .any(|effect| effect.negated || !effect.params.is_empty())
     {
         Some("resource or qualified effect has no callback type representation")
+    // MIR erases the dynamic callee to __indirect_call, so temporal analysis
+    // cannot enforce a callback's pre-state or apply its post-state.
+    } else if !atom.effect_pre.is_empty() || !atom.effect_post.is_empty() {
+        Some("non-flat effect has no callback type representation")
     } else {
-        let allowed = expected.effects.as_deref().unwrap_or_default();
-        let effects = actual.effects.as_deref().unwrap_or_default();
-        // The inspection reader can compare flat sets without reconstructing effect definitions.
-        for name in allowed.iter().chain(effects) {
-            let Some(def) = env.effects.get(name).or_else(|| env.effect_defs.get(name)) else {
+        for contract in [expected, actual] {
+            let effects = contract.effects.as_deref().unwrap_or_default();
+            for name in env.resolve_effect_set(effects) {
+                for name in std::iter::once(name.clone()).chain(env.get_effect_ancestors(&name)) {
+                    let Some(def) = env
+                        .effects
+                        .get(&name)
+                        .or_else(|| env.effect_defs.get(&name))
+                    else {
+                        return Some("unresolved effect");
+                    };
+                    if !def.states.is_empty()
+                        || def.initial_state.is_some()
+                        || !def.transitions.is_empty()
+                        || !def.params.is_empty()
+                        || def.constraint.is_some()
+                        || def.refinement.is_some()
+                    {
+                        return Some("non-flat effect has no callback type representation");
+                    }
+                }
+            }
+            if effects.iter().any(|name| {
+                env.resolve_leaf_effects(std::slice::from_ref(name))
+                    .is_empty()
+            }) {
                 return Some("unresolved effect");
-            };
-            if !def.includes.is_empty()
-                || !def.parent.is_empty()
-                || !def.states.is_empty()
-                || def.initial_state.is_some()
-                || !def.transitions.is_empty()
-                || !def.params.is_empty()
-                || def.constraint.is_some()
-                || def.refinement.is_some()
-            {
-                return Some("non-flat effect has no callback type representation");
             }
         }
-        (!effects.iter().all(|effect| allowed.contains(effect)))
+        actual
+            .resolved_effects
+            .iter()
+            .any(|leaf| {
+                !expected
+                    .resolved_effects
+                    .iter()
+                    .any(|allowed| leaf == allowed || env.is_subeffect(leaf, allowed))
+            })
             .then_some("effect set is not contained in the callback type")
     }
 }
@@ -835,6 +969,106 @@ pub(crate) fn inspect(env: &ModuleEnv, atom: &Atom, body: &Stmt) -> Vec<Transfer
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reachable_resources_deduplicates_acquisitions_across_a_cycle() {
+        let items = crate::parser::parse_module_checked(
+            "atom first(x: i64) -> i64 resources: [Db]; body: second(x);\n\
+             atom second(x: i64) -> i64 body: { acquire Db { first(x) } };",
+        )
+        .unwrap();
+        let mut env = ModuleEnv::new();
+        for item in items {
+            if let crate::parser::Item::Atom(atom) = item {
+                env.register_atom(&atom);
+            }
+        }
+        assert_eq!(
+            reachable_resources(env.get_atom("first").unwrap(), &env),
+            BTreeSet::from(["Db".to_string()])
+        );
+    }
+
+    #[test]
+    fn query_lowers_typed_boolean_and_integer_forms() {
+        let types = ["bool".to_string(), "i64".to_string()];
+        let arg = json!(["arg", 0]);
+        let int = json!(["arg", 1]);
+        let zero = json!(["i64", "0"]);
+        let compound = json!([
+            "implies",
+            ["and", arg, ["not", arg]],
+            [
+                "or",
+                ["bool_eq", ["result"], ["bool", false]],
+                ["bool_ne", arg, ["bool", true]]
+            ]
+        ]);
+        let arithmetic = json!([
+            "int",
+            "mul",
+            ["int", "add", int, ["i64", "1"]],
+            ["int", "sub", ["i64", "2"], int]
+        ]);
+        for (source, output, expected) in [
+            ("((x))", None, arg),
+            (
+                "(x && !x) => ((result == false) || (x != true))",
+                Some("bool"),
+                compound,
+            ),
+            (
+                "(y + 1) * (2 - y) == result",
+                Some("i64"),
+                json!(["int", "eq", arithmetic, ["result"]]),
+            ),
+            ("y != 0", None, json!(["int", "ne", int, zero])),
+            ("y < 0", None, json!(["int", "lt", int, zero])),
+            ("y <= 0", None, json!(["int", "le", int, zero])),
+            ("y > 0", None, json!(["int", "gt", int, zero])),
+            ("y >= 0", None, json!(["int", "ge", int, zero])),
+        ] {
+            let expr = parse_expression_checked(source).unwrap();
+            assert_eq!(
+                query_expr(&expr, &types, output, &callback_slot),
+                Some(expected),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn query_keeps_unsupported_clauses_distinct_from_default() {
+        let types = ["i64".to_string(), "bool".to_string(), "[i64]".to_string()];
+        for source in [
+            "x / 2 == 0",
+            "x % 2 == 0",
+            "helper(x) == 0",
+            "arg2[0] == 0",
+            "forall(i, 0, 1, i >= 0)",
+            "x == y",
+            "x && y",
+            "arg3 == 0",
+        ] {
+            let clause = Clause::new(
+                Some(source.to_string()),
+                "annotation",
+                &types,
+                None,
+                callback_slot,
+                true,
+            );
+            assert_eq!(clause.origin, "annotation", "{source}");
+            assert_eq!(clause.query_status, "unsupported_expression", "{source}");
+            assert!(
+                clause.query.is_none() && clause.query_id.is_none(),
+                "{source}"
+            );
+        }
+        let default = Clause::new(None, "default", &types, None, callback_slot, true);
+        assert_eq!(default.query, Some(json!(["bool", true])));
+        assert!(default.query_id.is_some());
+    }
 
     #[test]
     fn clause_marks_unparsable_source() {

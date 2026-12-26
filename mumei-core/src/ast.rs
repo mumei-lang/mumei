@@ -795,6 +795,8 @@ impl Monomorphizer {
                         consume: p.consume,
                         fn_contract_requires: p.fn_contract_requires.clone(),
                         fn_contract_ensures: p.fn_contract_ensures.clone(),
+                        fn_contract_resources: p.fn_contract_resources.clone(),
+                        fn_contract_termination: p.fn_contract_termination.clone(),
                     }
                 } else {
                     p.clone()

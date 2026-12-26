@@ -709,6 +709,8 @@ fn callback_contracts_unchanged(baseline: &Atom, candidate: &Atom) -> bool {
                     == normalize_optional_contract(candidate.fn_contract_requires.as_deref())
                     && normalize_optional_contract(baseline.fn_contract_ensures.as_deref())
                         == normalize_optional_contract(candidate.fn_contract_ensures.as_deref())
+                    && baseline.fn_contract_resources == candidate.fn_contract_resources
+                    && baseline.fn_contract_termination == candidate.fn_contract_termination
             })
 }
 
@@ -723,6 +725,12 @@ fn callback_contract_difference(baseline: &Atom, candidate: &Atom) -> Option<&'s
             != normalize_optional_contract(candidate.fn_contract_ensures.as_deref())
         {
             return Some("callback contract differs: fn_contract_ensures");
+        }
+        if baseline.fn_contract_resources != candidate.fn_contract_resources {
+            return Some("callback contract differs: fn_contract_resources");
+        }
+        if baseline.fn_contract_termination != candidate.fn_contract_termination {
+            return Some("callback contract differs: fn_contract_termination");
         }
     }
     None

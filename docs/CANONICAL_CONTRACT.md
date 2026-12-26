@@ -85,13 +85,20 @@ termination or cancellation guarantee. An unresolved value is not treated as
 having a default contract.
 
 The verifier checks this metadata before importing callee facts. This profile
-supports by-value inputs and flat, unconstrained effects. Non-default ownership,
-termination measures, and direct concurrency constructs cannot be erased by
-passing them through the callback type. This check does not infer transitive
-termination, cancellation, or resource behavior.
+supports by-value inputs and unconstrained effects, including hierarchies.
+`contract(f): resources: [Db];` permits callbacks to declare `Db` only if the
+receiving atom also declares it. An omitted resource allowance is empty.
+The target's resource set includes declarations and acquisitions in its own
+body and in reachable direct calls and statically resolved indirect calls.
+`termination: total` permits targets with atom-level termination measures;
+it does not make loop termination or transitive termination available as a
+proof fact. Borrowing, consumption, stateful and qualified effects, and
+concurrency remain fail-closed. This check does not infer transitive
+termination or cancellation.
 
-Boolean literals and comparisons over `i64` slots in integer semantics carry
-a query and a query ID. The slot is stable across renaming, and the origin
+In integer semantics, Boolean slots and connectives, and integer comparisons
+with addition, subtraction, and multiplication, can carry a query and a
+query ID. Slots are stable across renaming, and the origin
 distinguishes an omitted clause from an explicit `true`. `query_status` records
 whether the clause was lowered, excluded by non-integer semantics, rejected by
 checked parsing (`parse_error`), or parsed but outside the inspection query
@@ -103,7 +110,12 @@ in bitvector semantics they retain `not_int_semantics`.
 
 New rows use the `mumei.higher-order-contract/v2` schema. Baseline validation
 continues to accept legacy v1 rows with the previous clause keys, and validates
-the v2 `query_status`/query consistency. A `parse_error` clause makes the
+the v2 `query_status`/query consistency. New v2 rows also record the callback
+resource allowance or the target's reachable `resources`, along with sorted,
+deduplicated `resolved_effects` on each contract.
+The latter expand `includes`; parent subeffect relationships are used during
+containment checking but do not replace leaf names in the report. Older v2
+rows without either field remain readable. A `parse_error` clause makes the
 transfer `unresolved` with reason `contract clause does not parse`. Other
 unsupported inspection expressions do not replace solver checking:
 `metadata_coherent` is not a solver verdict, verification still checks both

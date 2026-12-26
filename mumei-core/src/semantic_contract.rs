@@ -1325,6 +1325,15 @@ fn admit_pure_i64_atoms(
             Item::Atom(atom) if !atom.type_params.is_empty() => {
                 return Err(SemanticContractError::Unsupported("generic atoms"));
             }
+            Item::Atom(atom)
+                if atom.params.iter().any(|param| {
+                    param.fn_contract_resources.is_some() || param.fn_contract_termination.is_some()
+                }) =>
+            {
+                return Err(SemanticContractError::Unsupported(
+                    "callback resource or termination contract outside profile",
+                ));
+            }
             Item::EnumDef(edef) if !edef.type_params.is_empty() => {
                 return Err(SemanticContractError::Unsupported("generic enums"));
             }
