@@ -22,15 +22,123 @@ pub const TRACE_SCHEMA: &str = "mumei.effect-trace/v1";
 pub const REPORT_SCHEMA: &str = "mumei.effect-trace-check/v1";
 pub const LINE_READ_DOMAIN: &str = "single_file_line_read.v1";
 pub const LINE_READ_OPERATION: &str = "read_all_lines";
+pub const LINE_WRITE_DOMAIN: &str = "single_file_line_write.v1";
+pub const LINE_WRITE_OPERATION: &str = "write_all_lines";
 pub const MAX_INPUT_BYTES: usize = 65_536;
 pub const FINITE_OBSERVATION_BOUNDARY: &str = "finite runtime observation only: checked means this trace satisfies the declared narrow profile, not that all executions satisfy it deductively; profile-external behavior, OS/filesystem semantics, runtime capture completeness, loader behavior and producer authenticity remain outside the check unless separately evidenced";
 pub const PROOF_RELATIONSHIP: &str = "finite_runtime_observation_not_deductive_proof";
 
 const REQUEST_KIND: &str = "file_line_read_request";
 const RESPONSE_KIND: &str = "file_line_read_response";
+const WRITE_REQUEST_KIND: &str = "file_line_write_request";
+const WRITE_RESPONSE_KIND: &str = "file_line_write_response";
 const INTERNAL_KIND: &str = "internal_state_transition";
 const EFFECT: &str = "file_line_read";
+const WRITE_EFFECT: &str = "file_line_write";
 const INTERNAL_EFFECT: &str = "internal";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EffectFamily {
+    LineRead,
+    LineWrite,
+}
+
+impl EffectFamily {
+    fn from_profile(profile: &TraceProfile) -> Result<Self, TraceInputError> {
+        let family = match (profile.effect_domain.as_str(), profile.operation.as_str()) {
+            (LINE_READ_DOMAIN, LINE_READ_OPERATION) => Self::LineRead,
+            (LINE_WRITE_DOMAIN, LINE_WRITE_OPERATION) => Self::LineWrite,
+            _ => return Err(TraceInputError::InvalidValue),
+        };
+        let (request, response, _) = family.event_kinds();
+        let (wrong_invariant, wrong_postcondition) = match family {
+            Self::LineRead => (
+                AlwaysInvariant::NoRequestAfterPartialWrite,
+                TerminalPostcondition::AllWritesCommitted,
+            ),
+            Self::LineWrite => (
+                AlwaysInvariant::NoRequestAfterEof,
+                TerminalPostcondition::EofObserved,
+            ),
+        };
+        if profile.event_vocabulary.request != request
+            || profile.event_vocabulary.response != response
+            || profile.event_vocabulary.internal != INTERNAL_KIND
+            || profile.always_invariants.contains(&wrong_invariant)
+            || profile
+                .terminal_postconditions
+                .contains(&wrong_postcondition)
+        {
+            return Err(TraceInputError::InvalidValue);
+        }
+        Ok(family)
+    }
+
+    fn event_kinds(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Self::LineRead => (REQUEST_KIND, RESPONSE_KIND, EFFECT),
+            Self::LineWrite => (WRITE_REQUEST_KIND, WRITE_RESPONSE_KIND, WRITE_EFFECT),
+        }
+    }
+
+    fn valid_request_arguments(self, value: &Value) -> bool {
+        value.as_object().is_some_and(|arguments| {
+            arguments
+                .get("path")
+                .and_then(Value::as_str)
+                .is_some_and(non_empty)
+                && match self {
+                    Self::LineRead => arguments.len() == 1,
+                    Self::LineWrite => {
+                        arguments.len() == 2 && arguments.get("line").is_some_and(Value::is_string)
+                    }
+                }
+        })
+    }
+
+    fn response_kind(self, value: &Value) -> Option<ObservedEffectKind> {
+        let result = value.as_object()?;
+        let status = result.get("status")?.as_str()?;
+        let has_string = |key| {
+            result
+                .get(key)
+                .and_then(Value::as_str)
+                .is_some_and(non_empty)
+        };
+        let has_bytes = || {
+            result
+                .get("bytes_written")
+                .and_then(Value::as_u64)
+                .is_some()
+        };
+        match (self, status) {
+            // A successful read response is not evidence of an external state change.
+            (Self::LineRead, "ok")
+                if result.len() == 2 && result.get("line").is_some_and(Value::is_string) =>
+            {
+                Some(ObservedEffectKind::Commit)
+            }
+            (Self::LineRead, "eof") if result.len() == 1 => Some(ObservedEffectKind::Commit),
+            (Self::LineWrite, "committed") if result.len() == 2 && has_bytes() => {
+                Some(ObservedEffectKind::StateCommit)
+            }
+            (Self::LineWrite, "partial")
+                if result.len() == 3 && has_bytes() && has_string("error") =>
+            {
+                Some(ObservedEffectKind::PartialCommit)
+            }
+            (Self::LineWrite, "resource_exhausted")
+                if result.len() == 3 && has_string("resource") && has_string("error") =>
+            {
+                Some(ObservedEffectKind::ResourceExhausted)
+            }
+            (_, "error") if result.len() == 2 && has_string("error") => {
+                Some(ObservedEffectKind::ErrorResponse)
+            }
+            _ => None,
+        }
+    }
+}
 
 fn required_nullable_string<'de, D: Deserializer<'de>>(
     deserializer: D,
@@ -55,6 +163,7 @@ pub enum AlwaysInvariant {
     ResponseRequiresRequest,
     AtMostOneResponsePerRequest,
     NoRequestAfterEof,
+    NoRequestAfterPartialWrite,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -63,6 +172,7 @@ pub enum TerminalPostcondition {
     NormalTermination,
     EofObserved,
     NoUnresolvedRequests,
+    AllWritesCommitted,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -128,10 +238,13 @@ pub struct TraceProfile {
     pub profile_id: String,
     pub effect_domain: String,
     pub operation: String,
+    #[serde(deserialize_with = "world::deserialize_object")]
     pub event_vocabulary: EventVocabulary,
     pub always_invariants: Vec<AlwaysInvariant>,
     pub terminal_postconditions: Vec<TerminalPostcondition>,
+    #[serde(deserialize_with = "world::deserialize_object")]
     pub assumptions: ProfileAssumptions,
+    #[serde(deserialize_with = "world::deserialize_object")]
     pub consumer_recheck: ConsumerRecheck,
     pub boundary: String,
     #[serde(
@@ -199,7 +312,7 @@ pub struct TraceFailure {
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
-#[serde(deny_unknown_fields)]
+#[serde(remote = "Self", deny_unknown_fields)]
 pub struct TraceCheckReport {
     pub schema_version: String,
     pub profile_id: String,
@@ -207,9 +320,10 @@ pub struct TraceCheckReport {
     pub status: TraceStatus,
     pub runtime_observation_present: bool,
     pub proof_relationship: String,
-    pub total_event_count: usize,
-    pub observable_event_count: usize,
-    pub internal_event_count: usize,
+    pub total_event_count: u64,
+    pub observable_event_count: u64,
+    pub internal_event_count: u64,
+    #[serde(deserialize_with = "world::deserialize_objects")]
     pub failures: Vec<TraceFailure>,
     pub boundary: String,
     #[serde(
@@ -218,6 +332,37 @@ pub struct TraceCheckReport {
         skip_serializing_if = "Option::is_none"
     )]
     pub world: Option<WorldObservation>,
+}
+
+#[derive(Deserialize)]
+#[serde(transparent)]
+struct ReportWire(#[serde(with = "TraceCheckReport")] TraceCheckReport);
+
+impl Serialize for TraceCheckReport {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        Self::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for TraceCheckReport {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let ReportWire(report) = world::deserialize_object(deserializer)?;
+        if report.schema_version != REPORT_SCHEMA
+            || report.boundary != FINITE_OBSERVATION_BOUNDARY
+            || report.proof_relationship != PROOF_RELATIONSHIP
+            || report.profile_id.is_empty()
+            || report.trace_id.is_empty()
+            || report
+                .failures
+                .iter()
+                .any(|failure| failure.kind.is_empty())
+        {
+            return Err(serde::de::Error::custom(
+                "invalid effect trace report field value",
+            ));
+        }
+        Ok(report)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -258,19 +403,12 @@ fn unique_strings(values: impl IntoIterator<Item = String>) -> bool {
 
 fn validate_profile(profile: &TraceProfile) -> Result<(), TraceInputError> {
     if profile.schema_version != PROFILE_SCHEMA
-        || profile.effect_domain != LINE_READ_DOMAIN
-        || profile.operation != LINE_READ_OPERATION
         || !non_empty(&profile.profile_id)
         || profile.boundary != FINITE_OBSERVATION_BOUNDARY
     {
         return Err(TraceInputError::InvalidValue);
     }
-    if profile.event_vocabulary.request != REQUEST_KIND
-        || profile.event_vocabulary.response != RESPONSE_KIND
-        || profile.event_vocabulary.internal != INTERNAL_KIND
-    {
-        return Err(TraceInputError::InvalidValue);
-    }
+    EffectFamily::from_profile(profile)?;
     let invariant_names: Vec<String> = profile
         .always_invariants
         .iter()
@@ -346,7 +484,7 @@ fn validate_trace(trace: &EffectTrace) -> Result<(), TraceInputError> {
 }
 
 pub fn decode_profile(bytes: &[u8]) -> Result<TraceProfile, TraceInputError> {
-    let profile: TraceProfile = decode(bytes)?;
+    let world::ObjectOnly(profile) = decode(bytes)?;
     validate_profile(&profile)?;
     Ok(profile)
 }
@@ -361,37 +499,6 @@ fn failure(kind: &str, detail: impl Into<String>) -> TraceFailure {
     TraceFailure {
         kind: kind.to_owned(),
         detail: detail.into(),
-    }
-}
-
-fn valid_request_arguments(value: &Value) -> bool {
-    value.as_object().is_some_and(|arguments| {
-        arguments.len() == 1
-            && arguments
-                .get("path")
-                .and_then(Value::as_str)
-                .is_some_and(non_empty)
-    })
-}
-
-fn valid_response_result(value: &Value) -> bool {
-    let Some(result) = value.as_object() else {
-        return false;
-    };
-    let Some(status) = result.get("status").and_then(Value::as_str) else {
-        return false;
-    };
-    match status {
-        "ok" => result.len() == 2 && result.get("line").and_then(Value::as_str).is_some(),
-        "eof" => result.len() == 1,
-        "error" => {
-            result.len() == 2
-                && result
-                    .get("error")
-                    .and_then(Value::as_str)
-                    .is_some_and(non_empty)
-        }
-        _ => false,
     }
 }
 
@@ -415,6 +522,7 @@ fn add_failure(failures: &mut Vec<TraceFailure>, kind: &'static str, detail: imp
 }
 
 fn request_response_failures(
+    family: EffectFamily,
     profile: &TraceProfile,
     trace: &EffectTrace,
 ) -> (Vec<TraceFailure>, Option<WorldObservation>) {
@@ -425,11 +533,14 @@ fn request_response_failures(
     let mut request_positions: BTreeMap<String, u64> = BTreeMap::new();
     let mut response_positions: BTreeMap<String, u64> = BTreeMap::new();
     let mut eof_sequence: Option<u64> = None;
+    let mut partial_write_sequence: Option<u64> = None;
+    let mut noncommitted_write_observed = false;
     let mut single_file_path: Option<&str> = None;
+    let (request_kind, response_kind, effect) = family.event_kinds();
     let declared_request_positions: BTreeMap<String, u64> = trace
         .events
         .iter()
-        .filter(|event| event.kind == REQUEST_KIND)
+        .filter(|event| event.kind == request_kind)
         .filter_map(|event| {
             event
                 .request_id
@@ -454,7 +565,7 @@ fn request_response_failures(
         last_sequence = Some(event.sequence);
 
         if event.visibility == Visibility::Internal {
-            if event.kind == REQUEST_KIND || event.kind == RESPONSE_KIND {
+            if event.kind == request_kind || event.kind == response_kind {
                 add_failure(
                     &mut failures,
                     "observability_mismatch",
@@ -486,7 +597,7 @@ fn request_response_failures(
             );
             continue;
         }
-        if event.effect != EFFECT || (event.kind != REQUEST_KIND && event.kind != RESPONSE_KIND) {
+        if event.effect != effect || (event.kind != request_kind && event.kind != response_kind) {
             add_failure(
                 &mut failures,
                 "unsupported_effect_event",
@@ -509,8 +620,8 @@ fn request_response_failures(
             );
             continue;
         };
-        if event.kind == REQUEST_KIND {
-            if !valid_request_arguments(&event.arguments) || !event.result.is_null() {
+        if event.kind == request_kind {
+            if !family.valid_request_arguments(&event.arguments) || !event.result.is_null() {
                 add_failure(
                     &mut failures,
                     "malformed_domain_event",
@@ -560,8 +671,21 @@ fn request_response_failures(
                     format!("request at sequence {} occurs after EOF", event.sequence),
                 );
             }
-        } else if event.kind == RESPONSE_KIND {
-            if !valid_response_result(&event.result) || !event.arguments.is_null() {
+            if has_invariant(profile, AlwaysInvariant::NoRequestAfterPartialWrite)
+                && partial_write_sequence.is_some_and(|partial| event.sequence > partial)
+            {
+                add_failure(
+                    &mut failures,
+                    "request_after_partial_write",
+                    format!(
+                        "request at sequence {} occurs after a partial write",
+                        event.sequence
+                    ),
+                );
+            }
+        } else if event.kind == response_kind {
+            let observed_kind = family.response_kind(&event.result);
+            if observed_kind.is_none() || !event.arguments.is_null() {
                 add_failure(
                     &mut failures,
                     "malformed_domain_event",
@@ -615,14 +739,24 @@ fn request_response_failures(
             } else if !has_invariant(profile, AlwaysInvariant::AtMostOneResponsePerRequest) {
                 response_positions.insert(request_id.to_owned(), event.sequence);
             }
-            if event.result.get("status").and_then(Value::as_str) == Some("eof") {
+            if family == EffectFamily::LineRead
+                && event.result.get("status").and_then(Value::as_str) == Some("eof")
+            {
                 eof_sequence.get_or_insert(event.sequence);
+            }
+            if family == EffectFamily::LineWrite {
+                noncommitted_write_observed |=
+                    observed_kind != Some(ObservedEffectKind::StateCommit);
+                if observed_kind == Some(ObservedEffectKind::PartialCommit) {
+                    partial_write_sequence.get_or_insert(event.sequence);
+                }
             }
         }
     }
 
     let world = profile.world.map(|parameters| {
         world::observe(
+            family,
             parameters,
             trace,
             &request_positions,
@@ -662,6 +796,21 @@ fn request_response_failures(
             "no EOF response observed before termination",
         );
     }
+    if terminal_evaluation_complete
+        && has_postcondition(profile, TerminalPostcondition::AllWritesCommitted)
+        && (noncommitted_write_observed
+            || request_positions.iter().any(|(id, request)| {
+                response_positions
+                    .get(id)
+                    .is_none_or(|response| response <= request)
+            }))
+    {
+        add_failure(
+            &mut failures,
+            "terminal_postcondition_violated",
+            "not every observed write received a committed response",
+        );
+    }
     (failures, world)
 }
 
@@ -671,7 +820,16 @@ fn runtime_observation_present(trace: &EffectTrace) -> bool {
 }
 
 pub fn check_trace(profile: &TraceProfile, trace: &EffectTrace) -> TraceCheckReport {
-    let (mut failures, world) = request_response_failures(profile, trace);
+    let (mut failures, world) = match EffectFamily::from_profile(profile) {
+        Ok(family) => request_response_failures(family, profile, trace),
+        Err(_) => (
+            vec![failure(
+                "unsupported_effect_event",
+                "profile uses an unsupported effect family or rules",
+            )],
+            None,
+        ),
+    };
 
     if !runtime_observation_present(trace) {
         failures.push(failure(
@@ -711,6 +869,7 @@ pub fn check_trace(profile: &TraceProfile, trace: &EffectTrace) -> TraceCheckRep
                 | "duplicate_request_id"
                 | "multiple_file_paths"
                 | "request_after_eof"
+                | "request_after_partial_write"
                 | "response_without_request"
                 | "response_before_request"
                 | "duplicate_response"
@@ -740,9 +899,9 @@ pub fn check_trace(profile: &TraceProfile, trace: &EffectTrace) -> TraceCheckRep
         status,
         runtime_observation_present: runtime_observation_present(trace),
         proof_relationship: PROOF_RELATIONSHIP.to_owned(),
-        total_event_count: trace.events.len(),
-        observable_event_count,
-        internal_event_count: trace.events.len() - observable_event_count,
+        total_event_count: trace.events.len() as u64,
+        observable_event_count: observable_event_count as u64,
+        internal_event_count: (trace.events.len() - observable_event_count) as u64,
         failures,
         boundary: FINITE_OBSERVATION_BOUNDARY.to_owned(),
         world,

@@ -199,7 +199,7 @@ def test_world_report_separates_event_projection_and_response_coverage() -> None
     )
     known_ids = {premise["id"] for premise in ledger["premises"]}
     premise_schema = REPORT_SCHEMA["properties"]["world"]["properties"]["environment_premise_ids"]
-    assert premise_schema["items"]["const"] in known_ids
+    assert set(premise_schema["items"]["enum"]) <= known_ids
     record["world"] = {
         "parameters": {
             "scheduler": "external_kill",
@@ -248,3 +248,118 @@ def test_boundary_document_names_out_of_scope_and_recheck() -> None:
         "finite_runtime_observation_not_deductive_proof",
     ]:
         assert phrase in doc
+
+
+@pytest.mark.parametrize(("profile_name", "trace_name"), [
+    ("ideal", "valid"), ("partial", "partial"),
+    ("exhaustion", "exhaustion"), ("kill", "kill"),
+])
+def test_write_profiles_and_traces_conform(profile_name: str, trace_name: str) -> None:
+    write_profile = json.loads((FIXTURE_DIR / f"world_write_{profile_name}_profile.json").read_text())
+    write_trace = json.loads((FIXTURE_DIR / f"world_write_{trace_name}_trace.json").read_text())
+    PROFILE_VALIDATOR.validate(write_profile)
+    TRACE_VALIDATOR.validate(write_trace)
+
+
+@pytest.mark.parametrize("path", [
+    "effect_domain", "operation", "event_vocabulary.request",
+    "event_vocabulary.response", "always_invariants", "terminal_postconditions",
+])
+def test_read_write_profile_fields_cannot_mix(path: str) -> None:
+    write_profile = json.loads((FIXTURE_DIR / "world_write_ideal_profile.json").read_text())
+    for base, other in [(PROFILE, write_profile), (write_profile, PROFILE)]:
+        mixed = deepcopy(base)
+        if "." in path:
+            parent, key = path.split(".")
+            mixed[parent][key] = other[parent][key]
+        else:
+            mixed[path] = other[path]
+        assert not PROFILE_VALIDATOR.is_valid(mixed)
+
+
+@pytest.mark.parametrize(("observation", "uncovered", "classification"), [
+    ("error_response", "error_response", "model_unsupported"),
+    ("partial_commit", "partial_write", "model_unsupported"),
+    ("resource_exhausted", "resource_exhausted", "model_unsupported"),
+    ("request", "no_response", "incomplete_execution"),
+    ("request", "aborted", "incomplete_execution"),
+])
+def test_write_world_report_vocabulary(
+    observation: str, uncovered: str, classification: str
+) -> None:
+    record = report()
+    record["world"] = {
+        "parameters": {
+            "scheduler": "external_kill" if uncovered == "aborted" else "uninterrupted",
+            "resources": "available",
+            "service_response": "success_only",
+        },
+        "environment_premise_ids": ["io.trace-capture-fidelity", "io.write-commit-observability"],
+        "projection_available": True,
+        "observed_effects": [{"sequence": 1, "kind": "state_commit"}, {"sequence": 4, "kind": observation}],
+        "uncovered_responses": [{
+            "request_sequence": 3, "kind": uncovered, "classification": classification,
+        }],
+        "terminal_postconditions_evaluated": False,
+    }
+    record["status"] = "unchecked"
+    REPORT_VALIDATOR.validate(record)
+    record["world"]["uncovered_responses"][0]["classification"] = (
+        "model_unsupported" if classification == "incomplete_execution" else "incomplete_execution"
+    )
+    assert not REPORT_VALIDATOR.is_valid(record)
+
+
+@pytest.mark.parametrize(("axis", "invalid"), [
+    ("scheduler", "sometimes_killed"),
+    ("resources", "exhausted"),
+    ("service_response", "partial_only"),
+])
+def test_new_world_enums_are_closed_in_profile_and_report(axis: str, invalid: str) -> None:
+    write_profile = json.loads((FIXTURE_DIR / "world_write_exhaustion_profile.json").read_text())
+    record = report()
+    record["world"] = {
+        "parameters": write_profile["world"],
+        "environment_premise_ids": [
+            "io.trace-capture-fidelity", "io.write-commit-observability",
+            "io.resource-exhaustion-reporting",
+        ],
+        "projection_available": True,
+        "observed_effects": [{"sequence": 4, "kind": "resource_exhausted"}],
+        "uncovered_responses": [],
+        "terminal_postconditions_evaluated": False,
+    }
+    PROFILE_VALIDATOR.validate(write_profile)
+    REPORT_VALIDATOR.validate(record)
+    write_profile["world"][axis] = invalid
+    assert not PROFILE_VALIDATOR.is_valid(write_profile)
+    assert not REPORT_VALIDATOR.is_valid(record)
+
+
+@pytest.mark.parametrize("path", [
+    "profile_id", "consumer_recheck.procedure", "consumer_recheck.reason",
+    "assumptions.os.0", "assumptions.runtime.0", "assumptions.loader.0",
+])
+def test_trimmed_metadata_matches_rust_profile_validation(path: str) -> None:
+    write_profile = json.loads((FIXTURE_DIR / "world_write_ideal_profile.json").read_text())
+    target = write_profile
+    parts = path.split(".")
+    for part in parts[:-1]:
+        target = target[part]
+    key = int(parts[-1]) if parts[-1].isdigit() else parts[-1]
+    for invalid in ["", "\u0085text", "text\n", "text\u3000"]:
+        target[key] = invalid
+        assert not PROFILE_VALIDATOR.is_valid(write_profile)
+    target[key] = "\ufefftext\ncontinued"
+    PROFILE_VALIDATOR.validate(write_profile)
+
+
+def test_report_envelope_has_closed_objects_and_unsigned_counts() -> None:
+    record = report()
+    for key in ["total_event_count", "observable_event_count", "internal_event_count"]:
+        for invalid in [-1, 2**64]:
+            assert not REPORT_VALIDATOR.is_valid({**record, key: invalid})
+        REPORT_VALIDATOR.validate({**record, key: 2**64 - 1})
+    assert not REPORT_VALIDATOR.is_valid(list(record.values()))
+    assert not REPORT_VALIDATOR.is_valid({**record, "failures": [["failure", "detail"]]})
+    assert not REPORT_VALIDATOR.is_valid({**record, "failures": [{"kind": "", "detail": ""}]})

@@ -5,6 +5,13 @@
   "description": "Closed schema-versioned narrow effect-event profile. Validation is representation checking only; it does not promote finite runtime observations to deductive proof or validate OS, runtime, loader, filesystem, network or producer behavior outside the declared profile.",
   "type": "object",
   "additionalProperties": false,
+  "$defs": {
+    "trimmed_nonempty": {
+      "$comment": "Uses the Rust Unicode whitespace set, not the host regex engine's whitespace class.",
+      "type": "string",
+      "pattern": "^[^\\u0009-\\u000D\\u0020\\u0085\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000](?:[\\s\\S]*[^\\u0009-\\u000D\\u0020\\u0085\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000])?(?![\\s\\S])"
+    }
+  },
   "required": [
     "schema_version",
     "profile_id",
@@ -22,15 +29,10 @@
       "const": "mumei.effect-trace-profile/v1"
     },
     "profile_id": {
-      "type": "string",
-      "minLength": 1
+      "$ref": "#/$defs/trimmed_nonempty"
     },
-    "effect_domain": {
-      "const": "single_file_line_read.v1"
-    },
-    "operation": {
-      "const": "read_all_lines"
-    },
+    "effect_domain": { "type": "string" },
+    "operation": { "type": "string" },
     "event_vocabulary": {
       "type": "object",
       "additionalProperties": false,
@@ -40,12 +42,8 @@
         "internal"
       ],
       "properties": {
-        "request": {
-          "const": "file_line_read_request"
-        },
-        "response": {
-          "const": "file_line_read_response"
-        },
+        "request": { "type": "string" },
+        "response": { "type": "string" },
         "internal": {
           "const": "internal_state_transition"
         }
@@ -53,26 +51,11 @@
     },
     "always_invariants": {
       "type": "array",
-      "uniqueItems": true,
-      "items": {
-        "enum": [
-          "request_precedes_response",
-          "response_requires_request",
-          "at_most_one_response_per_request",
-          "no_request_after_eof"
-        ]
-      }
+      "uniqueItems": true
     },
     "terminal_postconditions": {
       "type": "array",
-      "uniqueItems": true,
-      "items": {
-        "enum": [
-          "normal_termination",
-          "eof_observed",
-          "no_unresolved_requests"
-        ]
-      }
+      "uniqueItems": true
     },
     "assumptions": {
       "type": "object",
@@ -87,24 +70,21 @@
           "type": "array",
           "minItems": 1,
           "items": {
-            "type": "string",
-            "minLength": 1
+            "$ref": "#/$defs/trimmed_nonempty"
           }
         },
         "runtime": {
           "type": "array",
           "minItems": 1,
           "items": {
-            "type": "string",
-            "minLength": 1
+            "$ref": "#/$defs/trimmed_nonempty"
           }
         },
         "loader": {
           "type": "array",
           "minItems": 1,
           "items": {
-            "type": "string",
-            "minLength": 1
+            "$ref": "#/$defs/trimmed_nonempty"
           }
         }
       }
@@ -131,8 +111,7 @@
           ]
         },
         "reason": {
-          "type": "string",
-          "minLength": 1
+          "$ref": "#/$defs/trimmed_nonempty"
         }
       }
     },
@@ -142,14 +121,66 @@
       "required": ["scheduler", "resources", "service_response"],
       "properties": {
         "scheduler": { "enum": ["uninterrupted", "external_kill"] },
-        "resources": { "enum": ["available", "unspecified"] },
-        "service_response": { "enum": ["success_only", "success_or_error"] }
+        "resources": { "enum": ["available", "exhaustible", "unspecified"] },
+        "service_response": { "enum": ["success_only", "success_or_error", "success_error_or_partial"] }
       }
     },
     "boundary": {
       "const": "finite runtime observation only: checked means this trace satisfies the declared narrow profile, not that all executions satisfy it deductively; profile-external behavior, OS/filesystem semantics, runtime capture completeness, loader behavior and producer authenticity remain outside the check unless separately evidenced"
     }
   },
+  "oneOf": [
+    {
+      "properties": {
+        "effect_domain": { "const": "single_file_line_read.v1" },
+        "operation": { "const": "read_all_lines" },
+        "event_vocabulary": {
+          "properties": {
+            "request": { "const": "file_line_read_request" },
+            "response": { "const": "file_line_read_response" }
+          }
+        },
+        "always_invariants": {
+          "items": {
+            "enum": [
+              "request_precedes_response",
+              "response_requires_request",
+              "at_most_one_response_per_request",
+              "no_request_after_eof"
+            ]
+          }
+        },
+        "terminal_postconditions": {
+          "items": { "enum": ["normal_termination", "no_unresolved_requests", "eof_observed"] }
+        }
+      }
+    },
+    {
+      "properties": {
+        "effect_domain": { "const": "single_file_line_write.v1" },
+        "operation": { "const": "write_all_lines" },
+        "event_vocabulary": {
+          "properties": {
+            "request": { "const": "file_line_write_request" },
+            "response": { "const": "file_line_write_response" }
+          }
+        },
+        "always_invariants": {
+          "items": {
+            "enum": [
+              "request_precedes_response",
+              "response_requires_request",
+              "at_most_one_response_per_request",
+              "no_request_after_partial_write"
+            ]
+          }
+        },
+        "terminal_postconditions": {
+          "items": { "enum": ["normal_termination", "no_unresolved_requests", "all_writes_committed"] }
+        }
+      }
+    }
+  ],
   "allOf": [
     {
       "if": {
@@ -168,8 +199,7 @@
           "consumer_recheck": {
             "properties": {
               "procedure": {
-                "type": "string",
-                "minLength": 1
+                "$ref": "#/$defs/trimmed_nonempty"
               }
             }
           }
