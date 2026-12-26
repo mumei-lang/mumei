@@ -1,0 +1,182 @@
+use serde_json::Value;
+use std::collections::{BTreeSet, HashSet};
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+
+const STATUSES: [&str; 5] = [
+    "checked",
+    "assumed",
+    "unchecked",
+    "unsupported",
+    "inconsistent",
+];
+
+fn root() -> &'static Path {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+}
+
+fn inventory() -> Value {
+    serde_json::from_slice(
+        &fs::read(root().join("inventory/claim-graph-tcb.v1.json"))
+            .expect("read claim-graph TCB inventory"),
+    )
+    .expect("parse claim-graph TCB inventory")
+}
+
+#[test]
+fn claim_graph_tcb_inventory_matches_projection_and_schema_budget() {
+    let inventory = inventory();
+    let components = inventory["components"]
+        .as_array()
+        .expect("components array");
+    let mut component_ids = HashSet::new();
+    for component in components {
+        let id = component["id"].as_str().expect("component id");
+        assert!(
+            component_ids.insert(id.to_owned()),
+            "duplicate component {id}"
+        );
+        let paths = component["paths"].as_array().expect("component paths");
+        match component["kind"].as_str().expect("component kind") {
+            "mumei_code" => {
+                assert!(!paths.is_empty(), "{id} must have repository paths");
+                for path in paths {
+                    let path = path.as_str().expect("component path");
+                    assert!(
+                        root().join(path).exists(),
+                        "component {id} path does not exist: {path}"
+                    );
+                }
+            }
+            "external_repo" | "external_tool" | "platform" => {}
+            other => panic!("unknown component kind {other}"),
+        }
+        if matches!(
+            component["kind"].as_str(),
+            Some("external_tool" | "platform")
+        ) {
+            assert!(paths.is_empty(), "{id} must not claim local paths");
+        }
+    }
+
+    let mut used_components = HashSet::new();
+    let trusted_base_mapping = inventory["trusted_base_mapping"]
+        .as_object()
+        .expect("trusted-base mapping");
+    let expected_trusted_base =
+        mumei_core::refinement_claim_graph::REFINEMENT_CLAIM_GRAPH_TRUSTED_BASE
+            .iter()
+            .copied()
+            .collect::<BTreeSet<_>>();
+    let actual_trusted_base = trusted_base_mapping
+        .keys()
+        .map(String::as_str)
+        .collect::<BTreeSet<_>>();
+    assert_eq!(actual_trusted_base, expected_trusted_base);
+    for ids in trusted_base_mapping.values() {
+        for id in ids.as_array().expect("trusted-base component list") {
+            let id = id.as_str().expect("trusted-base component id");
+            assert!(component_ids.contains(id), "unknown component {id}");
+            used_components.insert(id.to_owned());
+        }
+    }
+
+    let edges = inventory["edges"].as_array().expect("inventory edges");
+    let mut inventory_edges = BTreeSet::new();
+    for edge in edges {
+        let from = edge["from"].as_str().expect("edge from");
+        let to = edge["to"].as_str().expect("edge to");
+        assert!(
+            inventory_edges.insert((from.to_owned(), to.to_owned())),
+            "duplicate edge {from}->{to}"
+        );
+        let statuses = edge["statuses"].as_object().expect("edge statuses");
+        assert_eq!(
+            statuses.keys().map(String::as_str).collect::<BTreeSet<_>>(),
+            STATUSES.into_iter().collect()
+        );
+        for status in STATUSES {
+            for id in statuses[status].as_array().expect("status component list") {
+                let id = id.as_str().expect("status component id");
+                assert!(component_ids.contains(id), "unknown component {id}");
+                used_components.insert(id.to_owned());
+            }
+        }
+    }
+    assert_eq!(used_components, component_ids, "unused inventory component");
+
+    let fixture = root().join("tests/fixtures/refinement-claim-graph/scalar.mm");
+    let output = Command::new(env!("CARGO_BIN_EXE_mumei"))
+        .args([
+            "inspect-claim-graph",
+            fixture.to_str().expect("fixture path"),
+            "--format",
+            "json",
+        ])
+        .output()
+        .expect("run inspect-claim-graph");
+    assert!(
+        output.status.success(),
+        "inspect-claim-graph failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).expect("parse claim graph");
+    let atoms = report["atoms"].as_array().expect("report atoms");
+    assert!(!atoms.is_empty(), "fixture must emit at least one atom");
+    let emitted_edges = atoms
+        .iter()
+        .flat_map(|atom| atom["edges"].as_array().expect("atom edges"))
+        .map(|edge| {
+            (
+                edge["from"].as_str().expect("edge from").to_owned(),
+                edge["to"].as_str().expect("edge to").to_owned(),
+            )
+        })
+        .collect::<BTreeSet<_>>();
+    assert_eq!(emitted_edges, inventory_edges);
+
+    let schema_budget = &inventory["schema_budget"];
+    let listed_schemas = schema_budget["schemas"]
+        .as_array()
+        .expect("schema budget list")
+        .iter()
+        .map(|schema| schema["file"].as_str().expect("schema file").to_owned())
+        .collect::<BTreeSet<_>>();
+    let actual_schemas = fs::read_dir(root().join("schema"))
+        .expect("read schema directory")
+        .map(|entry| entry.expect("schema directory entry").path())
+        .filter(|path| {
+            path.is_file()
+                && path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.ends_with(".schema.json"))
+        })
+        .map(|path| {
+            path.strip_prefix(root())
+                .expect("schema path below repository root")
+                .to_string_lossy()
+                .replace('\\', "/")
+        })
+        .collect::<BTreeSet<_>>();
+    assert_eq!(listed_schemas, actual_schemas);
+    let max_active = schema_budget["max_active"]
+        .as_u64()
+        .expect("schema budget max_active");
+    let active_count = schema_budget["schemas"]
+        .as_array()
+        .expect("schema budget list")
+        .iter()
+        .filter(|schema| schema["status"] == "active")
+        .count() as u64;
+    assert_eq!(active_count, max_active);
+    let history = schema_budget["budget_history"]
+        .as_array()
+        .expect("schema budget history");
+    assert_eq!(
+        history.last().expect("schema budget history entry")["max_active"].as_u64(),
+        Some(max_active)
+    );
+}

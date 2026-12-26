@@ -24,6 +24,10 @@ does not create a tag.
   the release workflow in dry-run mode against the candidate to check the
   build matrix without uploading a GitHub Release. Dry-run does not
   exercise the tag signature or publication gates.
+- [ ] **Claim-graph TCB baseline.** Run
+  `python3 scripts/measure_claim_graph_tcb.py --format text` and record the
+  per-edge totals and active `max_active` count against the previous release
+  in the release notes.
 - [ ] **Final go/no-go and tag.** Record the maintainer's decision and the
   exact commit approved for release. Use a decision packet and sheet pinned
   to v0.7.7; do not reuse the v0.7.6 packet, whose fixed prerequisite
