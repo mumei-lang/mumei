@@ -215,7 +215,9 @@ use std::path::Path;
 /// Version 104 refuses unknown indirect-call resource footprints at callback
 /// transfers, checks indirect calls under a lock, and tracks callee resource
 /// declarations in callers' proof hashes.
-pub const VERIFIER_POLICY_VERSION: u32 = 104;
+/// Version 105 checks callback allowances against locks held at calls to
+/// higher-order atoms.
+pub const VERIFIER_POLICY_VERSION: u32 = 105;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct CacheEntry {
@@ -3894,7 +3896,7 @@ body: { p.a };\n";
         let baseline = proof_hash_for(source, "g");
         assert_eq!(
             baseline,
-            "7b5f1b5f5bc42d803f2f2d07fdfb4d53921bab40081204f854da2f73b1aaa949"
+            "5f10ec6a950a48f7afce255ec96679b53c7c7368c3929b95b68916694b873905"
         );
         let changed = proof_hash_for(
             &source.replace(
@@ -3946,7 +3948,7 @@ body: { p.a };\n";
     }
 
     #[test]
-    fn effect_free_proof_hash_matches_policy_version_104() {
+    fn effect_free_proof_hash_matches_policy_version_105() {
         let source = "atom main(x: i64) -> i64\n\
                       requires: true;\n\
                       ensures: result == x;\n\
@@ -3955,7 +3957,7 @@ body: { p.a };\n";
 
         assert_eq!(
             hash,
-            "2778cbf2932ec9e53d91fbab60475e0464dbdba940f98e4d978d67e6fca84c8e"
+            "6aff21362e0d79e5c2a1eb9f02d444c4b29144218d4596a6862e0db3b8ed0fa9"
         );
         assert!(!dependency_hashes_for(source, "main")
             .keys()

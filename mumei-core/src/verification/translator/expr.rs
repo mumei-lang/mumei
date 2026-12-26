@@ -4,6 +4,7 @@ use super::super::*;
 use super::context::UnfoldCall;
 use super::*;
 use crate::lowering::{lower, LoweredType};
+use crate::parser::Param;
 use crate::verification::higher_order::CallbackTarget;
 use crate::verification::raising::{
     mark_abstract_call_result_unraisable, references_call_result, resolve_source_base_type,
@@ -12,6 +13,23 @@ use crate::verification::translator::may_write::CalleeRef;
 use serde_json::json;
 use z3::ast::Ast as _;
 use z3::{FuncDecl, Sort};
+
+fn check_callback_resources(vc: &VCtx<'_>, callback_name: &str, param: &Param) -> MumeiResult<()> {
+    for held_name in vc.held_resources.borrow().keys() {
+        for resource in param.fn_contract_resources.iter().flatten() {
+            let lower_priority = vc.module_env.get_resource(held_name);
+            let higher_priority = vc.module_env.get_resource(resource);
+            if !matches!((lower_priority, higher_priority),
+                (Some(held), Some(acquired)) if held.priority < acquired.priority)
+            {
+                return Err(MumeiError::verification(format!(
+                    "Callback resource hierarchy violation: '{callback_name}' may acquire '{resource}' while '{held_name}' is held"
+                )));
+            }
+        }
+    }
+    Ok(())
+}
 
 fn check_callback_argument<'a>(
     vc: &VCtx<'a>,
@@ -40,6 +58,7 @@ fn check_callback_argument<'a>(
             ))
             .with_verdict(verdict));
         }
+        check_callback_resources(vc, &format!("{}.{}", callee.name, param.name), param)?;
         let target = target.expect("a coherent transfer has a resolved target");
         let _subsumption = vc
             .enter_callback_subsumption(&callee.name, index, &target.name)
@@ -8845,30 +8864,15 @@ fn call_ref_expr_to_z3<'a>(
         arg_vals.push(expr_to_z3(vc, arg, env, solver_opt)?);
     }
     vc.reject_quantifier_dependent_call("call", &arg_vals)?;
-    {
-        let held = vc.held_resources.borrow();
-        if !held.is_empty() {
-            let Some((callee_var_name, param)) =
-                callback.filter(|(_, param)| param.has_callback_contract())
-            else {
-                return Err(MumeiError::verification(
-                    "Callback resource hierarchy violation: indirect call has no known resource allowance while a resource is held",
-                ));
-            };
-            for held_name in held.keys() {
-                for resource in param.fn_contract_resources.iter().flatten() {
-                    let lower_priority = vc.module_env.get_resource(held_name);
-                    let higher_priority = vc.module_env.get_resource(resource);
-                    if !matches!((lower_priority, higher_priority),
-                        (Some(held), Some(acquired)) if held.priority < acquired.priority)
-                    {
-                        return Err(MumeiError::verification(format!(
-                            "Callback resource hierarchy violation: '{callee_var_name}' may acquire '{resource}' while '{held_name}' is held"
-                        )));
-                    }
-                }
-            }
-        }
+    if !vc.held_resources.borrow().is_empty() {
+        let Some((callee_var_name, param)) =
+            callback.filter(|(_, param)| param.has_callback_contract())
+        else {
+            return Err(MumeiError::verification(
+                "Callback resource hierarchy violation: indirect call has no known resource allowance while a resource is held",
+            ));
+        };
+        check_callback_resources(vc, callee_var_name, param)?;
     }
     if let Some((callee_var_name, param)) = callback {
         check_function_param_call_domains(

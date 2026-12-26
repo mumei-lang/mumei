@@ -451,6 +451,32 @@ fn callback_resource_order_checks_the_evaluated_callee_under_a_lock() {
 }
 
 #[test]
+fn callback_allowances_follow_lock_order_at_calls_to_higher_order_atoms() {
+    let source = "resource Low priority: 1 mode: exclusive;\n\
+        resource Db priority: 2 mode: exclusive;\n\
+        resource High priority: 3 mode: exclusive;\n\
+        atom target(x: i64) -> i64 resources: [Db]; body: { acquire Db { x } };\n\
+        atom apply(f: atom_ref(i64) -> i64, x: i64) -> i64 resources: [Db];\n\
+        contract(f): resources: [Db]; body: call(f, x);\n\
+        atom run(x: i64) -> i64 resources: [LOCK]; body: { acquire LOCK { CALL } };";
+    for call in [
+        "apply(atom_ref(target), x)",
+        "call(atom_ref(apply), atom_ref(target), x)",
+    ] {
+        let source = source.replace("CALL", call);
+        assert_verification(&source.replace("LOCK", "Low"), None);
+        for held in ["Db", "High"] {
+            assert_verification(
+                &source.replace("LOCK", held),
+                Some(&format!(
+                    "'apply.f' may acquire 'Db' while '{held}' is held"
+                )),
+            );
+        }
+    }
+}
+
+#[test]
 fn component_only_contracts_enable_transfer_checks() {
     let source = "atom target(n: i64) -> i64 body: n;\n\
         atom apply(f: atom_ref(i64) -> i64, x: i64) -> i64\n\
