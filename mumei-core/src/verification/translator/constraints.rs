@@ -17,6 +17,14 @@ pub(crate) fn parse_closed_contract_expression(raw: &str, what: &str) -> MumeiRe
     })
 }
 
+#[inline(never)]
+pub(crate) fn parse_closed_contract_expression_boxed_error(
+    raw: &str,
+    what: &str,
+) -> Result<Expr, Box<MumeiError>> {
+    parse_closed_contract_expression(raw, what).map_err(Box::new)
+}
+
 pub(crate) fn apply_refinement_constraint<'a>(
     vc: &VCtx<'a>,
     solver: &Solver<'a>,
