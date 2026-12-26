@@ -20,11 +20,16 @@ fn check_callback_arguments<'a>(vc: &VCtx<'a>, callee: &Atom, args: &[Expr]) -> 
         };
         let param = &callee.params[index];
         if let Some(reason) = transfer.reason {
+            let verdict = if reason == "contract clause does not parse" {
+                crate::verification::VerdictKind::Inconclusive
+            } else {
+                crate::verification::VerdictKind::Rejected
+            };
             return Err(MumeiError::verification(format!(
                 "Callback contract coherence for {}.{}: {reason}",
                 callee.name, param.name
             ))
-            .with_verdict(crate::verification::VerdictKind::Rejected));
+            .with_verdict(verdict));
         }
         let target = target.expect("a coherent transfer has a resolved target");
         let _subsumption = vc
@@ -948,7 +953,16 @@ fn parse_closed_contract_expression(raw: &str, description: &str) -> MumeiResult
             raw,
             failures.join("; ")
         ))
+        .with_verdict(crate::verification::VerdictKind::Inconclusive)
     })
+}
+
+#[inline(never)]
+fn parse_closed_contract_expression_boxed_error(
+    raw: &str,
+    description: &str,
+) -> Result<Expr, Box<MumeiError>> {
+    parse_closed_contract_expression(raw, description).map_err(Box::new)
 }
 
 fn constant_call_antecedent<'a>(
@@ -6975,7 +6989,13 @@ pub(crate) fn expr_to_z3<'a>(
                             // fields — keep a pre-havoc copy.
                             let mut pre_havoc_env = call_env.clone();
                             havoc_written_callee_fields(vc, &callee, &mut call_env);
-                            let ens_ast = parse_expression(&caller_ensures);
+                            let ens_ast = match parse_closed_contract_expression_boxed_error(
+                                &caller_ensures,
+                                "callee ensures",
+                            ) {
+                                Ok(ast) => ast,
+                                Err(error) => return Err(*error),
+                            };
 
                             if use_rec_fn {
                                 let unfold_key = if solver_opt.is_some()
@@ -9696,7 +9716,13 @@ pub(crate) fn expr_to_z3<'a>(
                         // a pre-havoc copy.
                         let mut pre_havoc_env = call_env.clone();
                         havoc_written_callee_fields(vc, &callee_atom, &mut call_env);
-                        let ens_ast = parse_expression(&caller_ensures);
+                        let ens_ast = match parse_closed_contract_expression_boxed_error(
+                            &caller_ensures,
+                            "callee ensures",
+                        ) {
+                            Ok(ast) => ast,
+                            Err(error) => return Err(*error),
+                        };
                         if use_rec_fn {
                             let unfold_key = if solver_opt.is_some()
                                 && !recursive_instance
@@ -9860,7 +9886,13 @@ pub(crate) fn expr_to_z3<'a>(
                             // requires の検証（宣言されている場合）
                             if let Some(ref fn_requires) = param.fn_contract_requires {
                                 if fn_requires.trim() != "true" {
-                                    let req_ast = parse_expression(fn_requires);
+                                    let req_ast = match super::constraints::parse_closed_contract_expression_boxed_error(
+                                        fn_requires,
+                                        "requires",
+                                    ) {
+                                        Ok(ast) => ast,
+                                        Err(error) => return Err(*error),
+                                    };
                                     let req_z3 =
                                         super::z3_types::with_array_shared_markers_restored(
                                             &mut contract_env,
@@ -9911,7 +9943,13 @@ pub(crate) fn expr_to_z3<'a>(
                             // ensures を事実として solver に追加
                             if let Some(fn_ensures) = param.fn_contract_ensures.as_deref() {
                                 if fn_ensures.trim() != "true" {
-                                    let ens_ast = parse_expression(fn_ensures);
+                                    let ens_ast = match super::constraints::parse_closed_contract_expression_boxed_error(
+                                        fn_ensures,
+                                        "ensures",
+                                    ) {
+                                        Ok(ast) => ast,
+                                        Err(error) => return Err(*error),
+                                    };
                                     let ens_z3 =
                                         super::z3_types::with_array_shared_markers_restored(
                                             &mut contract_env,
