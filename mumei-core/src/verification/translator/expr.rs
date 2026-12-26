@@ -9837,35 +9837,37 @@ pub(crate) fn expr_to_z3<'a>(
                                             "call_with_contract({}): failed to evaluate requires '{}': {}",
                                             callee_var_name, fn_requires, e
                                         )))?;
-                                    if let Some(req_bool) = req_z3.as_bool() {
-                                        if let Some(solver) = solver_opt {
-                                            solver.push();
-                                            for cond in vc.path_cond_stack.borrow().iter() {
-                                                solver.assert(cond);
-                                            }
-                                            solver.assert(&req_bool.not());
-                                            let sat_result =
-                                                super::context::check_with_literal_lemmas(
-                                                    vc, solver,
-                                                );
-                                            solver.pop(1);
-                                            if sat_result == SatResult::Sat {
-                                                return Err(MumeiError::verification(format!(
-                                                    "call_with_contract({}): precondition '{}' may not hold at call site",
-                                                    callee_var_name, fn_requires
-                                                ))
-                                                .with_help(
-                                                    "関数パラメータの事前条件を満たしていません。引数の制約を確認してください",
-                                                )
-                                                .with_verdict(crate::verification::VerdictKind::Rejected));
-                                            }
-                                            if sat_result == SatResult::Unknown {
-                                                return Err(MumeiError::verification(format!(
-                                                    "call_with_contract({}): precondition '{}' could not be decided (Z3 unknown)",
-                                                    callee_var_name, fn_requires
-                                                ))
-                                                .with_verdict(crate::verification::VerdictKind::Inconclusive));
-                                            }
+                                    let req_bool = req_z3.as_bool().ok_or_else(|| {
+                                        MumeiError::verification(format!(
+                                            "call_with_contract({}): requires '{}' must be boolean",
+                                            callee_var_name, fn_requires
+                                        ))
+                                    })?;
+                                    if let Some(solver) = solver_opt {
+                                        solver.push();
+                                        for cond in vc.path_cond_stack.borrow().iter() {
+                                            solver.assert(cond);
+                                        }
+                                        solver.assert(&req_bool.not());
+                                        let sat_result =
+                                            super::context::check_with_literal_lemmas(vc, solver);
+                                        solver.pop(1);
+                                        if sat_result == SatResult::Sat {
+                                            return Err(MumeiError::verification(format!(
+                                                "call_with_contract({}): precondition '{}' may not hold at call site",
+                                                callee_var_name, fn_requires
+                                            ))
+                                            .with_help(
+                                                "関数パラメータの事前条件を満たしていません。引数の制約を確認してください",
+                                            )
+                                            .with_verdict(crate::verification::VerdictKind::Rejected));
+                                        }
+                                        if sat_result == SatResult::Unknown {
+                                            return Err(MumeiError::verification(format!(
+                                                "call_with_contract({}): precondition '{}' could not be decided (Z3 unknown)",
+                                                callee_var_name, fn_requires
+                                            ))
+                                            .with_verdict(crate::verification::VerdictKind::Inconclusive));
                                         }
                                     }
                                 }

@@ -447,3 +447,125 @@ fn incompatible_branches_do_not_verify() {
         }
     }
 }
+
+fn callback_shape(clause: &str, with_caller: bool) -> Output {
+    let mut source = format!(
+        "atom target(n: i64) -> i64 ensures: result == n; body: n;\n\
+         atom apply(f: atom_ref(i64) -> i64, x: i64) -> i64\n\
+         {clause};\n\
+         body: call(f, x);\n"
+    );
+    if with_caller {
+        source.push_str("atom run(x: i64) -> i64 body: apply(atom_ref(target), x);\n");
+    }
+    run("verify", &source)
+}
+
+fn assert_rejected(clause: &str, with_caller: bool, code: i32, diagnostic: &str) {
+    let result = callback_shape(clause, with_caller);
+    assert_eq!(
+        result.status.code(),
+        Some(code),
+        "{clause} (caller: {with_caller}): {}",
+        text(&result)
+    );
+    assert!(
+        text(&result).contains(diagnostic),
+        "{clause} (caller: {with_caller}): {}",
+        text(&result)
+    );
+}
+
+#[test]
+fn a_well_formed_callback_shape_verifies() {
+    for with_caller in [false, true] {
+        let result = callback_shape(
+            "contract(f): requires: arg0 == arg0, ensures: result == arg0",
+            with_caller,
+        );
+        assert!(result.status.success(), "{}", text(&result));
+    }
+}
+
+#[test]
+fn malformed_callback_contracts_are_syntax_errors() {
+    let invalid = "invalid callback contract for 'f' in 'apply'";
+    for (clause, diagnostic) in [
+        ("contract(f): requires: arg0 >= , ensures: true", invalid),
+        ("contract(f): ensures: result >= (", invalid),
+        ("contract(f): requires: true, ensures: ", invalid),
+        ("contract(f): requires: true, ensure: false", invalid),
+        ("contract(f): ensures: true, ensures: false", invalid),
+        (
+            "contract(f): requires: true ensures: false",
+            "missing its terminating `;`",
+        ),
+        ("contract(f): bogus", "missing callback contract clauses"),
+        (
+            "contract(x): ensures: true",
+            "requires a unique atom_ref parameter",
+        ),
+        (
+            "contract(g): ensures: true",
+            "requires a unique atom_ref parameter",
+        ),
+    ] {
+        for with_caller in [false, true] {
+            assert_rejected(clause, with_caller, 4, diagnostic);
+        }
+    }
+}
+
+#[test]
+fn unsupported_callback_clauses_fail_verification() {
+    for (clause, alone, transferred) in [
+        (
+            "contract(f): requires: arg0 + 1",
+            "requires 'arg0 + 1' must be boolean",
+            "contract requires 'arg0 + 1' must be boolean",
+        ),
+        (
+            "contract(f): requires: nosuch(arg0)",
+            "Unknown function: nosuch",
+            "Unknown function: nosuch",
+        ),
+        (
+            "contract(f): ensures: nosuch(result)",
+            "Unknown function: nosuch",
+            "Unknown function: nosuch",
+        ),
+        (
+            "contract(f): requires: nosuch >= 0",
+            "precondition 'nosuch >= 0' may not hold",
+            "precondition 'nosuch >= 0' may not hold",
+        ),
+    ] {
+        assert_rejected(clause, false, 1, alone);
+        assert_rejected(clause, true, 1, transferred);
+    }
+}
+
+#[test]
+fn an_unsupported_callback_guarantee_rejects_the_transfer() {
+    for (clause, diagnostic) in [
+        ("contract(f): ensures: arg0 + 1", "ensures must be boolean"),
+        (
+            "contract(f): ensures: nosuch >= 0",
+            "does not imply contract ensures",
+        ),
+    ] {
+        assert_rejected(clause, true, 1, diagnostic);
+    }
+}
+
+#[test]
+fn a_boolean_callback_guarantee_naming_only_the_result_verifies() {
+    let source = "atom target(b: bool) -> bool ensures: result; body: true;\n\
+        atom apply(f: atom_ref(bool) -> bool, b: bool) -> bool\n\
+        requires: b;\n\
+        contract(f): requires: arg0, ensures: result;\n\
+        body: call(f, b);\n\
+        atom run(b: bool) -> bool requires: b; body: apply(atom_ref(target), b);\n";
+    let result = run("verify", source);
+    assert!(result.status.success(), "{}", text(&result));
+}
