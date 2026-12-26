@@ -859,8 +859,8 @@ This revision reflects the repository heads current on 2026-12-26:
 
 | Repository | Branch | HEAD |
 |---|---|---|
-| `mumei-lang/mumei` | `develop` | `5414e61b` |
-| `mumei-lang/mumei-agent` | `develop` | `c0d2fa8e` |
+| `mumei-lang/mumei` | `develop` | `fc3dfbdc` |
+| `mumei-lang/mumei-agent` | `develop` | `1947d032` |
 | `mumei-lang/mumei-lean` | `develop` | `dfcc9ff` |
 | `mumei-lang/mumei-demo` | `main` | `741dff4d` |
 
