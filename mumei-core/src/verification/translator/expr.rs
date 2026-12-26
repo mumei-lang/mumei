@@ -20,11 +20,16 @@ fn check_callback_arguments<'a>(vc: &VCtx<'a>, callee: &Atom, args: &[Expr]) -> 
         };
         let param = &callee.params[index];
         if let Some(reason) = transfer.reason {
+            let verdict = if reason == "contract clause does not parse" {
+                crate::verification::VerdictKind::Inconclusive
+            } else {
+                crate::verification::VerdictKind::Rejected
+            };
             return Err(MumeiError::verification(format!(
                 "Callback contract coherence for {}.{}: {reason}",
                 callee.name, param.name
             ))
-            .with_verdict(crate::verification::VerdictKind::Rejected));
+            .with_verdict(verdict));
         }
         let target = target.expect("a coherent transfer has a resolved target");
         let _subsumption = vc
@@ -948,7 +953,16 @@ fn parse_closed_contract_expression(raw: &str, description: &str) -> MumeiResult
             raw,
             failures.join("; ")
         ))
+        .with_verdict(crate::verification::VerdictKind::Inconclusive)
     })
+}
+
+#[inline(never)]
+fn parse_closed_contract_expression_boxed_error(
+    raw: &str,
+    description: &str,
+) -> Result<Expr, Box<MumeiError>> {
+    parse_closed_contract_expression(raw, description).map_err(Box::new)
 }
 
 fn constant_call_antecedent<'a>(
@@ -5415,6 +5429,279 @@ fn enforce_effect_constraint_at_perform<'a>(
     Ok(())
 }
 
+struct PerformOperation<'a> {
+    effect: &'a str,
+    receiver: Option<&'a str>,
+    operation: &'a str,
+    args: &'a [Expr],
+    span: Option<&'a crate::parser::Span>,
+}
+
+fn perform_to_z3<'a>(
+    vc: &VCtx<'a>,
+    perform: PerformOperation<'_>,
+    env: &mut Env<'a>,
+    solver_opt: Option<&Solver<'a>>,
+) -> DynResult<'a> {
+    let PerformOperation {
+        effect,
+        receiver,
+        operation,
+        args: perform_args,
+        span,
+    } = perform;
+    let ctx = vc.ctx;
+    let source_receiver = receiver.unwrap_or(effect);
+    let at_perform_site = |mut error| {
+        if let MumeiError::VerificationError {
+            msg, original_span, ..
+        } = &mut error
+        {
+            if let Some(receiver) = receiver {
+                msg.push_str(&format!(" (capability receiver '{receiver}')"));
+            }
+            if let Some(span) =
+                span.filter(|_| vc.current_atom.is_some_and(|atom| atom.body_span.is_some()))
+            {
+                original_span.clone_from(span);
+            }
+        }
+        error
+    };
+    // The coverage pass lowers each guard a second time only to build
+    // its coverage condition. The arm pass remains authoritative for
+    // effect admission and obligations, so coverage must not record
+    // duplicate effect state or emit duplicate diagnostics.
+    let coverage_mode = vc.in_match_guard_coverage.get();
+    if !coverage_mode {
+        // Effect system: record effect usage and verify against allowed set.
+        let used_name = format!("__effect_used_{}", effect);
+        let used_bool = Bool::from_bool(ctx, true);
+        env.insert(used_name.clone(), used_bool.into());
+
+        // Wire EffectCtx: track the performed effect.
+        if let Some(ectx_cell) = vc.effect_ctx {
+            let mut ectx = ectx_cell.borrow_mut();
+            // Record usage; violations are warnings here (Z3 check below is authoritative)
+            let _ = ectx.perform_effect(effect);
+        }
+
+        // Check SecurityPolicy parameter constraints if available.
+        // Currently only checks constant arguments (Number-based path IDs);
+        // symbolic arguments are validated via Z3 constraints in verify_effect_params.
+        if let Some(ref policy) = vc.module_env.security_policy {
+            if !policy.is_effect_allowed(effect) {
+                return Err(at_perform_site(MumeiError::verification(format!(
+                    "Security policy violation: effect '{}' is not permitted by the \
+                     current security policy",
+                    effect
+                ))));
+            }
+        }
+
+        // Check against allowed effects via Z3 environment
+        let allowed_name = format!("__effect_allowed_{}", effect);
+        if env.get(&allowed_name).is_none() {
+            // Effect not in allowed set — immediate violation
+            return Err(at_perform_site(
+                MumeiError::verification(format!(
+                    "Effect violation: 'perform {}.{}' requires [{}] effect, \
+                     but it is not declared in the current atom's effects set.",
+                    source_receiver, operation, effect
+                ))
+                .with_help(format!(
+                    "Fix option 1: Add '{}' to the effects declaration: effects: [{}];\n\
+                     Fix option 2: Remove the call to 'perform {}.{}'.",
+                    effect, effect, source_receiver, operation
+                )),
+            ));
+        }
+
+        // If solver is available, assert the Z3 containment constraint
+        if let Some(solver) = solver_opt {
+            let used_z3 = Bool::from_bool(ctx, true);
+            let allowed_z3 = Bool::from_bool(ctx, true); // already proven allowed
+                                                         // Assert: used → allowed (trivially true when allowed)
+            solver.assert(&used_z3.implies(&allowed_z3));
+        }
+    }
+
+    // Process arguments and collect Z3 values
+    let mut arg_z3_values: Vec<Dynamic> = Vec::new();
+    for arg in perform_args {
+        let val = expr_to_z3(vc, arg, env, solver_opt)?;
+        arg_z3_values.push(val);
+    }
+    vc.reject_quantifier_dependent_call(&format!("perform {effect}.{operation}"), &arg_z3_values)?;
+
+    // Effect parameter constraints are proof obligations at this
+    // perform's execution window. Only a proven constraint becomes a
+    // path-aware fact for subsequent verification.
+    let effect_def = vc
+        .module_env
+        .effect_defs
+        .get(effect)
+        .or_else(|| vc.module_env.effects.get(effect))
+        .cloned();
+    // Preserve Stage 1's effect-wide constraint semantics. The receiver is
+    // available for diagnostics, not for selecting the proof obligations.
+    let capability_defs: Vec<crate::parser::CapabilityDef> = vc
+        .current_atom
+        .map(|current| {
+            current
+                .params
+                .iter()
+                .filter_map(|param| param.type_ref.as_ref())
+                .filter(|ty| {
+                    ty.capability
+                        .as_ref()
+                        .is_some_and(|capability| capability.effect == effect)
+                })
+                .filter_map(|ty| vc.module_env.get_capability(ty.name.as_str()).cloned())
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let is_nondeterministic_source = nondeterministic_root(vc.module_env, effect).is_some();
+    if let Some(def) = effect_def {
+        // Replayable non-deterministic sources accept witness-threading
+        // arguments independently of the marker effect's formal arity.
+        if !is_nondeterministic_source && !vc.in_match_guard_coverage.get() {
+            let mut validated_capabilities = std::collections::HashSet::new();
+            let capability_params = capability_defs
+                .iter()
+                .filter(|capability| validated_capabilities.insert(capability.name.as_str()))
+                .map(|capability| capability.params.as_slice());
+            if let Some(solver) = solver_opt {
+                validate_effect_perform_signature_and_domains(
+                    vc,
+                    solver,
+                    effect,
+                    operation,
+                    &def.params,
+                    &arg_z3_values,
+                )
+                .map_err(at_perform_site)?;
+                for formal_params in capability_params {
+                    validate_effect_perform_signature_and_domains(
+                        vc,
+                        solver,
+                        effect,
+                        operation,
+                        formal_params,
+                        &arg_z3_values,
+                    )
+                    .map_err(at_perform_site)?;
+                }
+            } else {
+                validate_effect_perform_without_solver(
+                    vc,
+                    effect,
+                    operation,
+                    &def.params,
+                    &arg_z3_values,
+                )
+                .map_err(at_perform_site)?;
+                for formal_params in capability_params {
+                    validate_effect_perform_without_solver(
+                        vc,
+                        effect,
+                        operation,
+                        formal_params,
+                        &arg_z3_values,
+                    )
+                    .map_err(at_perform_site)?;
+                }
+            }
+        }
+
+        let mut constraint_sources: Vec<(String, Vec<crate::parser::EffectDefParam>)> = Vec::new();
+        if let Some(constraint) = def.constraint.as_deref() {
+            constraint_sources.push((constraint.to_string(), def.params.clone()));
+        }
+        for capability in &capability_defs {
+            if let Some(constraint) = capability.constraint.as_deref() {
+                constraint_sources.push((constraint.to_string(), capability.params.clone()));
+            }
+        }
+
+        let mut seen_constraints = std::collections::HashSet::new();
+        constraint_sources.retain(|(constraint, formal_params)| {
+            let signature = (
+                constraint.clone(),
+                formal_params
+                    .iter()
+                    .map(|param| (param.name.clone(), param.type_name.clone()))
+                    .collect::<Vec<_>>(),
+            );
+            seen_constraints.insert(signature)
+        });
+
+        if !constraint_sources.is_empty() {
+            if let Some(solver) = solver_opt {
+                for (constraint, formal_params) in &constraint_sources {
+                    enforce_effect_constraint_at_perform(
+                        vc,
+                        solver,
+                        effect,
+                        operation,
+                        constraint,
+                        formal_params,
+                        &arg_z3_values,
+                    )
+                    .map_err(at_perform_site)?;
+                }
+            } else if !vc.in_match_guard_coverage.get() {
+                return Err(at_perform_site(MumeiError::verification(format!(
+                    "Effect constraint for perform '{effect}.{operation}' requires solver-backed verification"
+                ))
+                .with_verdict(crate::verification::VerdictKind::Inconclusive)));
+            }
+        }
+    }
+
+    // Return a symbolic result value.
+    // Use Z3 String Sort if the effect has Str-typed parameters,
+    // since the operation may return a string (e.g., http_request_path).
+    // Otherwise default to Int (status codes, handles, etc.).
+    //
+    // NOTE: This is a heuristic. Ideally, EffectDef would carry a
+    // per-operation return type (e.g., `read -> Str`, `write -> i64`),
+    // but the current parser does not record return types for effect
+    // operations. Using "any param is Str → result is Str" is a
+    // conservative approximation that prevents Z3 Sort mismatches when
+    // the perform result is later used in string operations. When the
+    // parser gains per-operation return type info, this heuristic
+    // should be replaced with a direct lookup.
+    //
+    // IMPACT: This changes the return type for pre-existing effects
+    // with Str params (e.g., HttpGet(url: Str), HttpPost(url: Str))
+    // from Int to Z3String. No current code is broken because all
+    // atoms discard the perform result (e.g., `perform X.op(url); 1`).
+    // Future code that uses the perform result in an integer context
+    // (e.g., `let x = perform HttpGet.request(url); x + 1`) would get
+    // a Z3 Sort mismatch error.
+    let result_name = format!("__perform_{}_{}", effect, operation);
+    if is_nondeterministic_source {
+        let result =
+            nondeterministic_perform_result(ctx, &result_name, &arg_z3_values, vc.bitvec_i64);
+        env.insert(result_name, result.clone());
+        return Ok(result);
+    }
+    let has_str_params = vc
+        .module_env
+        .effect_defs
+        .get(effect)
+        .or_else(|| vc.module_env.effects.get(effect))
+        .map(|def| def.params.iter().any(|p| p.type_name == "Str"))
+        .unwrap_or(false);
+    if has_str_params {
+        Ok(Z3String::new_const(ctx, result_name.as_str()).into())
+    } else {
+        Ok(Int::new_const(ctx, result_name.as_str()).into())
+    }
+}
+
 pub(crate) fn expr_to_z3<'a>(
     vc: &VCtx<'a>,
     expr: &Expr,
@@ -6975,7 +7262,13 @@ pub(crate) fn expr_to_z3<'a>(
                             // fields — keep a pre-havoc copy.
                             let mut pre_havoc_env = call_env.clone();
                             havoc_written_callee_fields(vc, &callee, &mut call_env);
-                            let ens_ast = parse_expression(&caller_ensures);
+                            let ens_ast = match parse_closed_contract_expression_boxed_error(
+                                &caller_ensures,
+                                "callee ensures",
+                            ) {
+                                Ok(ast) => ast,
+                                Err(error) => return Err(*error),
+                            };
 
                             if use_rec_fn {
                                 let unfold_key = if solver_opt.is_some()
@@ -8828,271 +9121,20 @@ pub(crate) fn expr_to_z3<'a>(
             effect,
             receiver,
             operation,
-            args: perform_args,
+            args,
             span,
-        } => {
-            let source_receiver = receiver.as_deref().unwrap_or(effect);
-            let at_perform_site = |mut error| {
-                if let MumeiError::VerificationError {
-                    msg, original_span, ..
-                } = &mut error
-                {
-                    if let Some(receiver) = receiver {
-                        msg.push_str(&format!(" (capability receiver '{receiver}')"));
-                    }
-                    if let Some(span) = span
-                        .as_ref()
-                        .filter(|_| vc.current_atom.is_some_and(|atom| atom.body_span.is_some()))
-                    {
-                        original_span.clone_from(span);
-                    }
-                }
-                error
-            };
-            // The coverage pass lowers each guard a second time only to build
-            // its coverage condition. The arm pass remains authoritative for
-            // effect admission and obligations, so coverage must not record
-            // duplicate effect state or emit duplicate diagnostics.
-            let coverage_mode = vc.in_match_guard_coverage.get();
-            if !coverage_mode {
-                // Effect system: record effect usage and verify against allowed set.
-                let used_name = format!("__effect_used_{}", effect);
-                let used_bool = Bool::from_bool(ctx, true);
-                env.insert(used_name.clone(), used_bool.into());
-
-                // Wire EffectCtx: track the performed effect.
-                if let Some(ectx_cell) = vc.effect_ctx {
-                    let mut ectx = ectx_cell.borrow_mut();
-                    // Record usage; violations are warnings here (Z3 check below is authoritative)
-                    let _ = ectx.perform_effect(effect);
-                }
-
-                // Check SecurityPolicy parameter constraints if available.
-                // Currently only checks constant arguments (Number-based path IDs);
-                // symbolic arguments are validated via Z3 constraints in verify_effect_params.
-                if let Some(ref policy) = vc.module_env.security_policy {
-                    if !policy.is_effect_allowed(effect) {
-                        return Err(at_perform_site(MumeiError::verification(format!(
-                            "Security policy violation: effect '{}' is not permitted by the \
-                             current security policy",
-                            effect
-                        ))));
-                    }
-                }
-
-                // Check against allowed effects via Z3 environment
-                let allowed_name = format!("__effect_allowed_{}", effect);
-                if env.get(&allowed_name).is_none() {
-                    // Effect not in allowed set — immediate violation
-                    return Err(at_perform_site(
-                        MumeiError::verification(format!(
-                            "Effect violation: 'perform {}.{}' requires [{}] effect, \
-                             but it is not declared in the current atom's effects set.",
-                            source_receiver, operation, effect
-                        ))
-                        .with_help(format!(
-                            "Fix option 1: Add '{}' to the effects declaration: effects: [{}];\n\
-                             Fix option 2: Remove the call to 'perform {}.{}'.",
-                            effect, effect, source_receiver, operation
-                        )),
-                    ));
-                }
-
-                // If solver is available, assert the Z3 containment constraint
-                if let Some(solver) = solver_opt {
-                    let used_z3 = Bool::from_bool(ctx, true);
-                    let allowed_z3 = Bool::from_bool(ctx, true); // already proven allowed
-                                                                 // Assert: used → allowed (trivially true when allowed)
-                    solver.assert(&used_z3.implies(&allowed_z3));
-                }
-            }
-
-            // Process arguments and collect Z3 values
-            let mut arg_z3_values: Vec<Dynamic> = Vec::new();
-            for arg in perform_args {
-                let val = expr_to_z3(vc, arg, env, solver_opt)?;
-                arg_z3_values.push(val);
-            }
-            vc.reject_quantifier_dependent_call(
-                &format!("perform {effect}.{operation}"),
-                &arg_z3_values,
-            )?;
-
-            // Effect parameter constraints are proof obligations at this
-            // perform's execution window. Only a proven constraint becomes a
-            // path-aware fact for subsequent verification.
-            let effect_def = vc
-                .module_env
-                .effect_defs
-                .get(effect.as_str())
-                .or_else(|| vc.module_env.effects.get(effect.as_str()))
-                .cloned();
-            // Preserve Stage 1's effect-wide constraint semantics. The receiver is
-            // available for diagnostics, not for selecting the proof obligations.
-            let capability_defs: Vec<crate::parser::CapabilityDef> = vc
-                .current_atom
-                .map(|current| {
-                    current
-                        .params
-                        .iter()
-                        .filter_map(|param| param.type_ref.as_ref())
-                        .filter(|ty| {
-                            ty.capability
-                                .as_ref()
-                                .is_some_and(|capability| capability.effect == *effect)
-                        })
-                        .filter_map(|ty| vc.module_env.get_capability(ty.name.as_str()).cloned())
-                        .collect()
-                })
-                .unwrap_or_default();
-
-            let is_nondeterministic_source = nondeterministic_root(vc.module_env, effect).is_some();
-            if let Some(def) = effect_def {
-                // Replayable non-deterministic sources accept witness-threading
-                // arguments independently of the marker effect's formal arity.
-                if !is_nondeterministic_source && !vc.in_match_guard_coverage.get() {
-                    let mut validated_capabilities = std::collections::HashSet::new();
-                    let capability_params = capability_defs
-                        .iter()
-                        .filter(|capability| {
-                            validated_capabilities.insert(capability.name.as_str())
-                        })
-                        .map(|capability| capability.params.as_slice());
-                    if let Some(solver) = solver_opt {
-                        validate_effect_perform_signature_and_domains(
-                            vc,
-                            solver,
-                            effect,
-                            operation,
-                            &def.params,
-                            &arg_z3_values,
-                        )
-                        .map_err(at_perform_site)?;
-                        for formal_params in capability_params {
-                            validate_effect_perform_signature_and_domains(
-                                vc,
-                                solver,
-                                effect,
-                                operation,
-                                formal_params,
-                                &arg_z3_values,
-                            )
-                            .map_err(at_perform_site)?;
-                        }
-                    } else {
-                        validate_effect_perform_without_solver(
-                            vc,
-                            effect,
-                            operation,
-                            &def.params,
-                            &arg_z3_values,
-                        )
-                        .map_err(at_perform_site)?;
-                        for formal_params in capability_params {
-                            validate_effect_perform_without_solver(
-                                vc,
-                                effect,
-                                operation,
-                                formal_params,
-                                &arg_z3_values,
-                            )
-                            .map_err(at_perform_site)?;
-                        }
-                    }
-                }
-
-                let mut constraint_sources: Vec<(String, Vec<crate::parser::EffectDefParam>)> =
-                    Vec::new();
-                if let Some(constraint) = def.constraint.as_deref() {
-                    constraint_sources.push((constraint.to_string(), def.params.clone()));
-                }
-                for capability in &capability_defs {
-                    if let Some(constraint) = capability.constraint.as_deref() {
-                        constraint_sources
-                            .push((constraint.to_string(), capability.params.clone()));
-                    }
-                }
-
-                let mut seen_constraints = std::collections::HashSet::new();
-                constraint_sources.retain(|(constraint, formal_params)| {
-                    let signature = (
-                        constraint.clone(),
-                        formal_params
-                            .iter()
-                            .map(|param| (param.name.clone(), param.type_name.clone()))
-                            .collect::<Vec<_>>(),
-                    );
-                    seen_constraints.insert(signature)
-                });
-
-                if !constraint_sources.is_empty() {
-                    if let Some(solver) = solver_opt {
-                        for (constraint, formal_params) in &constraint_sources {
-                            enforce_effect_constraint_at_perform(
-                                vc,
-                                solver,
-                                effect,
-                                operation,
-                                constraint,
-                                formal_params,
-                                &arg_z3_values,
-                            )
-                            .map_err(at_perform_site)?;
-                        }
-                    } else if !vc.in_match_guard_coverage.get() {
-                        return Err(at_perform_site(MumeiError::verification(format!(
-                            "Effect constraint for perform '{effect}.{operation}' requires solver-backed verification"
-                        ))
-                        .with_verdict(crate::verification::VerdictKind::Inconclusive)));
-                    }
-                }
-            }
-
-            // Return a symbolic result value.
-            // Use Z3 String Sort if the effect has Str-typed parameters,
-            // since the operation may return a string (e.g., http_request_path).
-            // Otherwise default to Int (status codes, handles, etc.).
-            //
-            // NOTE: This is a heuristic. Ideally, EffectDef would carry a
-            // per-operation return type (e.g., `read -> Str`, `write -> i64`),
-            // but the current parser does not record return types for effect
-            // operations. Using "any param is Str → result is Str" is a
-            // conservative approximation that prevents Z3 Sort mismatches when
-            // the perform result is later used in string operations. When the
-            // parser gains per-operation return type info, this heuristic
-            // should be replaced with a direct lookup.
-            //
-            // IMPACT: This changes the return type for pre-existing effects
-            // with Str params (e.g., HttpGet(url: Str), HttpPost(url: Str))
-            // from Int to Z3String. No current code is broken because all
-            // atoms discard the perform result (e.g., `perform X.op(url); 1`).
-            // Future code that uses the perform result in an integer context
-            // (e.g., `let x = perform HttpGet.request(url); x + 1`) would get
-            // a Z3 Sort mismatch error.
-            let result_name = format!("__perform_{}_{}", effect, operation);
-            if is_nondeterministic_source {
-                let result = nondeterministic_perform_result(
-                    ctx,
-                    &result_name,
-                    &arg_z3_values,
-                    vc.bitvec_i64,
-                );
-                env.insert(result_name, result.clone());
-                return Ok(result);
-            }
-            let has_str_params = vc
-                .module_env
-                .effect_defs
-                .get(effect.as_str())
-                .or_else(|| vc.module_env.effects.get(effect.as_str()))
-                .map(|def| def.params.iter().any(|p| p.type_name == "Str"))
-                .unwrap_or(false);
-            if has_str_params {
-                Ok(Z3String::new_const(ctx, result_name.as_str()).into())
-            } else {
-                Ok(Int::new_const(ctx, result_name.as_str()).into())
-            }
-        }
+        } => perform_to_z3(
+            vc,
+            PerformOperation {
+                effect,
+                receiver: receiver.as_deref(),
+                operation,
+                args,
+                span: span.as_ref(),
+            },
+            env,
+            solver_opt,
+        ),
 
         Expr::Async { body } => {
             // async ブロック: body を非同期コンテキストとして検証する。
@@ -9721,7 +9763,13 @@ pub(crate) fn expr_to_z3<'a>(
                         // a pre-havoc copy.
                         let mut pre_havoc_env = call_env.clone();
                         havoc_written_callee_fields(vc, &callee_atom, &mut call_env);
-                        let ens_ast = parse_expression(&caller_ensures);
+                        let ens_ast = match parse_closed_contract_expression_boxed_error(
+                            &caller_ensures,
+                            "callee ensures",
+                        ) {
+                            Ok(ast) => ast,
+                            Err(error) => return Err(*error),
+                        };
                         if use_rec_fn {
                             let unfold_key = if solver_opt.is_some()
                                 && !recursive_instance
@@ -9885,7 +9933,13 @@ pub(crate) fn expr_to_z3<'a>(
                             // requires の検証（宣言されている場合）
                             if let Some(ref fn_requires) = param.fn_contract_requires {
                                 if fn_requires.trim() != "true" {
-                                    let req_ast = parse_expression(fn_requires);
+                                    let req_ast = match super::constraints::parse_closed_contract_expression_boxed_error(
+                                        fn_requires,
+                                        "requires",
+                                    ) {
+                                        Ok(ast) => ast,
+                                        Err(error) => return Err(*error),
+                                    };
                                     let req_z3 =
                                         super::z3_types::with_array_shared_markers_restored(
                                             &mut contract_env,
@@ -9936,7 +9990,13 @@ pub(crate) fn expr_to_z3<'a>(
                             // ensures を事実として solver に追加
                             if let Some(fn_ensures) = param.fn_contract_ensures.as_deref() {
                                 if fn_ensures.trim() != "true" {
-                                    let ens_ast = parse_expression(fn_ensures);
+                                    let ens_ast = match super::constraints::parse_closed_contract_expression_boxed_error(
+                                        fn_ensures,
+                                        "ensures",
+                                    ) {
+                                        Ok(ast) => ast,
+                                        Err(error) => return Err(*error),
+                                    };
                                     let ens_z3 =
                                         super::z3_types::with_array_shared_markers_restored(
                                             &mut contract_env,
