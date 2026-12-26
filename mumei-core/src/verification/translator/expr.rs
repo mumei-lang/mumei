@@ -4,6 +4,7 @@ use super::super::*;
 use super::context::UnfoldCall;
 use super::*;
 use crate::lowering::{lower, LoweredType};
+use crate::verification::higher_order::CallbackTarget;
 use crate::verification::raising::{
     mark_abstract_call_result_unraisable, references_call_result, resolve_source_base_type,
 };
@@ -12,12 +13,20 @@ use serde_json::json;
 use z3::ast::Ast as _;
 use z3::{FuncDecl, Sort};
 
-fn check_callback_arguments<'a>(vc: &VCtx<'a>, callee: &Atom, args: &[Expr]) -> MumeiResult<()> {
-    for (index, arg) in args.iter().enumerate() {
-        let Some((transfer, target)) = higher_order::transfer(vc.module_env, callee, index, arg)
-        else {
-            continue;
-        };
+fn check_callback_argument<'a>(
+    vc: &VCtx<'a>,
+    callee: &Atom,
+    index: usize,
+    arg: &Expr,
+) -> MumeiResult<()> {
+    let transfer = higher_order::transfer_with_bindings(
+        vc.module_env,
+        callee,
+        index,
+        arg,
+        &vc.callback_bindings.borrow(),
+    );
+    if let Some((transfer, target)) = transfer {
         let param = &callee.params[index];
         if let Some(reason) = transfer.reason {
             let verdict = if reason == "contract clause does not parse" {
@@ -6111,9 +6120,15 @@ pub(crate) fn expr_to_z3<'a>(
             let struct_types_before = vc.local_struct_types.borrow().clone();
             let lambdas_before = vc.local_lambdas.borrow().clone();
             let int_types_before = vc.local_int_types.borrow().clone();
+            let callback_before = vc.callback_bindings.borrow().clone();
             vc.path_cond_stack.borrow_mut().push(c.clone());
             let mut then_env = env.clone();
-            let t = stmt_to_z3(vc, then_branch, &mut then_env, solver_opt);
+            let (t, then_callbacks) = {
+                let _frame = vc.callback_frame(callback_before.clone());
+                let value = stmt_to_z3(vc, then_branch, &mut then_env, solver_opt);
+                let callbacks = vc.callback_bindings.borrow().clone();
+                (value, callbacks)
+            };
             vc.path_cond_stack.borrow_mut().pop();
             let t = t?;
             let then_types = vc.local_enum_types.borrow().clone();
@@ -6128,7 +6143,12 @@ pub(crate) fn expr_to_z3<'a>(
             *vc.local_lambdas.borrow_mut() = lambdas_before.clone();
             vc.path_cond_stack.borrow_mut().push(c.not());
             let mut else_env = env.clone();
-            let e = stmt_to_z3(vc, else_branch, &mut else_env, solver_opt);
+            let (e, else_callbacks) = {
+                let _frame = vc.callback_frame(callback_before.clone());
+                let value = stmt_to_z3(vc, else_branch, &mut else_env, solver_opt);
+                let callbacks = vc.callback_bindings.borrow().clone();
+                (value, callbacks)
+            };
             vc.path_cond_stack.borrow_mut().pop();
             let else_types = vc.local_enum_types.borrow().clone();
             let else_struct_types = vc.local_struct_types.borrow().clone();
@@ -6192,6 +6212,8 @@ pub(crate) fn expr_to_z3<'a>(
             }
             *vc.local_lambdas.borrow_mut() = merged_lambdas;
             let (t, e) = unify_branch_sorts(t, e?)?;
+            vc.callback_bindings
+                .replace(callback_before.merge_branches(&[then_callbacks, else_callbacks]));
             // Branches ran on isolated env copies — merge their writes with
             // `ite(c, then, else)` per variable. Running both on the shared
             // env would apply every assignment unconditionally (the else
@@ -6207,6 +6229,11 @@ pub(crate) fn expr_to_z3<'a>(
         }
         Expr::Match { target, arms } => invoke_match_lowering(|| {
             let target_z3 = expr_to_z3(vc, target, env, solver_opt)?;
+            let callback_before = {
+                let mut bindings = vc.callback_bindings.borrow_mut();
+                bindings.invalidate_match_guard_writes(arms);
+                bindings.clone()
+            };
 
             // Declared enum type of the scrutinee, when it's a bare
             // parameter/`result` variable or a field chain rooted at a
@@ -6327,7 +6354,12 @@ pub(crate) fn expr_to_z3<'a>(
                             stack.push(cond.clone());
                         }
                         let coverage_mode = vc.in_match_guard_coverage.replace(true);
-                        let guard_z3 = expr_to_z3(vc, guard, &mut check_env, Some(check_solver));
+                        let guard_z3 = {
+                            let _frame = vc.callback_frame(callback_before.clone());
+                            vc.callback_bindings.borrow_mut().push_scope();
+                            vc.callback_bindings.borrow_mut().bind_pattern(&arm.pattern);
+                            expr_to_z3(vc, guard, &mut check_env, Some(check_solver))
+                        };
                         vc.in_match_guard_coverage.set(coverage_mode);
                         {
                             let mut stack = vc.path_cond_stack.borrow_mut();
@@ -6441,8 +6473,12 @@ pub(crate) fn expr_to_z3<'a>(
             // per-arm `env.clone()` scoping below.
             let lambdas_before = vc.local_lambdas.borrow().clone();
             let enum_types_before_arms = vc.local_enum_types.borrow().clone();
+            let mut callback_arms = Vec::with_capacity(arms.len());
 
             for arm in arms.iter() {
+                let _frame = vc.callback_frame(callback_before.clone());
+                vc.callback_bindings.borrow_mut().push_scope();
+                vc.callback_bindings.borrow_mut().bind_pattern(&arm.pattern);
                 *vc.local_lambdas.borrow_mut() = lambdas_before.clone();
                 *vc.local_enum_types.borrow_mut() = enum_types_before_arms.clone();
                 let mut arm_env = env.clone();
@@ -6602,6 +6638,8 @@ pub(crate) fn expr_to_z3<'a>(
                     }
                 }
                 let body_val = body_val?;
+                vc.callback_bindings.borrow_mut().pop_scope();
+                callback_arms.push(vc.callback_bindings.borrow().clone());
                 let array_result =
                     match_arm_array_result(vc, &arm.body, &body_val, &mut arm_env, solver_opt)?;
                 *vc.local_array_elem_types.borrow_mut() = array_elem_types_before_arm;
@@ -6640,6 +6678,8 @@ pub(crate) fn expr_to_z3<'a>(
 
             let result =
                 result.ok_or_else(|| MumeiError::verification("Match expression has no arms"))?;
+            vc.callback_bindings
+                .replace(callback_before.merge_branches(&callback_arms));
             let array_result = merge_match_array_results(&arm_array_results)?;
             if let Some(array) = result.as_array() {
                 let array_result = array_result.ok_or_else(|| {
@@ -7619,7 +7659,13 @@ fn bounded_quantifier_to_z3<'a>(
         .borrow_mut()
         .push((var_name.clone(), bound_var.clone().into()));
     let marks = obligation_marks(vc);
-    let condition_res = expr_to_z3(vc, &args[3], env, None);
+    let condition_res = {
+        let mut callbacks = vc.callback_bindings.borrow().clone();
+        callbacks.push_scope();
+        callbacks.bind_let(&var_name, CallbackTarget::Unknown);
+        let _frame = vc.callback_frame(callbacks);
+        expr_to_z3(vc, &args[3], env, None)
+    };
     vc.quantifier_binders.borrow_mut().pop();
     // Deferred checks inside the body only hold for binder
     // values in range; outside it the binder is unconstrained.
@@ -7775,8 +7821,13 @@ fn binary_op_to_z3<'a>(
                 lb.clone()
             };
             vc.path_cond_stack.borrow_mut().push(guard);
+            let callback_before = vc.callback_bindings.borrow().clone();
             let r = expr_to_z3(vc, right, env, solver_opt);
             vc.path_cond_stack.borrow_mut().pop();
+            let callback_right = vc.callback_bindings.replace(callback_before.clone());
+            vc.callback_bindings.replace(
+                callback_before.merge_branches(&[callback_before.clone(), callback_right]),
+            );
             let rb = r?
                 .as_bool()
                 .ok_or_else(|| MumeiError::type_error("Expected bool operand"))?;
@@ -8243,8 +8294,11 @@ fn call_ref_expr_to_z3<'a>(
     // `call(|a| …, …)` — inlines the lambda body the same way a
     // direct `f(…)` does. A lambda-bound variable shadows the
     // atom_ref/param-contract resolution below.
+    let target = vc.callback_bindings.borrow().eval_expr(callee);
     let lambda_callee = match callee {
-        Expr::Variable(var) => vc.local_lambdas.borrow().get(var).cloned(),
+        Expr::Variable(var) if !matches!(target, CallbackTarget::AtomRef(_)) => {
+            vc.local_lambdas.borrow().get(var).cloned()
+        }
         Expr::Lambda { .. } => Some(std::rc::Rc::new(LocalLambda::Closure {
             expr: callee.clone(),
             captured: vc.local_lambdas.borrow().clone(),
@@ -8259,21 +8313,7 @@ fn call_ref_expr_to_z3<'a>(
     let _callee_val = expr_to_z3(vc, callee, env, solver_opt)?;
 
     // callee が AtomRef の場合、参照先の atom 名を取得
-    let atom_name = if let Expr::AtomRef { name } = callee {
-        Some(name.clone())
-    } else if let Expr::Variable(var_name) = callee {
-        // 変数が atom_ref として束縛されている場合
-        // env から __atom_ref_ プレフィックスで探す
-        if env.contains_key(&format!("__atom_ref_{}", var_name)) {
-            Some(var_name.clone())
-        } else {
-            None
-        }
-    } else {
-        None
-    };
-
-    if let Some(ref callee_name) = atom_name {
+    if let CallbackTarget::AtomRef(ref callee_name) = target {
         if let Some(callee_atom) = vc.module_env.get_atom(callee_name).cloned() {
             if callee_atom.params.len() != args.len() {
                 return Err(MumeiError::verification(format!(
@@ -8283,13 +8323,13 @@ fn call_ref_expr_to_z3<'a>(
                     args.len()
                 )));
             }
-            check_callback_arguments(vc, &callee_atom, args)?;
             // 引数を Z3 で評価
             let mut arg_vals = Vec::new();
             let mut arg_leaf_snapshots = Vec::new();
             let mut earlier_array_aliases = Vec::new();
             for (index, arg) in args.iter().enumerate() {
                 reject_later_array_argument_mutation(vc, arg, &earlier_array_aliases)?;
+                check_callback_argument(vc, &callee_atom, index, arg)?;
                 let value = expr_to_z3(vc, arg, env, solver_opt)?;
                 if value.as_array().is_some() {
                     let aliases = array_argument_aliases(arg, &value, env);
@@ -9142,13 +9182,13 @@ fn user_defined_call_to_z3<'a>(
                 args.len()
             )));
         }
-        check_callback_arguments(vc, &callee, args)?;
         // 引数を評価
         let mut arg_vals = Vec::new();
         let mut arg_leaf_snapshots = Vec::new();
         let mut earlier_array_aliases = Vec::new();
         for (index, arg) in args.iter().enumerate() {
             reject_later_array_argument_mutation(vc, arg, &earlier_array_aliases)?;
+            check_callback_argument(vc, &callee, index, arg)?;
             let value = expr_to_z3(vc, arg, env, solver_opt)?;
             if value.as_array().is_some() {
                 let aliases = array_argument_aliases(arg, &value, env);
@@ -10311,6 +10351,12 @@ fn lambda_expr_to_z3<'a>(
     env: &mut Env<'a>,
     solver_opt: Option<&Solver<'a>>,
 ) -> MumeiResult<Dynamic<'a>> {
+    let mut callbacks = vc.callback_bindings.borrow().clone();
+    callbacks.push_scope();
+    for param in params {
+        callbacks.bind_let(&param.name, CallbackTarget::Unknown);
+    }
+    let _callback_frame = vc.callback_frame(callbacks);
     let ctx = vc.ctx;
     static LAMBDA_COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let lambda_id = LAMBDA_COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -10811,7 +10857,15 @@ fn apply_local_lambda<'a>(
     let saved_lambdas = std::mem::replace(&mut *vc.local_lambdas.borrow_mut(), call_lambdas);
     let enum_types_before = vc.local_enum_types.borrow().clone();
     let elem_types_before = vc.local_array_elem_types.borrow().clone();
-    let result = stmt_to_z3(vc, body, &mut call_env, solver_opt);
+    let result = {
+        let mut callbacks = vc.callback_bindings.borrow().clone();
+        callbacks.push_scope();
+        for param in params {
+            callbacks.bind_let(&param.name, CallbackTarget::Unknown);
+        }
+        let _callback_frame = vc.callback_frame(callbacks);
+        stmt_to_z3(vc, body, &mut call_env, solver_opt)
+    };
     *vc.local_int_types.borrow_mut() = int_types_before;
     *vc.local_lambdas.borrow_mut() = saved_lambdas;
     *vc.local_enum_types.borrow_mut() = enum_types_before;
@@ -11145,6 +11199,7 @@ mod perform_coverage_suppression_tests {
             local_struct_types: std::cell::RefCell::new(HashMap::new()),
             local_array_elem_types: std::cell::RefCell::new(HashMap::new()),
             local_lambdas: std::cell::RefCell::new(HashMap::new()),
+            callback_bindings: Default::default(),
             call_result_lens: std::cell::RefCell::new(HashMap::new()),
             call_result_fields: Default::default(),
             contracts_in_instantiation: std::cell::RefCell::new(Vec::new()),
