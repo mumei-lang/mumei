@@ -43,13 +43,16 @@ def nonblank_line_count(path: Path) -> int:
 
 
 def current_commit() -> str | None:
-    result = subprocess.run(
-        ["git", "rev-parse", "HEAD"],
-        cwd=ROOT,
-        capture_output=True,
-        check=False,
-        text=True,
-    )
+    try:
+        result = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=ROOT,
+            capture_output=True,
+            check=False,
+            text=True,
+        )
+    except OSError:
+        return None
     if result.returncode == 0:
         commit = result.stdout.strip()
         return commit or None

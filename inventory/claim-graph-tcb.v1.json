@@ -420,10 +420,10 @@
     }
   ],
   "schema_budget": {
-    "max_active": 33,
+    "max_active": 34,
     "budget_history": [
       {
-        "max_active": 33,
+        "max_active": 34,
         "reason": "initial baseline (R5)"
       }
     ],
@@ -591,6 +591,11 @@
       {
         "file": "schema/trust-approvals.schema.json",
         "family": "trust-approvals",
+        "status": "active"
+      },
+      {
+        "file": "schema/verification-evidence.schema.json",
+        "family": "verification-evidence",
         "status": "active"
       }
     ]

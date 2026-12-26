@@ -49,3 +49,15 @@ def test_measurement_shape_determinism_and_edge_one_totals() -> None:
             for kind in EXTERNAL_KINDS:
                 external = status_report["external"][kind]
                 assert external["count"] == len(external["ids"])
+
+
+def test_measurement_uses_null_commit_when_git_is_unavailable() -> None:
+    output = subprocess.run(
+        [sys.executable, str(SCRIPT), "--format", "json"],
+        cwd=ROOT,
+        env={"PATH": ""},
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert json.loads(output.stdout)["commit"] is None
