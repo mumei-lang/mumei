@@ -2,8 +2,9 @@
 
 `mumei.effect-trace-profile/v1` and `mumei.effect-trace/v1` define a minimal,
 schema-versioned way to describe and inspect a finite sequence of effect events.
-The initial supported domain is deliberately small: `single_file_line_read.v1`,
-operation `read_all_lines`.
+The supported domains are `single_file_line_read.v1` (`read_all_lines`) and
+`single_file_line_write.v1` (`write_all_lines`). A profile selects exactly one
+family; mixing their vocabulary or family-specific rules is rejected.
 
 The checker is deterministic and does not delegate adoption to the trace
 producer. An agent-generated trace is treated exactly like any other untrusted
@@ -19,7 +20,7 @@ unobserved or future executions.
 
 The following remain outside this profile unless separately evidenced:
 
-- behavior outside `single_file_line_read.v1` / `read_all_lines`
+- behavior outside the two supported single-file operations
 - OS, filesystem, network, signal, process, loader and dynamic-linker behavior
 - whether runtime capture was complete in reality
 - whether the runtime preserved ordering across threads or processes
@@ -53,15 +54,17 @@ The report reuses the assurance vocabulary `checked`, `assumed`, `unchecked`,
 explicitly record assumptions; this checker does not promote a trace to
 `assumed` by itself.
 
-## Request/response semantics in the initial domain
+## Request/response semantics
 
-The domain covers one file per trace. Requests that use different `path` values
-are outside the single-file profile and inconsistent. The initial domain
-recognizes only:
+Each domain covers one file per trace. Requests use one non-empty, trimmed
+`path` string. Different paths in a trace are inconsistent. Requests have a
+null `result`, and responses have null `arguments`. Both domains recognize
+`internal_state_transition` with effect `internal` when marked internal.
+
+### Line read
 
 - `file_line_read_request` / effect `file_line_read`
 - `file_line_read_response` / effect `file_line_read`
-- `internal_state_transition` / effect `internal` when marked internal
 
 A request has exactly one string `path` argument. A response result is one of:
 
@@ -74,7 +77,7 @@ The profile can declare these always-invariants:
 - `request_precedes_response`
 - `response_requires_request`
 - `at_most_one_response_per_request`
-- `no_request_after_eof`
+- `no_request_after_eof` (line read only)
 
 Always-invariants are evaluated at every observed event position when the
 observed events themselves establish the outcome. In an incomplete capture,
@@ -84,7 +87,7 @@ only when capture is complete and the execution itself reached normal or
 abnormal termination:
 
 - `normal_termination`
-- `eof_observed`
+- `eof_observed` (line read only)
 - `no_unresolved_requests`
 
 A profile intentionally chooses its rules. Omitting a rule means the checker
@@ -94,6 +97,30 @@ satisfy the declared rules vacuously. `checked` is not by itself evidence that
 a `read_all_lines` operation occurred; consumers needing that profile-level
 evidence must pin `eof_observed` together with `response_requires_request` and
 `request_precedes_response`.
+
+### Line write
+
+- `file_line_write_request` / effect `file_line_write`
+- `file_line_write_response` / effect `file_line_write`
+
+A request has exactly two arguments, `path` and a string `line`. A response
+result is exactly one of:
+
+- `{ "status": "committed", "bytes_written": 6 }`
+- `{ "status": "partial", "bytes_written": 2, "error": "short write" }`
+- `{ "status": "error", "error": "write rejected" }`
+- `{ "status": "resource_exhausted", "resource": "storage", "error": "quota exhausted" }`
+
+`bytes_written` is a non-negative integer within the unsigned 64-bit range;
+error and resource names are non-empty, trimmed strings. The checker does not
+verify the actual bytes, file contents, or durability.
+
+In addition to the shared correlation, uniqueness, and termination rules,
+line-write profiles can declare `no_request_after_partial_write` (no request
+may follow a partial response) and `all_writes_committed`. When evaluated, the
+latter requires a committed response for every observed request and fails on
+any non-committed response. It is vacuously satisfied for no observed writes;
+consumers must inspect the observation for an actual write.
 
 ## Termination, incomplete observation and external intervention
 
@@ -117,7 +144,7 @@ insufficient, so the result is `unchecked` rather than `checked`. A trace with
 `finite_runtime_observation`, is also `unchecked` even if the event sequence is
 internally coherent.
 
-## World-parameterized line reads
+## World-parameterized effect checks
 
 A profile can opt into a `world` without changing the input trace vocabulary.
 Older profiles without `world` retain their original behavior and report
@@ -126,11 +153,13 @@ shape. The three independent parameters are:
 | Parameter | Values | What the checker uses it for |
 | --- | --- | --- |
 | `scheduler` | `uninterrupted`, `external_kill` | A complete trace must match the expected absence or presence of external intervention. |
-| `resources` | `available`, `unspecified` | Availability is assumed, not measured. Without the assumption the trace stays unchecked. |
-| `service_response` | `success_only`, `success_or_error` | Both permit lines and EOF; only the latter covers an observed error response. |
+| `resources` | `available`, `exhaustible`, `unspecified` | `available` assumes resources are available and does not cover explicit exhaustion. `exhaustible` covers explicit exhaustion independently of the service response model. `unspecified` leaves the trace unchecked. |
+| `service_response` | `success_only`, `success_or_error`, `success_error_or_partial` | All cover successful responses. The last two cover errors; only `success_error_or_partial` additionally covers partial writes. |
 
-The diagnostic echoes the parameters and lists `io.trace-capture-fidelity` under
-`environment_premise_ids`, referring to the
+The diagnostic echoes the parameters and lists assumptions under
+`environment_premise_ids`: `io.trace-capture-fidelity` for every world,
+`io.write-commit-observability` for the write domain, and
+`io.resource-exhaustion-reporting` for the `exhaustible` world. They refer to the
 [environment premise ledger](../tests/fixtures/environment-premise-ledger.json).
 The reference does not establish that the premise holds. A `success_only` world
 does not establish that the trace came from a fixed-input replay. Nor does a
@@ -144,17 +173,20 @@ information. In that case the empty lists do not establish that there were no
 effects or uncovered responses. When the projection is available, the lists
 have distinct meanings:
 
-- `world.observed_effects` identifies each observable `request`, `commit` (a
-  successful line or EOF response, not a filesystem mutation), or
-  `error_response` by its trace sequence. Internal events are not included.
+- `world.observed_effects` identifies each observable effect by trace sequence.
+  `request` and `error_response` are shared. `commit` means a successful read
+  (line or EOF), not a filesystem mutation. A reported state change in a write
+  is `state_commit` or `partial_commit`. An explicit exhaustion response is
+  `resource_exhausted`. Internal events are not included.
 - `world.uncovered_responses` identifies the affected request sequence. An
-  `error_response` outside the world's response model is
+  `error_response`, `partial_write`, or `resource_exhausted` outside the world's model is
   `model_unsupported`; a request still pending at the boundary is
   `no_response`, or `aborted` if the execution was interrupted, using
   `incomplete_execution` from the
   [failure mapping vocabulary](TRANSFORMATION_EDGE_VOCABULARY.md).
-  Neither pending classification is an observed service outcome or implies
-  that the service could not have acted. Uncovered responses prevent a checked
+  A lost acknowledgement is indistinguishable from an unreceived request at
+  the trace boundary. Neither classification implies that the service could
+  not have acted. Uncovered responses prevent a checked
   result but do not erase earlier observed commits.
 
 `world.terminal_postconditions_evaluated` records whether the declared
@@ -167,20 +199,24 @@ prefix with any terminal postcondition is rejected, even if the supplied
 profile names the uninterrupted scheduler or an EOF was seen before the kill.
 A matching kill prefix without those postconditions is still unchecked as a
 completed run. A covered error can be checked as a finite error observation
-without witnessing successful completion.
+without witnessing successful completion. Likewise, a covered partial or
+exhausted response alone does not satisfy `all_writes_committed`.
 
 The [fixtures](../tests/fixtures/effect_trace/) exercise a normal ideal replay
 (`world_ideal_profile.json` with `line_read_valid_trace.json`), an error response,
 and a kill after a commit with a later request still pending. Compare them
 using the same `mumei evidence check-effect-trace <trace> --profile <profile> --json`
-command.
+command. The `world_write_*` fixtures exercise full and partial state commits,
+resource exhaustion, and a pending acknowledgement after a kill. These are
+checker fixtures, not an independent validation of the capture premises.
 
 mumei-lean has an independent Lean model of this classifier
 ([`EFFECT_TRACE_WORLD_MODEL.md`](https://github.com/mumei-lang/mumei-lean/blob/develop/docs/EFFECT_TRACE_WORLD_MODEL.md)).
-`tests/fixtures/effect_trace/world_lean_corpus.json` is replayed by both
-checkers. When a rule, failure kind or report field changes here, change the
-model and regenerate the corpus there, then copy it back. Agreement on the
-corpus is testing, not a proof that the two checkers are equivalent.
+`tests/fixtures/effect_trace/world_lean_corpus.json` covers the existing
+line-read model and is replayed by both checkers. When that shared behavior
+changes, change the model and regenerate the corpus there, then copy it back.
+The write family and new world options are not covered by that corpus.
+Agreement on it is testing, not a proof that the two checkers are equivalent.
 
 ## Failure classes and fail-closed behavior
 
@@ -197,6 +233,7 @@ Machine-readable failure kinds include:
 - `response_before_request`
 - `unresolved_request`
 - `request_after_eof`
+- `request_after_partial_write`
 - `terminal_postcondition_violated`
 - `abnormal_termination`
 - `external_intervention`

@@ -703,3 +703,333 @@ fn profile_without_rule_does_not_invent_that_rule() {
     let report = check(&profile, &trace);
     assert!(!failure_kinds(&report).contains(&"request_after_eof"));
 }
+
+fn write_profile() -> Value {
+    serde_json::from_str(include_str!(
+        "../../../tests/fixtures/effect_trace/world_write_ideal_profile.json"
+    ))
+    .unwrap()
+}
+
+fn write_trace() -> Value {
+    serde_json::from_str(include_str!(
+        "../../../tests/fixtures/effect_trace/world_write_valid_trace.json"
+    ))
+    .unwrap()
+}
+
+#[test]
+fn write_world_response_coverage_matrix() {
+    use crate::transformation_edge::FailureClassification::ModelUnsupported;
+    use ObservedEffectKind::{ErrorResponse, PartialCommit, ResourceExhausted, StateCommit};
+    for (result, observed_kind, uncovered_kind) in [
+        (
+            json!({"status": "committed", "bytes_written": u64::MAX}),
+            StateCommit,
+            None,
+        ),
+        (
+            json!({"status": "partial", "bytes_written": 0, "error": "short write"}),
+            PartialCommit,
+            Some(UncoveredResponseKind::PartialWrite),
+        ),
+        (
+            json!({"status": "error", "error": "write rejected"}),
+            ErrorResponse,
+            Some(UncoveredResponseKind::ErrorResponse),
+        ),
+        (
+            json!({"status": "resource_exhausted", "resource": "storage", "error": "quota"}),
+            ResourceExhausted,
+            Some(UncoveredResponseKind::ResourceExhausted),
+        ),
+    ] {
+        for service in [
+            "success_only",
+            "success_or_error",
+            "success_error_or_partial",
+        ] {
+            for resource in ["available", "exhaustible", "unspecified"] {
+                let mut profile = write_profile();
+                profile["terminal_postconditions"] = json!([]);
+                profile["world"]["service_response"] = json!(service);
+                profile["world"]["resources"] = json!(resource);
+                let trace = set_path(&write_trace(), "/events/3/result", result.clone());
+                let report = check(&profile, &trace);
+                let world = report.world.as_ref().unwrap();
+                let uncovered = match observed_kind {
+                    ErrorResponse => service == "success_only",
+                    PartialCommit => service != "success_error_or_partial",
+                    ResourceExhausted => resource == "available",
+                    _ => false,
+                };
+                let mut failures = Vec::new();
+                if resource == "unspecified" {
+                    failures.push("world_resources_unspecified");
+                }
+                if uncovered {
+                    failures.push("world_uncovered_responses");
+                }
+                assert_eq!(
+                    failure_kinds(&report),
+                    failures,
+                    "{result} / {service} / {resource}"
+                );
+                assert_eq!(
+                    report.status,
+                    if failures.is_empty() {
+                        TraceStatus::Checked
+                    } else {
+                        TraceStatus::Unchecked
+                    }
+                );
+                assert!(world.projection_available);
+                assert_eq!(world.observed_effects.last().unwrap().kind, observed_kind);
+                assert_eq!(world.uncovered_responses.len(), usize::from(uncovered));
+                if let Some(response) = world.uncovered_responses.first() {
+                    assert_eq!(response.request_sequence, 3);
+                    assert_eq!(response.kind, uncovered_kind.unwrap());
+                    assert_eq!(response.kind.classification(), ModelUnsupported);
+                    let mut malformed = serde_json::to_value(&report).unwrap();
+                    malformed["world"]["uncovered_responses"][0]["classification"] =
+                        json!("incomplete_execution");
+                    assert!(serde_json::from_value::<TraceCheckReport>(malformed).is_err());
+                }
+                let mut premises = vec![
+                    WorldPremiseId::TraceCaptureFidelity,
+                    WorldPremiseId::WriteCommitObservability,
+                ];
+                if resource == "exhaustible" {
+                    premises.push(WorldPremiseId::ResourceExhaustionReporting);
+                }
+                assert_eq!(world.environment_premise_ids, premises);
+                assert_eq!(
+                    serde_json::from_value::<TraceCheckReport>(
+                        serde_json::to_value(&report).unwrap()
+                    )
+                    .unwrap(),
+                    report
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn write_pending_acknowledgement_is_incomplete_not_an_observed_outcome() {
+    let mut profile = write_profile();
+    let trace = mutate_events(&write_trace(), |events| {
+        events.pop();
+    });
+    let report = check(&profile, &trace);
+    assert_eq!(failure_kinds(&report), ["world_uncovered_responses"]);
+    let world = report.world.unwrap();
+    assert!(!world.terminal_postconditions_evaluated);
+    assert_eq!(
+        world.uncovered_responses[0].kind,
+        UncoveredResponseKind::NoResponse
+    );
+    assert_eq!(
+        world.observed_effects.last().unwrap().kind,
+        ObservedEffectKind::Request
+    );
+    assert_eq!(
+        world.observed_effects[1].kind,
+        ObservedEffectKind::StateCommit
+    );
+
+    profile["world"]["scheduler"] = json!("external_kill");
+    let trace = set_path(&trace, "/termination/kind", json!("external_intervention"));
+    let report = check(&profile, &trace);
+    assert_eq!(report.status, TraceStatus::Inconsistent);
+    assert!(failure_kinds(&report).contains(&"kill_prefix_terminal_postconditions"));
+    profile["terminal_postconditions"] = json!([]);
+    let report = check(&profile, &trace);
+    assert_eq!(report.status, TraceStatus::Unchecked);
+    let world = report.world.unwrap();
+    assert_eq!(
+        world.uncovered_responses[0].kind,
+        UncoveredResponseKind::Aborted
+    );
+    assert_eq!(world.uncovered_responses[0].request_sequence, 3);
+    assert_eq!(
+        world.observed_effects.last().unwrap().kind,
+        ObservedEffectKind::Request
+    );
+}
+
+#[test]
+fn all_writes_committed_checks_completion_not_world_coverage() {
+    let mut profile = write_profile();
+    profile["world"]["service_response"] = json!("success_error_or_partial");
+    profile["world"]["resources"] = json!("exhaustible");
+    let report = check(&profile, &write_trace());
+    assert_eq!(report.status, TraceStatus::Checked);
+    assert!(report.world.unwrap().terminal_postconditions_evaluated);
+    for result in [
+        json!({"status": "partial", "bytes_written": 0, "error": "short write"}),
+        json!({"status": "error", "error": "write rejected"}),
+        json!({"status": "resource_exhausted", "resource": "storage", "error": "quota"}),
+    ] {
+        let trace = set_path(&write_trace(), "/events/3/result", result);
+        let report = check(&profile, &trace);
+        assert_eq!(report.status, TraceStatus::Inconsistent);
+        assert_eq!(failure_kinds(&report), ["terminal_postcondition_violated"]);
+        let world = report.world.unwrap();
+        assert!(world.terminal_postconditions_evaluated);
+        assert!(world.uncovered_responses.is_empty());
+    }
+
+    profile.as_object_mut().unwrap().remove("world");
+    let pending = mutate_events(&write_trace(), |events| {
+        events.pop();
+    });
+    let report = check(&profile, &pending);
+    assert_eq!(failure_kinds(&report), ["terminal_postcondition_violated"]);
+    let incomplete = set_path(&pending, "/capture/capture_complete", json!(false));
+    assert_eq!(
+        failure_kinds(&check(&profile, &incomplete)),
+        ["capture_incomplete"]
+    );
+    let empty = mutate_events(&write_trace(), Vec::clear);
+    assert_eq!(check(&profile, &empty).status, TraceStatus::Checked);
+}
+
+#[test]
+fn no_request_after_partial_write_is_an_optional_always_invariant() {
+    let mut profile = write_profile();
+    profile["terminal_postconditions"] = json!([]);
+    profile["world"]["service_response"] = json!("success_error_or_partial");
+    let trace = set_path(
+        &write_trace(),
+        "/events/1/result",
+        json!({"status": "partial", "bytes_written": 1, "error": "short write"}),
+    );
+    let report = check(&profile, &trace);
+    assert_eq!(report.status, TraceStatus::Inconsistent);
+    assert_eq!(failure_kinds(&report), ["request_after_partial_write"]);
+    assert!(!report.world.unwrap().projection_available);
+    let incomplete = set_path(&trace, "/capture/capture_complete", json!(false));
+    assert_eq!(
+        check(&profile, &incomplete).status,
+        TraceStatus::Inconsistent
+    );
+    profile["always_invariants"] = json!([]);
+    assert_eq!(check(&profile, &trace).status, TraceStatus::Checked);
+}
+
+#[test]
+fn profile_domain_operation_vocabulary_and_rules_are_coupled() {
+    for (profile, mixed) in [
+        (write_profile(), profile_json()),
+        (profile_json(), write_profile()),
+    ] {
+        for pointer in [
+            "/effect_domain",
+            "/operation",
+            "/event_vocabulary/request",
+            "/event_vocabulary/response",
+            "/always_invariants",
+            "/terminal_postconditions",
+        ] {
+            let malformed = set_path(&profile, pointer, mixed.pointer(pointer).unwrap().clone());
+            assert_eq!(
+                decode_profile(&bytes(&malformed)),
+                Err(TraceInputError::InvalidValue),
+                "{pointer}"
+            );
+        }
+    }
+    for (profile, trace) in [
+        (write_profile(), valid_trace_json()),
+        (profile_json(), write_trace()),
+    ] {
+        assert_eq!(check(&profile, &trace).status, TraceStatus::Unsupported);
+    }
+}
+
+#[test]
+fn malformed_line_write_payloads_fail_closed() {
+    for (pointer, values) in [
+        (
+            "/events/0/arguments",
+            vec![
+                json!(null),
+                json!({"path": "output.txt"}),
+                json!({"path": "", "line": "text"}),
+                json!({"path": " output.txt", "line": "text"}),
+                json!({"path": "output.txt", "line": 1}),
+                json!({"path": "output.txt", "line": "", "extra": true}),
+            ],
+        ),
+        ("/events/0/result", vec![json!({})]),
+        ("/events/1/arguments", vec![json!({})]),
+        (
+            "/events/1/result",
+            vec![
+                json!(null),
+                json!({"status": "ok", "line": "text"}),
+                json!({"status": "eof"}),
+                json!({"status": "committed"}),
+                json!({"status": "committed", "bytes_written": -1}),
+                json!({"status": "committed", "bytes_written": 1.5}),
+                json!({"status": "committed", "bytes_written": "1"}),
+                serde_json::from_str(
+                    r#"{"status":"committed","bytes_written":18446744073709551616}"#,
+                )
+                .unwrap(),
+                json!({"status": "committed", "bytes_written": 3, "error": "unexpected"}),
+                json!({"status": "partial", "bytes_written": 1}),
+                json!({"status": "partial", "bytes_written": 1, "error": " "}),
+                json!({"status": "error", "error": ""}),
+                json!({"status": "error", "error": "fail", "bytes_written": 0}),
+                json!({"status": "resource_exhausted", "error": "quota"}),
+                json!({"status": "resource_exhausted", "error": "quota", "resource": "storage "}),
+            ],
+        ),
+    ] {
+        for value in values {
+            let trace = set_path(&write_trace(), pointer, value.clone());
+            let report = check(&write_profile(), &trace);
+            assert_eq!(
+                report.status,
+                TraceStatus::Inconsistent,
+                "{pointer}: {value}"
+            );
+            assert!(
+                failure_kinds(&report).contains(&"malformed_domain_event"),
+                "{pointer}: {value}"
+            );
+            assert!(!report.world.unwrap().projection_available);
+        }
+    }
+    let empty_line = set_path(&write_trace(), "/events/0/arguments/line", json!(""));
+    let trace = set_path(&empty_line, "/events/1/result/bytes_written", json!(0));
+    assert_eq!(check(&write_profile(), &trace).status, TraceStatus::Checked);
+    let other_path = set_path(&trace, "/events/2/arguments/path", json!("other.txt"));
+    assert_eq!(
+        failure_kinds(&check(&write_profile(), &other_path)),
+        ["multiple_file_paths"]
+    );
+}
+
+#[test]
+fn exhaustible_read_world_has_no_write_commit_premise() {
+    let mut profile = profile_json();
+    profile["world"] = json!({
+        "scheduler": "uninterrupted",
+        "resources": "exhaustible",
+        "service_response": "success_error_or_partial",
+    });
+    let report = check(&profile, &valid_trace_json());
+    assert_eq!(report.status, TraceStatus::Checked);
+    let world = report.world.unwrap();
+    assert_eq!(world.observed_effects[1].kind, ObservedEffectKind::Commit);
+    assert_eq!(
+        world.environment_premise_ids,
+        [
+            WorldPremiseId::TraceCaptureFidelity,
+            WorldPremiseId::ResourceExhaustionReporting,
+        ]
+    );
+}

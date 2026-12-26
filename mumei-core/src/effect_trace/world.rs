@@ -1,6 +1,6 @@
 use super::{
-    add_failure, runtime_observation_present, EffectTrace, TerminalPostcondition, TerminationKind,
-    TraceFailure, Visibility, REQUEST_KIND, RESPONSE_KIND,
+    add_failure, runtime_observation_present, EffectFamily, EffectTrace, TerminalPostcondition,
+    TerminationKind, TraceFailure, Visibility,
 };
 use crate::transformation_edge::FailureClassification;
 use serde::de::{value::MapAccessDeserializer, MapAccess, Visitor};
@@ -19,6 +19,7 @@ pub enum SchedulerWorld {
 #[serde(rename_all = "snake_case")]
 pub enum ResourceWorld {
     Available,
+    Exhaustible,
     Unspecified,
 }
 
@@ -27,6 +28,7 @@ pub enum ResourceWorld {
 pub enum ServiceResponseWorld {
     SuccessOnly,
     SuccessOrError,
+    SuccessErrorOrPartial,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -42,7 +44,10 @@ pub struct WorldParameters {
 pub enum ObservedEffectKind {
     Request,
     Commit,
+    StateCommit,
+    PartialCommit,
     ErrorResponse,
+    ResourceExhausted,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -56,6 +61,8 @@ pub struct ObservedEffect {
 #[serde(rename_all = "snake_case")]
 pub enum UncoveredResponseKind {
     ErrorResponse,
+    PartialWrite,
+    ResourceExhausted,
     NoResponse,
     Aborted,
 }
@@ -63,7 +70,9 @@ pub enum UncoveredResponseKind {
 impl UncoveredResponseKind {
     pub fn classification(self) -> FailureClassification {
         match self {
-            Self::ErrorResponse => FailureClassification::ModelUnsupported,
+            Self::ErrorResponse | Self::PartialWrite | Self::ResourceExhausted => {
+                FailureClassification::ModelUnsupported
+            }
             Self::NoResponse | Self::Aborted => FailureClassification::IncompleteExecution,
         }
     }
@@ -111,6 +120,10 @@ impl TryFrom<UncoveredResponseWire> for UncoveredResponse {
 pub enum WorldPremiseId {
     #[serde(rename = "io.trace-capture-fidelity")]
     TraceCaptureFidelity,
+    #[serde(rename = "io.write-commit-observability")]
+    WriteCommitObservability,
+    #[serde(rename = "io.resource-exhaustion-reporting")]
+    ResourceExhaustionReporting,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -118,7 +131,8 @@ pub enum WorldPremiseId {
 pub struct WorldObservation {
     #[serde(deserialize_with = "deserialize_object")]
     pub parameters: WorldParameters,
-    pub environment_premise_ids: [WorldPremiseId; 1],
+    #[serde(deserialize_with = "deserialize_premise_ids")]
+    pub environment_premise_ids: Vec<WorldPremiseId>,
     pub projection_available: bool,
     #[serde(deserialize_with = "deserialize_objects")]
     pub observed_effects: Vec<ObservedEffect>,
@@ -137,6 +151,23 @@ pub(super) fn observation_when_present<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<WorldObservation>, D::Error> {
     deserialize_object(deserializer).map(Some)
+}
+
+fn deserialize_premise_ids<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<WorldPremiseId>, D::Error> {
+    let ids = Vec::<WorldPremiseId>::deserialize(deserializer)?;
+    if !ids.contains(&WorldPremiseId::TraceCaptureFidelity)
+        || ids
+            .iter()
+            .enumerate()
+            .any(|(index, id)| ids[..index].contains(id))
+    {
+        return Err(serde::de::Error::custom(
+            "environment premises must be unique and include trace capture fidelity",
+        ));
+    }
+    Ok(ids)
 }
 
 fn deserialize_object<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
@@ -175,6 +206,7 @@ fn deserialize_objects<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
 }
 
 pub(super) fn observe(
+    family: EffectFamily,
     parameters: WorldParameters,
     trace: &EffectTrace,
     requests: &BTreeMap<String, u64>,
@@ -187,10 +219,17 @@ pub(super) fn observe(
     let complete = trace.capture.capture_complete
         && trace.termination.kind != TerminationKind::IncompleteCapture;
     let can_project = failures.is_empty() && complete && runtime_observation_present(trace);
+    // A success-only world does not identify a fixed-input replay.
+    let mut environment_premise_ids = vec![WorldPremiseId::TraceCaptureFidelity];
+    if family == EffectFamily::LineWrite {
+        environment_premise_ids.push(WorldPremiseId::WriteCommitObservability);
+    }
+    if parameters.resources == ResourceWorld::Exhaustible {
+        environment_premise_ids.push(WorldPremiseId::ResourceExhaustionReporting);
+    }
     let mut observation = WorldObservation {
         parameters,
-        // A success-only world does not identify a fixed-input replay.
-        environment_premise_ids: [WorldPremiseId::TraceCaptureFidelity],
+        environment_premise_ids,
         projection_available: can_project,
         observed_effects: Vec::new(),
         uncovered_responses: Vec::new(),
@@ -222,37 +261,49 @@ pub(super) fn observe(
         return observation;
     }
 
+    let (request_kind, response_kind, _) = family.event_kinds();
     for event in trace
         .events
         .iter()
         .filter(|e| e.visibility == Visibility::Observable)
     {
-        let kind = match event.kind.as_str() {
-            REQUEST_KIND => ObservedEffectKind::Request,
-            RESPONSE_KIND
-                if event
-                    .result
-                    .get("status")
-                    .and_then(serde_json::Value::as_str)
-                    == Some("error") =>
-            {
-                if parameters.service_response == ServiceResponseWorld::SuccessOnly {
-                    // The correlation has already been checked; use sequence numbers rather
-                    // than echoing caller-supplied request IDs or service payloads.
-                    if let Some(sequence) =
-                        event.request_id.as_ref().and_then(|id| requests.get(id))
-                    {
-                        observation.uncovered_responses.push(UncoveredResponse::new(
-                            *sequence,
-                            UncoveredResponseKind::ErrorResponse,
-                        ));
-                    }
-                }
-                ObservedEffectKind::ErrorResponse
-            }
-            RESPONSE_KIND => ObservedEffectKind::Commit,
-            _ => continue,
+        let kind = if event.kind == request_kind {
+            ObservedEffectKind::Request
+        } else if event.kind == response_kind {
+            let Some(kind) = family.response_kind(&event.result) else {
+                continue;
+            };
+            kind
+        } else {
+            continue;
         };
+        let uncovered = match kind {
+            ObservedEffectKind::ErrorResponse
+                if parameters.service_response == ServiceResponseWorld::SuccessOnly =>
+            {
+                Some(UncoveredResponseKind::ErrorResponse)
+            }
+            ObservedEffectKind::PartialCommit
+                if parameters.service_response != ServiceResponseWorld::SuccessErrorOrPartial =>
+            {
+                Some(UncoveredResponseKind::PartialWrite)
+            }
+            ObservedEffectKind::ResourceExhausted
+                if parameters.resources == ResourceWorld::Available =>
+            {
+                Some(UncoveredResponseKind::ResourceExhausted)
+            }
+            _ => None,
+        };
+        // Use sequence numbers rather than echoing request IDs or service payloads.
+        if let (Some(kind), Some(sequence)) = (
+            uncovered,
+            event.request_id.as_ref().and_then(|id| requests.get(id)),
+        ) {
+            observation
+                .uncovered_responses
+                .push(UncoveredResponse::new(*sequence, kind));
+        }
         observation.observed_effects.push(ObservedEffect {
             sequence: event.sequence,
             kind,
@@ -260,7 +311,8 @@ pub(super) fn observe(
     }
     for (id, sequence) in requests {
         if !responses.contains_key(id) {
-            // Missing confirmation at the boundary is not an observed service abort.
+            // At the trace boundary, a lost acknowledgement is indistinguishable
+            // from an unreceived request; neither is an observed service abort.
             let kind = if interrupted {
                 UncoveredResponseKind::Aborted
             } else {
