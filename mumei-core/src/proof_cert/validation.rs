@@ -1,5 +1,5 @@
 use super::generation::compute_atom_content_hash_for_version;
-use super::models::{AtomCertificate, LeanResultMetadata, ProofCertificate};
+use super::models::{AtomCertificate, LeanResultMetadata, ProofCertificate, SecondCheckerOutcome};
 use super::status;
 use crate::verification::{self, ModuleEnv};
 use sha2::{Digest, Sha256};
@@ -366,31 +366,46 @@ pub fn lean_translator_metadata_is_current(atom: &AtomCertificate) -> bool {
 fn lean_result_metadata_is_current(metadata: &LeanResultMetadata) -> bool {
     metadata.status == status::LEAN_STATUS_VERIFIED
         && !metadata.theorem_name.is_empty()
-        && metadata.translator_version == verification::LEAN_TRANSLATOR_VERSION
+        && lean_result_translator_is_current(metadata)
+}
+
+pub(crate) fn lean_result_translator_is_current(metadata: &LeanResultMetadata) -> bool {
+    metadata.translator_version == verification::LEAN_TRANSLATOR_VERSION
         && metadata.bridge_lemma_hash == verification::LEAN_BRIDGE_LEMMA_HASH
+}
+
+pub(crate) fn lean_dual_check_audit_passed(metadata: &LeanResultMetadata) -> bool {
+    metadata.axiom_audit.as_deref() == Some("passed")
+        && matches!(
+            lean_axiom_audit_for_metadata(metadata),
+            LeanAxiomAudit::Passed { .. }
+        )
 }
 
 pub fn lean_dual_check_status(atom: &AtomCertificate) -> LeanDualCheck {
     let Some(metadata) = atom.lean_dual_check.as_ref() else {
         return LeanDualCheck::Absent;
     };
-    if metadata.status != status::LEAN_STATUS_VERIFIED || metadata.theorem_name.is_empty() {
+    if matches!(
+        metadata.outcome,
+        Some(SecondCheckerOutcome::Refuted | SecondCheckerOutcome::Nondecision)
+    ) || metadata.status != status::LEAN_STATUS_VERIFIED
+        || metadata.theorem_name.is_empty()
+    {
         return LeanDualCheck::NotVerified;
     }
-    if !lean_result_metadata_is_current(metadata) {
+    if !lean_result_metadata_is_current(metadata)
+        || metadata
+            .obligation_binding
+            .as_ref()
+            .is_some_and(|binding| !binding.matches(atom))
+    {
         return LeanDualCheck::Stale;
     }
-    match lean_axiom_audit_for_metadata(metadata) {
-        LeanAxiomAudit::Passed { .. }
-            if metadata.axiom_audit.as_deref() == Some("passed")
-                && metadata.kernel_axioms.is_some() =>
-        {
-            LeanDualCheck::Passed
-        }
-        LeanAxiomAudit::Passed { .. }
-        | LeanAxiomAudit::Rejected { .. }
-        | LeanAxiomAudit::Error
-        | LeanAxiomAudit::Unaudited => LeanDualCheck::AxiomRejected,
+    if lean_dual_check_audit_passed(metadata) {
+        LeanDualCheck::Passed
+    } else {
+        LeanDualCheck::AxiomRejected
     }
 }
 

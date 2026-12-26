@@ -23,7 +23,7 @@ def book(*atoms, blockers=()):
         "summary": {"total": len(atoms)},
         "dual_checker_release": {
             "profile": "closed-integer-contracts/v1",
-            "accepted": not blockers and bool(atoms) and agreement == len(atoms),
+            "accepted": not blockers and bool(atoms) and all(reason == "both_discharged" for _, _, reason in atoms),
             "agreement": agreement,
             "comparable": agreement + disagreement,
             "incomparable": len(atoms) - agreement - disagreement,
@@ -129,6 +129,25 @@ def test_empty_cohort_and_empty_scope_cannot_pass():
     assert empty["first_run_timing_ms"]["total"] is None
     assert not measure.decision(empty, empty, [])["cost"]
     report = measure.valid_report(book(blockers=["empty_scope"]))
+    assert not report["accepted"]
+
+
+def test_explicit_outcomes_do_not_promote_refuted_obligations():
+    payload = book(("a", "agreement", "both_refuted"))
+    report = measure.valid_report(payload)
+    assert report["agreement"] == report["comparable"] == 1
+    assert not report["accepted"]
+    payload["dual_checker_release"]["accepted"] = True
+    with pytest.raises(ValueError, match="inconsistent acceptance"):
+        measure.valid_report(payload)
+
+
+@pytest.mark.parametrize("reason", [
+    "second_checker_nondecision", "obligation_binding_mismatch", "uncheckable_refutation",
+])
+def test_explicit_incomparable_reasons_are_recognized(reason):
+    report = measure.valid_report(book(("a", "incomparable", reason)))
+    assert report["atoms"][0]["reason"] == reason
     assert not report["accepted"]
 
 
