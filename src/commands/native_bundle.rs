@@ -3175,7 +3175,10 @@ fn build_single(
             ..Default::default()
         },
     )
-    .map_err(|_| BundleError("source verification failed"))?;
+    .map_err(|error| {
+        print_source_verification_failure(&atom.name, &error);
+        BundleError("source verification failed")
+    })?;
     env.mark_verified(&atom.name);
     let reuse_policy = proof_cert::ReusePolicy::no_reuse();
     let permit = proof_cert::AcceptancePermit::fresh_z3(
@@ -3343,6 +3346,17 @@ fn emit_module(
     Ok((components(stage)?, object_build, link_build, build_time))
 }
 
+fn print_source_verification_failure(atom_name: &str, error: &verification::MumeiError) {
+    let message = match error {
+        verification::MumeiError::VerificationError { msg, .. }
+        | verification::MumeiError::CodegenError { msg, .. }
+        | verification::MumeiError::TypeError { msg, .. } => msg.as_str(),
+        verification::MumeiError::ContractMutation { .. } => "contract mutation",
+    };
+    let summary = message.lines().next().unwrap_or("verification failed");
+    eprintln!("source verification failed for atom '{atom_name}': {summary}");
+}
+
 fn emit_module_artifacts(
     atoms: &[parser::Atom],
     types: &[parser::RefinedType],
@@ -3392,7 +3406,10 @@ fn emit_module_artifacts(
                 ..Default::default()
             },
         )
-        .map_err(|_| BundleError("source verification failed"))?;
+        .map_err(|error| {
+            print_source_verification_failure(&atom.name, &error);
+            BundleError("source verification failed")
+        })?;
         env.mark_verified(&atom.name);
         lowered.push(hir_atom);
     }
