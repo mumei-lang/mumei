@@ -647,3 +647,64 @@ fn an_aliased_callback_keeps_its_contract_and_result_type() {
         }
     }
 }
+
+#[test]
+fn an_aliased_callback_keeps_its_argument_domains() {
+    for (case, requires, expected) in [
+        ("in_range", "n >= 0 && n <= 4294967295", true),
+        ("above_u32_max", "n >= 0", false),
+    ] {
+        let source = format!(
+            "atom apply(f: atom_ref(u32) -> u32, n: i64) -> i64\n\
+             requires: {requires};\n\
+             contract(f): ensures: result >= 0;\n\
+             ensures: result >= 0;\n\
+             body: {{ let g = f; call(g, n) }};\n"
+        );
+        let output = run("verify", &source);
+        assert_eq!(
+            output.status.success(),
+            expected,
+            "{case}: {}",
+            text(&output)
+        );
+        if !expected {
+            assert!(
+                text(&output).contains("may be outside the 'u32' domain"),
+                "{case}: {}",
+                text(&output)
+            );
+        }
+    }
+}
+
+#[test]
+fn a_callee_is_resolved_before_its_arguments_reassign_it() {
+    for (case, first, second, expected) in [
+        ("callee_accepts", "arg0 >= 0", "arg0 > 0", true),
+        ("callee_rejects", "arg0 > 0", "arg0 >= 0", false),
+    ] {
+        let source = format!(
+            "atom apply(f: atom_ref(i64) -> i64, h: atom_ref(i64) -> i64) -> i64\n\
+             requires: true;\n\
+             contract(f): requires: {first};\n\
+             contract(h): requires: {second};\n\
+             ensures: true;\n\
+             body: {{ let g = f; call(g, {{ g = h; 0 }}) }};\n"
+        );
+        let output = run("verify", &source);
+        assert_eq!(
+            output.status.success(),
+            expected,
+            "{case}: {}",
+            text(&output)
+        );
+        if !expected {
+            assert!(
+                text(&output).contains("precondition 'arg0 > 0' may not hold"),
+                "{case}: {}",
+                text(&output)
+            );
+        }
+    }
+}

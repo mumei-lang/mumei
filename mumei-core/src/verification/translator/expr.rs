@@ -2223,22 +2223,21 @@ fn function_type_of_param(
         })
 }
 
-/// The parameter a callee name stands for: the parameter itself, or the
-/// function-typed one whose value a local such as `let g = f;` holds.
+/// The parameter a callee name stands for: the function-typed one whose value it
+/// currently holds (`let g = f;`), else the parameter of that name.
 fn callback_param_of_local<'p, 'a>(
     vc: &VCtx<'a>,
     atom: &'p Atom,
     name: &str,
     env: &Env<'a>,
 ) -> Option<&'p crate::parser::ast::Param> {
-    if let Some(param) = atom.params.iter().find(|p| p.name == name) {
-        return Some(param);
-    }
-    let value = env.get(name)?;
-    atom.params.iter().find(|p| {
-        function_type_of_param(vc, p).is_some()
-            && *value == datatype::param_z3_value_for_vc(vc, &p.name, p.type_name.as_deref())
-    })
+    let held = env.get(name).and_then(|value| {
+        atom.params.iter().find(|p| {
+            function_type_of_param(vc, p).is_some()
+                && *value == datatype::param_z3_value_for_vc(vc, &p.name, p.type_name.as_deref())
+        })
+    });
+    held.or_else(|| atom.params.iter().find(|p| p.name == name))
 }
 
 fn bind_pattern_int_types(
@@ -9802,12 +9801,30 @@ pub(crate) fn expr_to_z3<'a>(
             // 宣言されている場合、その契約を使って結果を制約する。
             // これにより trusted マーカーなしで高階関数を検証できる。
 
+            // Resolved before the arguments run, which may reassign the callee.
+            let callback = match (callee.as_ref(), vc.current_atom) {
+                (Expr::Variable(name), Some(atom)) => {
+                    callback_param_of_local(vc, atom, name, env).map(|param| (name, param))
+                }
+                _ => None,
+            };
+
             let mut arg_vals = Vec::new();
             for arg in args {
                 arg_vals.push(expr_to_z3(vc, arg, env, solver_opt)?);
             }
             vc.reject_quantifier_dependent_call("call", &arg_vals)?;
-            check_function_param_call_domains(vc, solver_opt, callee, args, &arg_vals, env)?;
+            if let Some((callee_var_name, param)) = callback {
+                check_function_param_call_domains(
+                    vc,
+                    solver_opt,
+                    callee_var_name,
+                    param,
+                    args,
+                    &arg_vals,
+                    env,
+                )?;
+            }
             reject_shared_array_mutating_call_args(
                 vc,
                 CalleeRef::Expr(callee.as_ref()),
@@ -9835,136 +9852,117 @@ pub(crate) fn expr_to_z3<'a>(
                 Int::new_const(ctx, format!("call_ref_dynamic_{}", id)).into();
 
             // callee が Variable の場合、current_atom のパラメータから contract 情報を取得
-            if let Expr::Variable(callee_var_name) = callee.as_ref() {
-                if let Some(current_atom) = vc.current_atom {
-                    if let Some(param) =
-                        callback_param_of_local(vc, current_atom, callee_var_name, env)
-                    {
-                        let return_type_name = function_type_of_param(vc, param)
-                            .and_then(|ty| ty.fn_return_type().map(|ty| ty.display_name()));
-                        if return_type_name
-                            .as_deref()
-                            .is_some_and(|ty| vc.module_env.resolve_base_type(ty) == "bool")
-                        {
-                            result =
-                                Bool::new_const(ctx, format!("call_ref_dynamic_{}", id)).into();
-                        }
-                        assume_fixed_width_result_domain(
-                            vc,
-                            solver_opt,
-                            return_type_name.as_deref(),
-                            &result,
-                        );
+            if let Some((callee_var_name, param)) = callback {
+                let return_type_name = function_type_of_param(vc, param)
+                    .and_then(|ty| ty.fn_return_type().map(|ty| ty.display_name()));
+                if return_type_name
+                    .as_deref()
+                    .is_some_and(|ty| vc.module_env.resolve_base_type(ty) == "bool")
+                {
+                    result = Bool::new_const(ctx, format!("call_ref_dynamic_{}", id)).into();
+                }
+                assume_fixed_width_result_domain(
+                    vc,
+                    solver_opt,
+                    return_type_name.as_deref(),
+                    &result,
+                );
 
-                        // Check either clause when a callback contract is declared.
-                        if param.fn_contract_ensures.is_some()
-                            || param.fn_contract_requires.is_some()
-                        {
-                            let mut contract_env = env.clone();
+                // Check either clause when a callback contract is declared.
+                if param.fn_contract_ensures.is_some() || param.fn_contract_requires.is_some() {
+                    let mut contract_env = env.clone();
 
-                            // atom_ref のパラメータ型情報から引数名を生成
-                            // atom_ref(i64) -> i64 の場合、arg0 として引数をマッピング
-                            // atom_ref(i64, i64) -> i64 の場合、arg0, arg1 として引数をマッピング
-                            for (i, arg_val) in arg_vals.iter().enumerate() {
-                                contract_env.insert(format!("arg{}", i), arg_val.clone());
-                            }
+                    // atom_ref のパラメータ型情報から引数名を生成
+                    // atom_ref(i64) -> i64 の場合、arg0 として引数をマッピング
+                    // atom_ref(i64, i64) -> i64 の場合、arg0, arg1 として引数をマッピング
+                    for (i, arg_val) in arg_vals.iter().enumerate() {
+                        contract_env.insert(format!("arg{}", i), arg_val.clone());
+                    }
 
-                            // 最初の引数を "x" としてもマッピング（よくある1引数パターン用）
-                            if let Some(first_arg) = arg_vals.first() {
-                                contract_env.insert("x".to_string(), first_arg.clone());
-                            }
-                            // 2引数の場合 "y" もマッピング
-                            if let Some(second_arg) = arg_vals.get(1) {
-                                contract_env.insert("y".to_string(), second_arg.clone());
-                            }
+                    // 最初の引数を "x" としてもマッピング（よくある1引数パターン用）
+                    if let Some(first_arg) = arg_vals.first() {
+                        contract_env.insert("x".to_string(), first_arg.clone());
+                    }
+                    // 2引数の場合 "y" もマッピング
+                    if let Some(second_arg) = arg_vals.get(1) {
+                        contract_env.insert("y".to_string(), second_arg.clone());
+                    }
 
-                            // result をマッピング
-                            contract_env.insert("result".to_string(), result.clone());
+                    // result をマッピング
+                    contract_env.insert("result".to_string(), result.clone());
 
-                            // requires の検証（宣言されている場合）
-                            if let Some(ref fn_requires) = param.fn_contract_requires {
-                                if fn_requires.trim() != "true" {
-                                    let req_ast = parse_expression(fn_requires);
-                                    let req_z3 =
-                                        super::z3_types::with_array_shared_markers_restored(
-                                            &mut contract_env,
-                                            |env| {
-                                                expr_to_z3_with_domain_obligations(
-                                                    vc, &req_ast, env, None,
-                                                )
-                                            },
-                                        )
-                                        .map_err(|e| MumeiError::verification(format!(
-                                            "call_with_contract({}): failed to evaluate requires '{}': {}",
-                                            callee_var_name, fn_requires, e
-                                        )))?;
-                                    let req_bool = req_z3.as_bool().ok_or_else(|| {
-                                        MumeiError::verification(format!(
-                                            "call_with_contract({}): requires '{}' must be boolean",
-                                            callee_var_name, fn_requires
-                                        ))
-                                    })?;
-                                    if let Some(solver) = solver_opt {
-                                        solver.push();
-                                        for cond in vc.path_cond_stack.borrow().iter() {
-                                            solver.assert(cond);
-                                        }
-                                        solver.assert(&req_bool.not());
-                                        let sat_result =
-                                            super::context::check_with_literal_lemmas(vc, solver);
-                                        solver.pop(1);
-                                        if sat_result == SatResult::Sat {
-                                            return Err(MumeiError::verification(format!(
-                                                "call_with_contract({}): precondition '{}' may not hold at call site",
-                                                callee_var_name, fn_requires
-                                            ))
-                                            .with_help(
-                                                "関数パラメータの事前条件を満たしていません。引数の制約を確認してください",
-                                            )
-                                            .with_verdict(crate::verification::VerdictKind::Rejected));
-                                        }
-                                        if sat_result == SatResult::Unknown {
-                                            return Err(MumeiError::verification(format!(
-                                                "call_with_contract({}): precondition '{}' could not be decided (Z3 unknown)",
-                                                callee_var_name, fn_requires
-                                            ))
-                                            .with_verdict(crate::verification::VerdictKind::Inconclusive));
-                                        }
-                                    }
+                    // requires の検証（宣言されている場合）
+                    if let Some(ref fn_requires) = param.fn_contract_requires {
+                        if fn_requires.trim() != "true" {
+                            let req_ast = parse_expression(fn_requires);
+                            let req_z3 = super::z3_types::with_array_shared_markers_restored(
+                                &mut contract_env,
+                                |env| expr_to_z3_with_domain_obligations(vc, &req_ast, env, None),
+                            )
+                            .map_err(|e| {
+                                MumeiError::verification(format!(
+                                    "call_with_contract({}): failed to evaluate requires '{}': {}",
+                                    callee_var_name, fn_requires, e
+                                ))
+                            })?;
+                            let req_bool = req_z3.as_bool().ok_or_else(|| {
+                                MumeiError::verification(format!(
+                                    "call_with_contract({}): requires '{}' must be boolean",
+                                    callee_var_name, fn_requires
+                                ))
+                            })?;
+                            if let Some(solver) = solver_opt {
+                                solver.push();
+                                for cond in vc.path_cond_stack.borrow().iter() {
+                                    solver.assert(cond);
+                                }
+                                solver.assert(&req_bool.not());
+                                let sat_result =
+                                    super::context::check_with_literal_lemmas(vc, solver);
+                                solver.pop(1);
+                                if sat_result == SatResult::Sat {
+                                    return Err(MumeiError::verification(format!(
+                                        "call_with_contract({}): precondition '{}' may not hold at call site",
+                                        callee_var_name, fn_requires
+                                    ))
+                                    .with_help(
+                                        "関数パラメータの事前条件を満たしていません。引数の制約を確認してください",
+                                    )
+                                    .with_verdict(crate::verification::VerdictKind::Rejected));
+                                }
+                                if sat_result == SatResult::Unknown {
+                                    return Err(MumeiError::verification(format!(
+                                        "call_with_contract({}): precondition '{}' could not be decided (Z3 unknown)",
+                                        callee_var_name, fn_requires
+                                    ))
+                                    .with_verdict(crate::verification::VerdictKind::Inconclusive));
                                 }
                             }
+                        }
+                    }
 
-                            // ensures を事実として solver に追加
-                            if let Some(fn_ensures) = param.fn_contract_ensures.as_deref() {
-                                if fn_ensures.trim() != "true" {
-                                    let ens_ast = parse_expression(fn_ensures);
-                                    let ens_z3 =
-                                        super::z3_types::with_array_shared_markers_restored(
-                                            &mut contract_env,
-                                            |env| {
-                                                expr_to_z3_with_domain_obligations(
-                                                    vc, &ens_ast, env, None,
-                                                )
-                                            },
-                                        )
-                                    .map_err(|e| MumeiError::verification(format!(
-                                        "call_with_contract({}): failed to evaluate ensures '{}': {}",
-                                        callee_var_name, fn_ensures, e
-                                    )))?;
-                                    if let Some(ens_bool) = ens_z3.as_bool() {
-                                        if let Some(solver) = solver_opt {
-                                            solver
-                                                .assert(&vc.call_fact_for_current_path(&ens_bool));
-                                            profile_solver_assertion(
-                                                vc,
-                                                &format!(
-                                                    "call_with_contract_{}_ensures",
-                                                    callee_var_name
-                                                ),
-                                                None,
-                                            );
-                                        }
-                                    }
+                    // ensures を事実として solver に追加
+                    if let Some(fn_ensures) = param.fn_contract_ensures.as_deref() {
+                        if fn_ensures.trim() != "true" {
+                            let ens_ast = parse_expression(fn_ensures);
+                            let ens_z3 = super::z3_types::with_array_shared_markers_restored(
+                                &mut contract_env,
+                                |env| expr_to_z3_with_domain_obligations(vc, &ens_ast, env, None),
+                            )
+                            .map_err(|e| {
+                                MumeiError::verification(format!(
+                                    "call_with_contract({}): failed to evaluate ensures '{}': {}",
+                                    callee_var_name, fn_ensures, e
+                                ))
+                            })?;
+                            if let Some(ens_bool) = ens_z3.as_bool() {
+                                if let Some(solver) = solver_opt {
+                                    solver.assert(&vc.call_fact_for_current_path(&ens_bool));
+                                    profile_solver_assertion(
+                                        vc,
+                                        &format!("call_with_contract_{}_ensures", callee_var_name),
+                                        None,
+                                    );
                                 }
                             }
                         }
@@ -10301,21 +10299,12 @@ pub(crate) fn expr_to_z3<'a>(
 fn check_function_param_call_domains<'a>(
     vc: &VCtx<'a>,
     solver_opt: Option<&Solver<'a>>,
-    callee: &Expr,
+    callee_var_name: &str,
+    param: &crate::parser::ast::Param,
     args: &[Expr],
     arg_vals: &[Dynamic<'a>],
     env: &Env<'a>,
 ) -> MumeiResult<()> {
-    let Expr::Variable(callee_var_name) = callee else {
-        return Ok(());
-    };
-    let Some(param) = vc.current_atom.and_then(|atom| {
-        atom.params
-            .iter()
-            .find(|param| param.name == *callee_var_name)
-    }) else {
-        return Ok(());
-    };
     let function_type = function_type_of_param(vc, param);
     let Some(function_type) = function_type else {
         return Err(MumeiError::verification(format!(
