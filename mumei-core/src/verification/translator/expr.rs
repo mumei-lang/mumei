@@ -9776,7 +9776,8 @@ pub(crate) fn expr_to_z3<'a>(
             static DYNAMIC_CALL_COUNTER: std::sync::atomic::AtomicUsize =
                 std::sync::atomic::AtomicUsize::new(0);
             let id = DYNAMIC_CALL_COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            let result: Dynamic = Int::new_const(ctx, format!("call_ref_dynamic_{}", id)).into();
+            let mut result: Dynamic =
+                Int::new_const(ctx, format!("call_ref_dynamic_{}", id)).into();
 
             // callee が Variable の場合、current_atom のパラメータから contract 情報を取得
             if let Expr::Variable(callee_var_name) = callee.as_ref() {
@@ -9788,6 +9789,13 @@ pub(crate) fn expr_to_z3<'a>(
                     {
                         let return_type_name = function_type_of_param(vc, param)
                             .and_then(|ty| ty.fn_return_type().map(|ty| ty.display_name()));
+                        if return_type_name
+                            .as_deref()
+                            .is_some_and(|ty| vc.module_env.resolve_base_type(ty) == "bool")
+                        {
+                            result =
+                                Bool::new_const(ctx, format!("call_ref_dynamic_{}", id)).into();
+                        }
                         assume_fixed_width_result_domain(
                             vc,
                             solver_opt,

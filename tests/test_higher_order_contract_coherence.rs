@@ -569,3 +569,40 @@ fn a_boolean_callback_guarantee_naming_only_the_result_verifies() {
     let result = run("verify", source);
     assert!(result.status.success(), "{}", text(&result));
 }
+
+#[test]
+fn a_boolean_callback_result_is_a_boolean_in_a_chained_callback() {
+    for (case, first_guarantee, body, expected) in [
+        ("nested", ", ensures: result", "call(g, call(f, b))", true),
+        (
+            "let_bound",
+            ", ensures: result",
+            "{ let first = call(f, b); call(g, first) }",
+            true,
+        ),
+        ("unguaranteed", "", "call(g, call(f, b))", false),
+    ] {
+        let source = format!(
+            "atom apply(f: atom_ref(bool) -> bool, g: atom_ref(bool) -> bool, b: bool) -> bool\n\
+             requires: b;\n\
+             contract(f): requires: arg0{first_guarantee};\n\
+             contract(g): requires: arg0, ensures: result;\n\
+             ensures: result;\n\
+             body: {body};\n"
+        );
+        let output = run("verify", &source);
+        assert_eq!(
+            output.status.success(),
+            expected,
+            "{case}: {}",
+            text(&output)
+        );
+        if !expected {
+            assert!(
+                text(&output).contains("call_with_contract(g): precondition 'arg0' may not hold"),
+                "{case}: {}",
+                text(&output)
+            );
+        }
+    }
+}
