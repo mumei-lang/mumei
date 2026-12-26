@@ -839,7 +839,7 @@ fn double_check_decoded(
         let boundary_verdict = boundary_verdicts.remove(&index);
         if form.op.is_boundary() {
             let verdict = boundary_verdict.unwrap_or(Verdict::Unchecked("boundary_not_checked"));
-            report.record(instruction, form.family, verdict);
+            report.record_step(instruction, &form, verdict);
             continue;
         }
         let producer = form
@@ -891,13 +891,7 @@ fn double_check_decoded(
             }
             (verdict, _) => verdict,
         };
-        let partial = matches!(verdict, Verdict::Agree) && form.op.compares_partial_successor();
-        report.record(instruction, form.family, verdict);
-        if partial {
-            report
-                .relations
-                .insert(instruction.offset, StepRelation::Partial);
-        }
+        report.record_step(instruction, &form, verdict);
         // A relocated jump is checked as a local jump, which is not the
         // transition the object performs.
         if boundary_input.is_some_and(|input| is_relocated_jump(instruction, input.call_targets)) {
@@ -908,6 +902,15 @@ fn double_check_decoded(
 }
 
 impl IndependentSemanticsReport {
+    fn record_step(&mut self, instruction: &Instruction, form: &Form, verdict: Verdict) {
+        let partial = matches!(verdict, Verdict::Agree) && form.op.compares_partial_successor();
+        self.record(instruction, form.family, verdict);
+        if partial {
+            self.relations
+                .insert(instruction.offset, StepRelation::Partial);
+        }
+    }
+
     fn record(
         &mut self,
         instruction: &Instruction,

@@ -3265,6 +3265,14 @@ fn signed_and_unsigned_division_boundaries_pass_on_their_defined_domain() {
         );
     }
     assert!(report.unchecked.is_empty(), "{listing:?}: {report:?}");
+    // Division leaves the flags undefined, so it supports inclusion only.
+    for mnemonic in ["idivq", "divl"] {
+        assert_eq!(
+            relation_of(&report, mnemonic),
+            Some(StepRelation::Partial),
+            "{mnemonic}: {report:?}"
+        );
+    }
 }
 
 #[test]
