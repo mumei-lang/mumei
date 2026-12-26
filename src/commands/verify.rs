@@ -1283,20 +1283,14 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
     if let Some(ffi_calls) =
         mumei_core::noreturn_ffi::unconditional_noreturn_ffi_call(atom, ctx.module_env)
     {
-        let message = if ffi_calls.contains(" or ") {
-            let alternatives = ffi_calls
-                .split(" or ")
-                .map(|name| format!("`{name}`"))
-                .collect::<Vec<_>>()
-                .join(" or ");
-            format!(
-                "all paths to the atom's return point call a known no-return extern ({alternatives}), so its return point is unreachable and ensures/covers are vacuous"
-            )
-        } else {
-            format!(
-                "atom calls `{ffi_calls}` unconditionally, so its return point is unreachable and ensures/covers are vacuous"
-            )
-        };
+        let alternatives = ffi_calls
+            .split(" or ")
+            .map(|name| format!("`{name}`"))
+            .collect::<Vec<_>>()
+            .join(" or ");
+        let message = format!(
+            "all paths to the atom's return point would have to pass a known no-return extern call ({alternatives}), so its return point is unreachable and ensures/covers are vacuous"
+        );
         if !ctx.quiet_output {
             eprintln!("  ❌  '{name}': {message}");
         }

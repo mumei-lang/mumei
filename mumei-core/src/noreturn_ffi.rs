@@ -181,8 +181,8 @@ impl<'a> Analysis<'a> {
             Stmt::Let { value, .. } | Stmt::Assign { value, .. } => self.expr(value, body, depth),
             Stmt::Expr(expr, _) => self.expr(expr, body, depth),
             Stmt::ArrayStore { index, value, .. } => self
-                .expr(index, body, depth)
-                .or_else(|| self.expr(value, body, depth)),
+                .expr(value, body, depth)
+                .or_else(|| self.expr(index, body, depth)),
             Stmt::While { .. }
             | Stmt::Acquire { .. }
             | Stmt::Task { .. }
@@ -405,12 +405,43 @@ mod tests {
             ("{ while x > 0 invariant: true { abort(); }; x }", None),
             ("{ let b = x > 0 && { abort(); true }; x }", None),
             ("{ let b = x > 0 || { abort(); true }; x }", None),
+            ("{ let b = x > 0 => { abort(); true }; x }", None),
+            ("{ let deferred = |y: i64| { abort(); y }; x }", None),
+            ("{ let deferred = async { abort(); x }; x }", None),
         ] {
             let atom = with_body("root", source);
             assert!(parse_atom_body_checked(&atom).is_ok(), "{source}");
             assert_eq!(
                 unconditional_noreturn_ffi_call(&atom, &env).as_deref(),
                 expected,
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn eager_call_arguments_and_array_stores_follow_evaluation_order() {
+        let mut env = ModuleEnv::new();
+        register_extern(&mut env, "abort");
+        register_extern(&mut env, "exit");
+        env.register_atom(&parse_atom(
+            "atom first(a: i64, b: i64) -> i64\nrequires: true;\nensures: true;\nbody: a;",
+        ));
+
+        for (source, expected) in [
+            ("first({ abort(); x }, { exit(); x })", "abort"),
+            ("first(x, { exit(); x })", "exit"),
+            (
+                "{ let a = [x]; a[{ abort(); 0 }] = { exit(); x }; x }",
+                "exit",
+            ),
+            ("{ let a = [x]; a[{ abort(); 0 }] = x; x }", "abort"),
+        ] {
+            let atom = with_body("root", source);
+            assert!(parse_body_expr_checked(&atom.body_expr).is_ok(), "{source}");
+            assert_eq!(
+                unconditional_noreturn_ffi_call(&atom, &env).as_deref(),
+                Some(expected),
                 "{source}"
             );
         }

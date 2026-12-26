@@ -180,20 +180,22 @@ program runtime resources.
 | `ruled_out` | Reserved vocabulary for evidence that panic/abort is impossible; no current producer emits it. |
 | `outside_model` | Panic and abort behavior are outside the current verification model. |
 
-Verification rejects an atom when it finds a known no-return FFI call on every
-path to the atom's return point. The check follows unconditionally evaluated
-expressions, joins both branches of an `if` or all arms of a syntactically
-exhaustive `match` (an unguarded catch-all or simple exhaustive enum patterns),
-and follows statically resolved, non-recursive helper atoms up to a bounded
-depth. The branches can call different no-return externs. An
+CLI verification rejects an atom when every path to its return point would
+have to pass a known no-return FFI call. The check follows unconditionally
+evaluated expressions, joins both branches of an `if` or all arms of a
+syntactically exhaustive `match` (an unguarded catch-all or simple exhaustive
+patterns on an unshadowed enum parameter), and follows statically resolved,
+non-recursive, non-async verified helper atoms up to a bounded depth. The
+branches can call different no-return externs. An
 `unconditional_noreturn_ffi_call` error means the return point is unreachable
 and the atom's `ensures`/`covers` are vacuous.
 
 A call found only on some branches, inside a loop, on the right of a
-short-circuit operator, in a match guard, or through a recursive helper does
-not by itself establish must-no-return. A known no-return FFI call in the
-static closure still emits a `noreturn_ffi_call` warning and verification
-continues. This is a static check, not a runtime termination guarantee.
+short-circuit operator, in a match guard, in a lambda or async body, or through
+a recursive helper does not by itself establish must-no-return. If a known
+no-return FFI call is found in the static closure without a must-no-return
+finding, the CLI emits a `noreturn_ffi_call` warning and continues
+verification. Neither diagnostic promises that execution reaches the call.
 
 ### `covers`
 
