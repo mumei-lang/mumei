@@ -300,7 +300,7 @@ pub fn build_atom_with_runtime_observation(
                         .to_owned(),
                 ),
                 "signed_division_no_overflow" => assumptions.push(
-                    "definedness obligation signed_division_no_overflow (i64::MIN / -1) is not discharged by the Int verifier encoding, even with --check-i64-overflow; it remains an assumption"
+                    "definedness obligation signed_division_no_overflow (i64::MIN / -1) is checked only for body division and only when verification runs with --check-i64-overflow; contract-clause division is interpreted over unbounded Int and is not checked; this graph does not establish that verification ran with --check-i64-overflow"
                         .to_owned(),
                 ),
                 _ => {}
@@ -872,7 +872,7 @@ mod tests {
             vec![
                 "verifier SMT encoding of HIR is trusted without an independent encoding-soundness proof".to_owned(),
                 "definedness obligation divisor_nonzero is checked by the verifier's division-safety check only when verification runs and passes; this graph does not establish that it did".to_owned(),
-                "definedness obligation signed_division_no_overflow (i64::MIN / -1) is not discharged by the Int verifier encoding, even with --check-i64-overflow; it remains an assumption".to_owned()
+                "definedness obligation signed_division_no_overflow (i64::MIN / -1) is checked only for body division and only when verification runs with --check-i64-overflow; contract-clause division is interpreted over unbounded Int and is not checked; this graph does not establish that verification ran with --check-i64-overflow".to_owned()
             ]
         );
     }
