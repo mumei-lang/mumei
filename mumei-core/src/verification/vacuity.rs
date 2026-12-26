@@ -4,9 +4,7 @@ use crate::mir::{lower_hir_to_mir_with_env, MirBody};
 use crate::parser::{Atom, Op};
 use crate::verification::executor::{verify_inner_for_vacuity, VerifyInnerOptions};
 use crate::verification::module_env::ModuleEnv;
-use crate::verification::mutation::{
-    apply_mutation, generate_mutations, MutationOperator, MutationResult,
-};
+use crate::verification::mutation::{MutationOperator, MutationResult};
 use crate::verification::types::{MumeiError, VerdictKind};
 use serde::{Deserialize, Serialize};
 
@@ -26,34 +24,6 @@ pub struct VacuityError {
     pub atom_name: String,
     pub reason: String,
     pub vacuous_mutations: Vec<MutationOperator>,
-}
-
-pub fn check_spec_vacuity(
-    atom: &Atom,
-    mir_body: &MirBody,
-    _module_env: &ModuleEnv,
-    max_mutations: usize,
-) -> Result<VacuityCheckResult, VacuityError> {
-    let mutations = generate_mutations(mir_body, max_mutations);
-    let mut mutation_results = Vec::new();
-    let mut vacuous_mutations = Vec::new();
-    let is_trivial_spec = atom.requires.trim() == "true" && atom.ensures.trim() == "true";
-
-    for mutation in &mutations {
-        let mutated_body = apply_mutation(mir_body, mutation);
-        let verification_passed = is_trivial_spec;
-        if verification_passed {
-            vacuous_mutations.push(mutation.clone());
-        }
-        mutation_results.push(MutationResult {
-            operator: mutation.clone(),
-            location: format!("mir_body_{}", atom.name),
-            mutated_body,
-            verification_passed,
-        });
-    }
-
-    finish_vacuity_check(atom, mutations.len(), mutation_results, vacuous_mutations)
 }
 
 pub fn check_spec_vacuity_for_hir(
@@ -225,37 +195,6 @@ fn inconclusive_warning(
             "warning: vacuity check for '{atom_name}' was inconclusive: tested {tested}, killed {killed}, unanalyzable {unanalyzable}"
         )
     })
-}
-
-fn finish_vacuity_check(
-    atom: &Atom,
-    total_mutations_tested: usize,
-    mutation_results: Vec<MutationResult>,
-    vacuous_mutations: Vec<MutationOperator>,
-) -> Result<VacuityCheckResult, VacuityError> {
-    let survived_mutations = vacuous_mutations.len();
-    let killed_mutations = mutation_results.len().saturating_sub(survived_mutations);
-    if survived_mutations == 0 {
-        Ok(VacuityCheckResult {
-            is_vacuous: false,
-            mutation_results,
-            vacuous_mutations,
-            total_mutations_tested,
-            killed_mutations,
-            survived_mutations,
-            unanalyzable_mutations: 0,
-        })
-    } else {
-        Err(VacuityError {
-            atom_name: atom.name.clone(),
-            reason: format!(
-                "Specification is vacuous: {} out of {} mutated implementations still passed verification.",
-                survived_mutations,
-                total_mutations_tested
-            ),
-            vacuous_mutations,
-        })
-    }
 }
 
 pub(crate) fn flip_binary_op(op: &Op) -> Op {
@@ -430,5 +369,271 @@ atom unknown(x: i64) -> i64
         )
         .unwrap()
         .contains("was inconclusive"));
+    }
+
+    fn run_vacuity_on_source(
+        source: &str,
+        max_mutations: usize,
+    ) -> Result<VacuityCheckResult, VacuityError> {
+        let atom = parse_atom(source);
+        let mut module_env = ModuleEnv::new();
+        module_env.register_atom(&atom);
+        let hir_atom = lower_atom_to_hir_with_env(&atom, Some(&module_env));
+        let mir_body = lower_hir_to_mir_with_env(&hir_atom, Some(&module_env));
+        check_spec_vacuity_for_hir(
+            &atom,
+            &hir_atom,
+            &mir_body,
+            &module_env,
+            max_mutations,
+            1000,
+        )
+    }
+
+    #[test]
+    fn non_trivial_tautology_postconditions_are_rejected_as_vacuous() {
+        for (name, source) in [
+            (
+                "reflexive_result",
+                r#"
+atom reflexive_result(x: i64) -> i64
+  requires: x >= 0;
+  ensures: result == result;
+  body: x + 1;
+"#,
+            ),
+            (
+                "reflexive_param",
+                r#"
+atom reflexive_param(x: i64) -> i64
+  requires: true;
+  ensures: x == x;
+  body: x + 1;
+"#,
+            ),
+        ] {
+            let err = run_vacuity_on_source(source, 10).unwrap_err();
+            assert_eq!(err.atom_name, name);
+            assert!(!err.vacuous_mutations.is_empty());
+            assert!(err.reason.contains("surviving mutants"));
+        }
+    }
+
+    #[test]
+    fn weak_postcondition_reports_mixed_killed_and_surviving_mutants() {
+        let err = run_vacuity_on_source(
+            r#"
+atom weak_inc(x: i64) -> i64
+  requires: x >= 0;
+  ensures: result >= 0;
+  body: x + 1;
+"#,
+            10,
+        )
+        .unwrap_err();
+        assert_eq!(err.atom_name, "weak_inc");
+        assert!(err.reason.contains("constant:1->0@"));
+        assert!(err.reason.contains("killed 1"));
+        assert!(!err.vacuous_mutations.is_empty());
+    }
+
+    #[test]
+    fn max_mutations_budget_caps_tested_mutants() {
+        let source = r#"
+atom inc(x: i64) -> i64
+  requires: true;
+  ensures: result == x + 1;
+  body: x + 1;
+"#;
+        let zero = run_vacuity_on_source(source, 0).unwrap();
+        assert!(!zero.is_vacuous);
+        assert_eq!(zero.total_mutations_tested, 0);
+        assert_eq!(zero.killed_mutations, 0);
+        assert_eq!(zero.survived_mutations, 0);
+        assert_eq!(zero.unanalyzable_mutations, 0);
+        assert!(zero.mutation_results.is_empty());
+
+        let one = run_vacuity_on_source(source, 1).unwrap();
+        assert!(!one.is_vacuous);
+        assert_eq!(one.total_mutations_tested, 1);
+        assert_eq!(one.killed_mutations, 1);
+        assert_eq!(one.survived_mutations, 0);
+        assert_eq!(one.mutation_results.len(), 1);
+        assert!(!one.mutation_results[0].verification_passed);
+    }
+
+    #[test]
+    fn atom_without_mutation_sites_passes_with_zero_counts() {
+        let result = run_vacuity_on_source(
+            r#"
+atom identity(x: i64) -> i64
+  requires: true;
+  ensures: result == x;
+  body: x;
+"#,
+            10,
+        )
+        .unwrap();
+        assert!(!result.is_vacuous);
+        assert_eq!(result.total_mutations_tested, 0);
+        assert_eq!(result.killed_mutations, 0);
+        assert_eq!(result.survived_mutations, 0);
+        assert_eq!(result.unanalyzable_mutations, 0);
+        assert!(result.mutation_results.is_empty());
+    }
+
+    #[test]
+    fn condition_flip_mutants_killed_by_strong_spec_and_survive_weak_spec() {
+        let strong = run_vacuity_on_source(
+            r#"
+atom sign_bit(x: i64) -> i64
+  requires: true;
+  ensures: (x > 0 && result == 1) || (x <= 0 && result == 0);
+  body: if x > 0 { 1 } else { 0 };
+"#,
+            10,
+        )
+        .unwrap();
+        assert!(!strong.is_vacuous);
+        assert!(strong.killed_mutations > 0);
+        assert_eq!(strong.survived_mutations, 0);
+
+        let weak_err = run_vacuity_on_source(
+            r#"
+atom sign_bit_weak(x: i64) -> i64
+  requires: true;
+  ensures: result >= 0;
+  body: if x > 0 { 1 } else { 0 };
+"#,
+            10,
+        )
+        .unwrap_err();
+        assert_eq!(weak_err.atom_name, "sign_bit_weak");
+        assert!(weak_err
+            .vacuous_mutations
+            .iter()
+            .any(|op| matches!(op, MutationOperator::ConditionFlip(_))));
+    }
+
+    #[test]
+    fn classify_verification_result_covers_all_verdict_kinds() {
+        assert_eq!(
+            classify_verification_result(Ok(())),
+            MutantOutcome::Survived
+        );
+        assert_eq!(
+            classify_verification_result(Err(
+                MumeiError::verification("failed").with_verdict(VerdictKind::Rejected)
+            )),
+            MutantOutcome::Killed
+        );
+        assert_eq!(
+            classify_verification_result(Err(
+                MumeiError::verification("timeout").with_verdict(VerdictKind::Inconclusive)
+            )),
+            MutantOutcome::Unanalyzable
+        );
+        assert_eq!(
+            classify_verification_result(Err(MumeiError::verification("no verdict"))),
+            MutantOutcome::Unanalyzable
+        );
+    }
+
+    #[test]
+    fn mutation_operator_maps_every_mutation_kind() {
+        assert_eq!(
+            mutation_operator(&MutationKind::BinaryOp(Op::Add)),
+            MutationOperator::BinaryOpFlip(Op::Add)
+        );
+        assert_eq!(
+            mutation_operator(&MutationKind::ConditionFlip(Op::Lt)),
+            MutationOperator::ConditionFlip(Op::Lt)
+        );
+        assert_eq!(
+            mutation_operator(&MutationKind::ArrayIndex),
+            MutationOperator::ArrayIndexOffset(1)
+        );
+        assert_eq!(
+            mutation_operator(&MutationKind::ConstantZero),
+            MutationOperator::ConstantZero
+        );
+        assert_eq!(
+            mutation_operator(&MutationKind::ConstantOne),
+            MutationOperator::ConstantOne
+        );
+    }
+
+    #[test]
+    fn inconclusive_warning_triggers_only_when_zero_killed_and_some_unanalyzable() {
+        assert!(inconclusive_warning("a", 3, 0, 2).is_some());
+        assert!(inconclusive_warning("a", 3, 1, 2).is_none());
+        assert!(inconclusive_warning("a", 0, 0, 0).is_none());
+        assert!(inconclusive_warning("a", 2, 2, 0).is_none());
+    }
+
+    #[test]
+    fn finish_verified_mutants_handles_killed_and_surviving_cases() {
+        let atom = parse_atom(
+            r#"
+atom sample(x: i64) -> i64
+  requires: true;
+  ensures: result == x;
+  body: x;
+"#,
+        );
+        let ok =
+            finish_verified_mutants(&atom, Vec::new(), Vec::new(), 3, 2, Vec::new(), 1).unwrap();
+        assert!(!ok.is_vacuous);
+        assert_eq!(ok.total_mutations_tested, 3);
+        assert_eq!(ok.killed_mutations, 2);
+        assert_eq!(ok.survived_mutations, 0);
+        assert_eq!(ok.unanalyzable_mutations, 1);
+
+        let err = finish_verified_mutants(
+            &atom,
+            Vec::new(),
+            vec![
+                MutationOperator::ConstantZero,
+                MutationOperator::ConstantOne,
+            ],
+            5,
+            2,
+            vec!["m1".to_string(), "m2".to_string()],
+            1,
+        )
+        .unwrap_err();
+        assert_eq!(err.atom_name, "sample");
+        assert_eq!(err.vacuous_mutations.len(), 2);
+        assert!(err.reason.contains("[m1, m2]"));
+        assert!(err.reason.contains("tested 5, killed 2, unanalyzable 1"));
+    }
+
+    #[test]
+    fn flip_binary_op_maps_every_operator_variant() {
+        let cases = [
+            (Op::Add, Op::Sub),
+            (Op::Sub, Op::Add),
+            (Op::Mul, Op::Div),
+            (Op::Div, Op::Mul),
+            (Op::Rem, Op::Div),
+            (Op::Pow, Op::Pow),
+            (Op::Lt, Op::Ge),
+            (Op::Le, Op::Gt),
+            (Op::Gt, Op::Le),
+            (Op::Ge, Op::Lt),
+            (Op::Eq, Op::Neq),
+            (Op::Neq, Op::Eq),
+            (Op::And, Op::Or),
+            (Op::Or, Op::And),
+            (Op::Implies, Op::And),
+            (Op::BitAnd, Op::BitOr),
+            (Op::BitOr, Op::BitAnd),
+            (Op::BitXor, Op::BitAnd),
+            (Op::Shl, Op::Shr),
+            (Op::Shr, Op::Shl),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(flip_binary_op(&input), expected);
+        }
     }
 }
