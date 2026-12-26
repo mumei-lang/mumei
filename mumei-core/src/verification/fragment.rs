@@ -2,6 +2,7 @@ use super::module_env::*;
 use super::nlae_reporter::*;
 use super::types::*;
 use super::*;
+use crate::parser::{lexer::Lexer, token::Token};
 
 pub fn detect_logic_fragment_tags(atom: &Atom, module_env: &ModuleEnv) -> Vec<String> {
     let mut tags = Vec::new();
@@ -22,7 +23,7 @@ pub fn detect_logic_fragment_tags(atom: &Atom, module_env: &ModuleEnv) -> Vec<St
 
     let requires_expr = parse_expression(&atom.requires);
     let ensures_expr = parse_expression(&atom.ensures);
-    let body_stmt = parse_body_expr(&atom.body_expr);
+    let body_stmt = parse_atom_body(atom);
     let contract_text = atom_contract_text(atom);
 
     if expr_has_nonlinear_arithmetic(&requires_expr)
@@ -181,7 +182,7 @@ pub fn atom_requires_bitvector_semantics(atom: &Atom) -> bool {
         atom,
         &parse_expression(&atom.requires),
         &parse_expression(&atom.ensures),
-        &parse_body_expr(&atom.body_expr),
+        &parse_atom_body(atom),
     )
 }
 
@@ -266,7 +267,7 @@ fn body_has_struct_literal(body: &str, struct_name: &str) -> bool {
 /// same sorts, so a call to a bit-vector atom in any of them decides the
 /// encoding.
 fn atom_callees(atom: &Atom) -> Vec<String> {
-    let mut callees = super::support::collect_callees_stmt(&parse_body_expr(&atom.body_expr));
+    let mut callees = super::support::collect_callees_stmt(&parse_atom_body(atom));
     for clause in [&atom.requires, &atom.ensures] {
         callees.extend(super::support::collect_callees_expr(&parse_expression(
             clause,
@@ -305,7 +306,7 @@ pub fn module_uses_bitvector_semantics(module_env: &ModuleEnv) -> bool {
 pub fn detect_logic_fragment(atom: &Atom, module_env: &ModuleEnv) -> Vec<LogicFragment> {
     let requires_expr = parse_expression(&atom.requires);
     let ensures_expr = parse_expression(&atom.ensures);
-    let body_stmt = parse_body_expr(&atom.body_expr);
+    let body_stmt = parse_atom_body(atom);
     let contract_text = atom_contract_text(atom);
     let mut fragments = Vec::new();
 
@@ -603,7 +604,7 @@ pub fn bounded_low_degree_nonlinear_profile(atom: &Atom) -> Option<BoundedNonlin
     }
     let requires_expr = parse_expression(&atom.requires);
     let ensures_expr = parse_expression(&atom.ensures);
-    let body_stmt = parse_body_expr(&atom.body_expr);
+    let body_stmt = parse_atom_body(atom);
 
     let mut terms = Vec::new();
     if !collect_nonlinear_terms_expr(&requires_expr, &mut terms)
@@ -708,7 +709,7 @@ pub fn detect_untyped_array_accesses(atom: &Atom) -> Vec<String> {
     let mut names = Vec::new();
     collect_array_access_names_in_expr(&parse_expression(&atom.requires), &mut names);
     collect_array_access_names_in_expr(&parse_expression(&atom.ensures), &mut names);
-    collect_array_access_names_in_stmt(&parse_body_expr(&atom.body_expr), &mut names);
+    collect_array_access_names_in_stmt(&parse_atom_body(atom), &mut names);
     if let Some(invariant) = &atom.invariant {
         collect_array_access_names_in_expr(&parse_expression(invariant), &mut names);
     }
@@ -896,7 +897,7 @@ pub(crate) fn push_unique_fragment(fragments: &mut Vec<LogicFragment>, fragment:
     }
 }
 
-pub(crate) fn atom_contract_text(atom: &Atom) -> String {
+fn atom_contract_parts(atom: &Atom) -> Vec<&str> {
     let mut parts = vec![
         atom.requires.as_str(),
         atom.ensures.as_str(),
@@ -910,7 +911,11 @@ pub(crate) fn atom_contract_text(atom: &Atom) -> String {
         parts.push(q.end.as_str());
         parts.push(q.condition.as_str());
     }
-    parts.join(" ")
+    parts
+}
+
+pub(crate) fn atom_contract_text(atom: &Atom) -> String {
+    atom_contract_parts(atom).join(" ")
 }
 
 /// True when the atom's contract or body uses a bitwise operator, i.e. its
@@ -1004,17 +1009,16 @@ fn stmt_has_bitwise_op(stmt: &Stmt) -> bool {
 }
 
 fn atom_uses_finite_field_semantics(atom: &Atom) -> bool {
-    let text = atom_contract_text(atom);
-    [
-        "ff_eq(",
-        "ff_zero(",
-        "ff_one(",
-        "ff_add(",
-        "ff_mul(",
-        "ff_in_field(",
-    ]
-    .iter()
-    .any(|needle| text.contains(needle))
+    atom_contract_parts(atom).into_iter().any(|part| {
+        let tokens = Lexer::new(part).tokenize();
+        tokens.windows(2).enumerate().any(|(index, pair)| {
+            (index == 0 || tokens[index - 1].token != Token::Dot)
+                && matches!((&pair[0].token, &pair[1].token),
+                (Token::Ident(name), Token::LParen)
+                    if matches!(name.as_str(), "ff_eq" | "ff_zero" | "ff_one" |
+                        "ff_add" | "ff_mul" | "ff_in_field"))
+        })
+    })
 }
 
 pub(crate) fn outside_decidable_fragment_message(atom: &Atom, tags: &[String]) -> String {

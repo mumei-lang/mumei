@@ -233,8 +233,10 @@ pub enum Expr {
     },
     Perform {
         effect: String,
+        receiver: Option<String>,
         operation: String,
         args: Vec<Expr>,
+        span: Option<Span>,
     },
     /// Lambda 式: |params| body or |params| -> RetType { body }
     Lambda {
@@ -955,6 +957,8 @@ pub struct Atom {
     pub forall_constraints: Vec<Quantifier>,
     pub ensures: String,
     pub body_expr: String,
+    pub body_span: Option<Span>,
+    pub perform_effect_substitutions: std::collections::BTreeMap<String, String>,
     pub consumed_params: Vec<String>,
     pub resources: Vec<String>,
     pub is_async: bool,

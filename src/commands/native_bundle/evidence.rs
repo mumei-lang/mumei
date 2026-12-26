@@ -5,7 +5,7 @@ use mumei_core::native_bundle::{
     MultifileNativeBundleRecord, NativeBundleRecord, MODULE_RECHECK_PROFILE,
     MULTIFILE_RECHECK_PROFILE, PROFILE, RECHECK_PROFILE, RECHECK_RESOURCE_LIMIT,
 };
-use mumei_core::parser::{parse_body_expr_checked, parse_module_checked, Item};
+use mumei_core::parser::{parse_atom_body_checked, parse_module_checked, Item};
 use mumei_core::semantic_contract::{contains_while_stmt, LOOP_BOUND};
 use mumei_core::verification_evidence::{
     Adapter, Correspondence, Evidence, Identity, Provenance, Scope, Semantics, Subject, Tool,
@@ -441,7 +441,7 @@ fn emit_module_family(
         let Item::Atom(atom) = item else {
             continue;
         };
-        let body = parse_body_expr_checked(&atom.body_expr)
+        let body = parse_atom_body_checked(&atom)
             .map_err(|_| BundleError("module atom body is not parseable"))?;
         if contains_while_stmt(&body) {
             bounded_atoms.insert(atom.name);

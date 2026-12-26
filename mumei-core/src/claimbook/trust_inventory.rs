@@ -561,7 +561,7 @@ fn transitive_dependents(
 }
 
 fn callees(atom: &Atom) -> BTreeSet<String> {
-    let body = parser::parse_body_expr(&atom.body_expr);
+    let body = parser::parse_atom_body(atom);
     let mut callees = collect_call_edges_stmt(&body);
     callees.extend(collect_callees_stmt(&body));
     let mut contracts = vec![atom.requires.as_str(), &atom.ensures];

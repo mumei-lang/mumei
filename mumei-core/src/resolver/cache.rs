@@ -1,6 +1,6 @@
 use crate::ast::TypeRef;
 use crate::parser::{lexer::Lexer, token::Token};
-use crate::parser::{parse_body_expr, Atom, Expr, Pattern, Stmt};
+use crate::parser::{parse_atom_body, Atom, Expr, Pattern, Stmt};
 use crate::verification::ModuleEnv;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -202,10 +202,11 @@ use std::path::Path;
 /// Version 97 checks signed division overflow (`i64::MIN / -1`) under `--check-i64-overflow`
 /// in the `Int` verifier encoding.
 /// Version 98 fails closed on malformed higher-order contract expressions.
-/// Version 99 rejects non-boolean callback preconditions at indirect call sites,
+/// Version 99 resolves capability performs with lexical scope, not textual substitution.
+/// Version 100 rejects non-boolean callback preconditions at indirect call sites,
 /// encodes boolean callback results as booleans and applies callback contracts
 /// through local aliases.
-pub const VERIFIER_POLICY_VERSION: u32 = 99;
+pub const VERIFIER_POLICY_VERSION: u32 = 100;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct CacheEntry {
@@ -277,6 +278,7 @@ pub fn compute_atom_hash(atom: &crate::parser::Atom) -> String {
         hasher.update(dec.as_bytes());
     }
     hasher.update(atom.body_expr.as_bytes());
+    hash_perform_effect_substitutions(&mut hasher, atom);
     // consumed_params も含める（所有権制約の変更を検出）
     for cp in &atom.consumed_params {
         hasher.update(b"|consume:");
@@ -471,6 +473,7 @@ pub fn compute_proof_hash_with_policy(
         hasher.update(dec.as_bytes());
     }
     hasher.update(atom.body_expr.as_bytes());
+    hash_perform_effect_substitutions(&mut hasher, atom);
     for cp in &atom.consumed_params {
         hasher.update(b"|consume:");
         hasher.update(cp.as_bytes());
@@ -1198,7 +1201,7 @@ fn compute_dependency_hashes_with_names(
     if !legacy_names {
         resource_names.extend(atom.resources.iter().cloned());
         collect_atom_signature_type_names(atom, &mut pending_type_names);
-        let body = parse_body_expr(&atom.body_expr);
+        let body = parse_atom_body(atom);
         collect_body_type_names_stmt(
             &body,
             module_env,
@@ -1699,7 +1702,7 @@ fn collect_body_type_names_expr(
 
 fn body_acquired_resource_names(atom: &Atom) -> BTreeSet<String> {
     let mut names = BTreeSet::new();
-    collect_acquired_resource_names_stmt(&parse_body_expr(&atom.body_expr), &mut names);
+    collect_acquired_resource_names_stmt(&parse_atom_body(atom), &mut names);
     names
 }
 
@@ -2075,6 +2078,13 @@ pub(crate) fn hash_field(hasher: &mut Sha256, label: &str, value: &str) {
     hasher.update(b";");
 }
 
+fn hash_perform_effect_substitutions(hasher: &mut Sha256, atom: &Atom) {
+    for (param, effect) in &atom.perform_effect_substitutions {
+        hash_field(hasher, "perform.effect_param", param);
+        hash_field(hasher, "perform.concrete_effect", effect);
+    }
+}
+
 pub(crate) fn hash_string_map(hasher: &mut Sha256, label: &str, values: &HashMap<String, String>) {
     let sorted: BTreeMap<&String, &String> = values.iter().collect();
     for (key, value) in sorted {
@@ -2200,6 +2210,37 @@ pub fn collect_written_callees_from_body(body_expr: &str) -> HashSet<String> {
     callees
 }
 
+fn callee_scan_body(atom: &Atom) -> std::borrow::Cow<'_, str> {
+    if atom.body_span.is_none() {
+        return std::borrow::Cow::Borrowed(&atom.body_expr);
+    }
+
+    let tokens = Lexer::new(&atom.body_expr).tokenize();
+    let mut source = String::with_capacity(atom.body_expr.len());
+    let mut tokens = tokens.iter();
+    while let Some(token) = tokens.next() {
+        match token.token {
+            Token::Eof => break,
+            Token::StringLit(_) => source.push_str("\"\""),
+            Token::Perform => {
+                source.push_str("perform");
+                if matches!(tokens.as_slice(), [_, dot, operation, ..]
+                    if dot.token == Token::Dot && operation.token != Token::Eof)
+                {
+                    tokens.nth(2);
+                }
+            }
+            _ => source.push_str(&atom.body_expr[token.byte_range.clone()]),
+        }
+        source.push(' ');
+    }
+    std::borrow::Cow::Owned(source)
+}
+
+pub(crate) fn collect_callees_from_atom_body(atom: &Atom) -> HashSet<String> {
+    collect_callees_from_body(&callee_scan_body(atom))
+}
+
 /// Collect callee names from every clause of an atom.
 ///
 /// A callee is a cache dependency wherever it appears, not only in the body:
@@ -2207,7 +2248,7 @@ pub fn collect_written_callees_from_body(body_expr: &str) -> HashSet<String> {
 /// another atom imports that atom's contract — and its semantic mode — into
 /// its own proof, so a change there has to invalidate the cached proof.
 pub fn collect_callees_from_atom(atom: &Atom) -> HashSet<String> {
-    let mut callees = collect_callees_from_body(&atom.body_expr);
+    let mut callees = collect_callees_from_atom_body(atom);
     callees.extend(collect_callees_from_body(&atom.requires));
     callees.extend(collect_callees_from_body(&atom.ensures));
     if let Some(invariant) = atom.invariant.as_deref() {
@@ -2223,7 +2264,7 @@ pub fn collect_callees_from_atom(atom: &Atom) -> HashSet<String> {
 
 /// Collect call names as written from every clause of an atom.
 pub fn collect_written_callees_from_atom(atom: &Atom) -> HashSet<String> {
-    let mut callees = collect_written_callees_from_body(&atom.body_expr);
+    let mut callees = collect_written_callees_from_body(&callee_scan_body(atom));
     callees.extend(collect_written_callees_from_body(&atom.requires));
     callees.extend(collect_written_callees_from_body(&atom.ensures));
     if let Some(invariant) = atom.invariant.as_deref() {
@@ -2857,6 +2898,75 @@ atom run(x: i64) -> i64 body: apply(atom_ref(target), x);
         assert_eq!(
             collect_written_callees_from_body(clause),
             names(&["lower", "upper", "lib::forall", "test"])
+        );
+    }
+
+    #[test]
+    fn preserved_capability_body_does_not_add_false_callees() {
+        let source = r#"
+effect Work;
+type WorkCap = capability Work;
+atom root(cap: WorkCap) effects: [Work]; body: {
+    let message = "quoted()";
+    // phantom()
+    perform cap.read(helper());
+    helper // real call separated from its arguments
+    ()
+}
+atom helper() ensures: result == 1; body: 1;
+atom phantom() ensures: result == 2; body: 2;
+"#;
+        let items = parse_module(source);
+        let root = items
+            .iter()
+            .find_map(|item| match item {
+                Item::Atom(atom) if atom.name == "root" => Some(atom),
+                _ => None,
+            })
+            .unwrap();
+        assert!(root.body_expr.contains("// phantom()"));
+        let expected = HashSet::from(["helper".to_owned()]);
+        assert_eq!(collect_callees_from_atom(root), expected);
+        assert_eq!(collect_written_callees_from_atom(root), expected);
+
+        let baseline = proof_hash_for(source, "root");
+        assert_eq!(
+            baseline,
+            proof_hash_for(&source.replace("result == 2", "result >= 2"), "root")
+        );
+        assert_ne!(
+            baseline,
+            proof_hash_for(&source.replace("result == 1", "result >= 1"), "root")
+        );
+    }
+
+    #[test]
+    fn call_after_unparenthesized_perform_invalidates_proof_hash() {
+        let source = r#"
+effect Work;
+atom root() effects: [Work]; body: {
+    perform Work.run
+    helper()
+}
+atom helper() ensures: result == 1; body: 1;
+"#;
+        let items = crate::parser::parse_module_checked(source).unwrap();
+        let Item::Atom(root) = &items[1] else {
+            panic!("expected root atom");
+        };
+        let Stmt::Block(stmts, _) = crate::parser::parse_atom_body_checked(root).unwrap() else {
+            panic!("expected block");
+        };
+        assert!(matches!(stmts.as_slice(), [
+            Stmt::Expr(Expr::Perform { args, .. }, _),
+            Stmt::Expr(Expr::Call(name, _), _),
+        ] if args.is_empty() && name == "helper"));
+        let expected = HashSet::from(["helper".to_owned()]);
+        assert_eq!(collect_callees_from_atom(root), expected);
+        assert_eq!(collect_written_callees_from_atom(root), expected);
+        assert_ne!(
+            proof_hash_for(source, "root"),
+            proof_hash_for(&source.replace("result == 1", "result >= 1"), "root")
         );
     }
 
@@ -3742,7 +3852,7 @@ body: { p.a };\n";
         let baseline = proof_hash_for(source, "g");
         assert_eq!(
             baseline,
-            "9f501c4441960a1919728377ac9d04af3595c0b8813ad16104fe01c344f96a00"
+            "3c0ae848eae06317b458955b48d220ef03554f6ad2103feb1233b08d49bd5f04"
         );
         let changed = proof_hash_for(
             &source.replace(
@@ -3794,7 +3904,7 @@ body: { p.a };\n";
     }
 
     #[test]
-    fn effect_free_proof_hash_matches_policy_version_99() {
+    fn effect_free_proof_hash_matches_policy_version_100() {
         let source = "atom main(x: i64) -> i64\n\
                       requires: true;\n\
                       ensures: result == x;\n\
@@ -3803,7 +3913,7 @@ body: { p.a };\n";
 
         assert_eq!(
             hash,
-            "12c8d9a5f7ac65009f0d9513b68be286fe309f8ddaa63fc25757dfe1aa8a920a"
+            "df3baaca228e769ab73792c1e1dda3021e4ef51082e39f782eba9004dd1ada37"
         );
         assert!(!dependency_hashes_for(source, "main")
             .keys()

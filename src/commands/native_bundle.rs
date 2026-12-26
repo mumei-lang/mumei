@@ -3645,8 +3645,7 @@ fn inspect_single_writable_loan(
         .iter()
         .find(|atom| atom.name == loan.callee)
         .ok_or(BundleError("missing loan callee"))?;
-    let Ok(parser::Stmt::Block(body, _)) = parser::parse_body_expr_checked(&callee.body_expr)
-    else {
+    let Ok(parser::Stmt::Block(body, _)) = parser::parse_atom_body_checked(callee) else {
         return Err(BundleError("missing loan body"));
     };
     let mut post = loan.initial_elements.clone();

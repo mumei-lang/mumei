@@ -246,7 +246,7 @@ fn admit(atom: &Atom, cert_atom: &AtomCertificate) -> Option<CoreObligation> {
         &cert_atom.binder_mapping,
         true,
     )?;
-    let body_stmt = parser::parse_body_expr_checked(&atom.body_expr).ok()?;
+    let body_stmt = parser::parse_atom_body_checked(atom).ok()?;
     let body_expr = single_expr(&body_stmt)?;
     let body = core_expr(body_expr.clone(), &cert_atom.binder_mapping, false)?;
     if infer_sort(&requires) != Some(Sort::Bool)

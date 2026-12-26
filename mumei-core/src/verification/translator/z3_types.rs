@@ -2167,7 +2167,7 @@ pub(crate) fn havoc_written_callee_fields<'a>(
 ) {
     static POSTFIELD_UID: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let ctx = vc.ctx;
-    let Ok(body) = crate::parser::parse_body_expr_checked(&callee.body_expr) else {
+    let Ok(body) = crate::parser::parse_atom_body_checked(callee) else {
         return;
     };
     for param in &callee.params {
@@ -2452,7 +2452,7 @@ fn atom_stores_to_array_depth(
     if !visited.insert(format!("{}::{}", callee.name, param_name)) {
         return false;
     }
-    let Ok(body) = crate::parser::parse_body_expr_checked(&callee.body_expr) else {
+    let Ok(body) = crate::parser::parse_atom_body_checked(callee) else {
         return true;
     };
     let mut bound_names = bound_names_in_stmt(&body);

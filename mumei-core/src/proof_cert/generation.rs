@@ -7,7 +7,7 @@ use super::status;
 use super::validation::{
     compute_certificate_hash, manual_lemma_reason_for_atom, parse_unsat_core_labels,
 };
-use crate::parser::{parse_body_expr, Atom};
+use crate::parser::{parse_atom_body, Atom};
 use crate::reconstruction_loss::ReconstructionLoss;
 use crate::resolver;
 use crate::verification::{self, ModuleEnv};
@@ -324,7 +324,7 @@ pub fn generate_certificate_with_reconstruction_losses(
                 .iter()
                 .map(|binder| (binder.mumei_name.clone(), binder.lean_name.clone()))
                 .collect();
-            let replay_body = parse_body_expr(&atom.body_expr);
+            let replay_body = parse_atom_body(atom);
             let counterexample_validation = if z3_result == status::Z3_SAT {
                 let validation = verification::validate_counterexample(
                     atom,

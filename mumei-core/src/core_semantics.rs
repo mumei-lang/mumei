@@ -1,4 +1,4 @@
-use crate::parser::{parse_body_expr_checked, parse_expression_checked, Atom, Expr, Op, Stmt};
+use crate::parser::{parse_atom_body_checked, parse_expression_checked, Atom, Expr, Op, Stmt};
 use crate::source_hir_correspondence::AdmissionStatus;
 use crate::verification::fragment::{
     atom_requires_bitvector_semantics_in_module, unsupported_semantics_value,
@@ -108,7 +108,7 @@ fn atom_arithmetic_operators(atom: &Atom, module_env: &ModuleEnv) -> BTreeSet<Ar
     for cover in &atom.covers {
         collect_expression_text_operators(&cover.clause, &mut operators);
     }
-    if let Ok(body) = parse_body_expr_checked(&atom.body_expr) {
+    if let Ok(body) = parse_atom_body_checked(atom) {
         collect_statement_operators(&body, &mut operators);
     }
     for refined in atom

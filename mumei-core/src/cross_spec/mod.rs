@@ -544,7 +544,7 @@ impl<'env> CrossSpecVerifier<'env> {
             .get(caller_name)
             .map(|callees| callees.iter().cloned().collect())
             .unwrap_or_else(|| {
-                crate::resolver::collect_callees_from_body(&caller_atom.body_expr)
+                crate::resolver::collect_callees_from_atom_body(caller_atom)
                     .into_iter()
                     .collect()
             });
@@ -796,6 +796,8 @@ mod tests {
             forall_constraints: vec![],
             ensures: ensures.to_string(),
             body_expr: body_expr.to_string(),
+            body_span: None,
+            perform_effect_substitutions: Default::default(),
             consumed_params: vec![],
             resources: vec![],
             is_async: false,
@@ -815,7 +817,7 @@ mod tests {
     fn test_env(atoms: Vec<Atom>) -> ModuleEnv {
         let mut env = ModuleEnv::new();
         for atom in atoms {
-            let callees = crate::resolver::collect_callees_from_body(&atom.body_expr);
+            let callees = crate::resolver::collect_callees_from_atom_body(&atom);
             env.register_dependencies(&atom.name, callees);
             env.register_atom(&atom);
         }

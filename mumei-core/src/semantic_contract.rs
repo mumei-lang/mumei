@@ -5,7 +5,7 @@ use crate::ast::TypeRef;
 use crate::hir::lower_atom_to_hir;
 use crate::mir::lower_hir_to_mir;
 use crate::parser::{
-    parse_body_expr_checked, parse_expression_checked, parse_module_checked, Atom, Expr, Item,
+    parse_atom_body_checked, parse_expression_checked, parse_module_checked, Atom, Expr, Item,
     MatchArm, Op, Pattern, Span, Stmt, TrustLevel,
 };
 use crate::proof_cert::compute_atom_content_hash_v2;
@@ -109,7 +109,7 @@ pub fn extract_single_writable_loan(
         ));
     }
 
-    let Ok(Stmt::Block(main_body, _)) = parse_body_expr_checked(&main.body_expr) else {
+    let Ok(Stmt::Block(main_body, _)) = parse_atom_body_checked(main) else {
         return Err(Unsupported(
             "loan main must allocate and call in a single block",
         ));
@@ -159,7 +159,7 @@ pub fn extract_single_writable_loan(
             "loan callee must require the actual array length",
         ));
     }
-    let Ok(Stmt::Block(callee_body, _)) = parse_body_expr_checked(&callee.body_expr) else {
+    let Ok(Stmt::Block(callee_body, _)) = parse_atom_body_checked(callee) else {
         return Err(Unsupported("loan callee must have a straight-line body"));
     };
     let Some((Stmt::Expr(result, _), writes)) = callee_body.split_last() else {
@@ -4204,8 +4204,7 @@ fn check_atom_contract(
         parse_expression_checked(&atom.requires).map_err(|_| SemanticContractError::Parse)?;
     let ensures =
         parse_expression_checked(&atom.ensures).map_err(|_| SemanticContractError::Parse)?;
-    let body =
-        parse_body_expr_checked(&atom.body_expr).map_err(|_| SemanticContractError::Parse)?;
+    let body = parse_atom_body_checked(atom).map_err(|_| SemanticContractError::Parse)?;
     let mut body_env = env.clone();
     body_env.allow_perform_statements = true;
     let mut env = env;
@@ -6664,6 +6663,7 @@ fn block_prefix_kinds<'a>(
                     effect,
                     operation,
                     args,
+                    ..
                 },
                 _,
             ) if inner_env.admit_effects && inner_env.allow_perform_statements => {
@@ -10011,8 +10011,7 @@ fn encode_atom_body<'ctx>(
     if slots.len() > 16 {
         return Err(SemanticContractError::Unsupported("parameter limit"));
     }
-    let body =
-        parse_body_expr_checked(&atom.body_expr).map_err(|_| SemanticContractError::Parse)?;
+    let body = parse_atom_body_checked(atom).map_err(|_| SemanticContractError::Parse)?;
     // A wide leaf consumes two consecutive 64-bit inputs — the same
     // weighted arity `param_env` counts.
     let input_slots: usize = slots.iter().map(signature_slot_weight).sum();
@@ -11969,8 +11968,7 @@ fn module_atom_obligations<'ctx>(
         ));
     }
     if call_returns.admit_bounded_aggregates && !call_returns.returns.contains_key("sum") {
-        let body_stmt =
-            parse_body_expr_checked(&atom.body_expr).map_err(|_| SemanticContractError::Parse)?;
+        let body_stmt = parse_atom_body_checked(atom).map_err(|_| SemanticContractError::Parse)?;
         if stmt_has_bounded_aggregate_while(&body_stmt) {
             let assignable: BTreeSet<String> = atom
                 .params

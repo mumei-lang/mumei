@@ -5,7 +5,7 @@ use super::translator::{
     VCtx, DEFAULT_CONSTRAINT_BUDGET, I64_BITS,
 };
 use super::types::Env;
-use super::{parse_body_expr, parse_expression, Atom, Bool, Dynamic, Int, SatResult, Solver};
+use super::{parse_atom_body, parse_expression, Atom, Bool, Dynamic, Int, SatResult, Solver};
 use crate::parser::{Expr, Op, Param, Stmt};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -884,7 +884,7 @@ fn evaluate_body(
     let solver = Solver::new(&ctx);
     let vc = validation_ctx(&ctx, module_env, atom, bitvec_i64);
     let mut env = seed_concrete_env(&ctx, atom, module_env, assignment, None, bitvec_i64);
-    let body = parse_body_expr(&atom.body_expr);
+    let body = parse_atom_body(atom);
     let value = stmt_to_z3(&vc, &body, &mut env, Some(&solver)).ok()?;
     if !matches!(
         crate::verification::phase_artifacts::check(&solver),

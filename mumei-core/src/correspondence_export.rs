@@ -1,5 +1,5 @@
 use crate::parser::{
-    lexer::Lexer, parse_body_expr_checked, parse_expression_checked, parse_module_checked,
+    lexer::Lexer, parse_atom_body_checked, parse_expression_checked, parse_module_checked,
     token::Token, Atom, Expr, Item, Op, Stmt, TrustLevel,
 };
 use serde::Serialize;
@@ -763,8 +763,8 @@ fn encode_solver_input(atom: &Atom) -> Result<String, CorrespondenceExportError>
     if ensures_surface_contains_conditional(&atom.ensures) {
         return Err(CorrespondenceExportError::UnsupportedSource);
     }
-    let body_stmt = parse_body_expr_checked(&atom.body_expr)
-        .map_err(|_| CorrespondenceExportError::UnsupportedSource)?;
+    let body_stmt =
+        parse_atom_body_checked(atom).map_err(|_| CorrespondenceExportError::UnsupportedSource)?;
     let body = single_statement_expr(&body_stmt)?;
     reject_result_reference(body)?;
     let mut body_validator = Encoder::new(atom, body);
@@ -796,8 +796,8 @@ fn encode_solver_input_p2(atom: &Atom) -> Result<String, CorrespondenceExportErr
     if ensures_surface_contains_conditional(&atom.ensures) {
         return Err(CorrespondenceExportError::UnsupportedSource);
     }
-    let body_stmt = parse_body_expr_checked(&atom.body_expr)
-        .map_err(|_| CorrespondenceExportError::UnsupportedSource)?;
+    let body_stmt =
+        parse_atom_body_checked(atom).map_err(|_| CorrespondenceExportError::UnsupportedSource)?;
     let body = single_statement_expr(&body_stmt)?;
     reject_result_reference(body)?;
 

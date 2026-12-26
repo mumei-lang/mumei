@@ -1,5 +1,5 @@
 use super::module_env::ModuleEnv;
-use crate::parser::{parse_body_expr, parse_expression, Atom, Expr, Op, Span, Stmt, TrustLevel};
+use crate::parser::{parse_atom_body, parse_expression, Atom, Expr, Op, Span, Stmt, TrustLevel};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
@@ -799,7 +799,7 @@ fn eval_atom_call(
     if !eval_bool_clause(&caller_requires, &mut call_env, module_env, depth)? {
         return Err(format!("callee '{}' requires clause is false", name));
     }
-    let body = parse_body_expr(&callee.body_expr);
+    let body = parse_atom_body(callee);
     let result = eval_stmt(&body, &mut call_env, module_env, depth)?;
     match &result {
         EvalValue::Int(_)
