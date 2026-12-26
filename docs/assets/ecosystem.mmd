@@ -1,0 +1,40 @@
+%%{init: {"flowchart": {"htmlLabels": false, "curve": "basis"}, "theme": "neutral"}}%%
+flowchart LR
+  subgraph IN["Inputs"]
+    code["Existing code
+Python · Rust · TS · Go · Solidity"]
+    nl["Natural-language spec"]
+  end
+  subgraph AG["mumei-agent · proposes"]
+    audit["audit / extract-spec"]
+    mig["migrate-suggest / generate"]
+    heal["heal"]
+  end
+  mm[".mm contracts"]
+  subgraph CORE["mumei · decides (Core + Z3)"]
+    verify["mumei verify"]
+  end
+  subgraph LEAN["mumei-lean · decides selected obligations (Lean kernel)"]
+    bridge["bridge.py + lake build"]
+  end
+  findings["Findings with
+Z3 counterexamples"]
+  cert["Proof certificate"]
+  accept["Consumer acceptance
+verify-cert / claims"]
+  demo["mumei-demo · measures
+scenarios, benchmark lanes, negative controls"]
+
+  code --> audit
+  nl --> audit
+  audit --> findings
+  audit --> mig --> mm
+  mm --> verify
+  verify -- "verified" --> cert
+  verify -- "counterexample" --> heal --> mm
+  verify -- "unknown / escalation candidate" --> bridge
+  bridge -- "lean_verified certificate" --> accept
+  cert --> accept
+  demo -.-> AG
+  demo -.-> CORE
+  demo -.-> LEAN
