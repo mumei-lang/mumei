@@ -12,6 +12,7 @@ This index assigns every top-level Markdown document in `docs/` to one category.
 
 - [Documentation hub](https://github.com/mumei-lang/mumei/blob/develop/docs/README.md) — This categorized index of the Mumei documentation.
 - [Adoption Guide](https://github.com/mumei-lang/mumei/blob/develop/docs/ADOPTION_GUIDE.md) — Minimal safe defaults, first-contract selection, and cross-repository adoption options.
+- [Initial Deterministic-Logic Adoption Profile](https://github.com/mumei-lang/mumei/blob/develop/docs/BEACHHEAD_PROFILE.md) — Candidate domains, audit-language tiers, exclusion rules, and the Lane D measurement baseline.
 - [Claude Code Quickstart](https://github.com/mumei-lang/mumei/blob/develop/docs/CLAUDE_CODE_QUICKSTART.md) — Setup and usage guidance for Claude Code.
 - [Onboarding Guide](https://github.com/mumei-lang/mumei/blob/develop/docs/ONBOARDING.md) — Move from existing code or natural-language requirements toward `.mm` contracts.
 - [Language tutorial](https://github.com/mumei-lang/mumei/blob/develop/docs/instruction.md) — English tutorial for Mumei language concepts and usage.
