@@ -13,7 +13,7 @@ This is static producer-local mapping, not runtime effective configuration evide
 | `cli_option` | 304 |
 | `cli_positional` | 90 |
 | `config_key` | 25 |
-| `environment_variable` | 55 |
+| `environment_variable` | 56 |
 | `mcp_parameter` | 29 |
 | `mcp_tool` | 19 |
 
