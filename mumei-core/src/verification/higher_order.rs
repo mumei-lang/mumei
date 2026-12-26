@@ -49,16 +49,17 @@ impl Clause {
         slot: impl Fn(&str) -> Option<usize>,
         int_semantics: bool,
     ) -> Self {
-        let (query, query_status) = if !int_semantics {
-            (None, "not_int_semantics")
-        } else if let Some(source) = source.as_deref() {
+        let (query, query_status) = if let Some(source) = source.as_deref() {
             match parse_expression_checked(source) {
                 Err(_) => (None, "parse_error"),
-                Ok(expr) => match query_expr(&expr, inputs, output, &slot) {
+                Ok(expr) if int_semantics => match query_expr(&expr, inputs, output, &slot) {
                     Some(query) => (Some(query), "lowered"),
                     None => (None, "unsupported_expression"),
                 },
+                Ok(_) => (None, "not_int_semantics"),
             }
+        } else if !int_semantics {
+            (None, "not_int_semantics")
         } else {
             (Some(json!(["bool", true])), "lowered")
         };
@@ -405,6 +406,22 @@ mod tests {
             Some("i64"),
             callback_slot,
             true,
+        );
+
+        assert_eq!(clause.query_status, "parse_error");
+        assert!(clause.query.is_none());
+        assert!(clause.query_id.is_none());
+    }
+
+    #[test]
+    fn clause_parse_error_precedes_non_int_semantics() {
+        let clause = Clause::new(
+            Some("result >= 0 0".to_string()),
+            "annotation",
+            &["i64".to_string()],
+            Some("i64"),
+            callback_slot,
+            false,
         );
 
         assert_eq!(clause.query_status, "parse_error");

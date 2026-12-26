@@ -93,8 +93,10 @@ distinguishes an omitted clause from an explicit `true`. `query_status` records
 whether the clause was lowered, excluded by non-integer semantics, rejected by
 checked parsing (`parse_error`), or parsed but outside the inspection query
 subset (`unsupported_expression`). A query and query ID are present exactly
-when the status is `lowered`; the absent-source default is lowered as
-`["bool", true]`.
+when the status is `lowered`. Present sources are parsed before semantics
+filtering, so `parse_error` takes precedence even in bitvector semantics.
+Absent-source clauses are lowered as `["bool", true]` in integer semantics;
+in bitvector semantics they retain `not_int_semantics`.
 
 New rows use the `mumei.higher-order-contract/v2` schema. Baseline validation
 continues to accept legacy v1 rows with the previous clause keys, and validates

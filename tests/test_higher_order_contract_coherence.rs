@@ -446,6 +446,40 @@ fn bitvec_semantics_marks_callback_queries_as_not_int_semantics() {
         "not_int_semantics"
     );
     assert!(transfer["expected"]["ensures"]["query"].is_null());
+    assert_eq!(
+        transfer["expected"]["requires"]["query_status"],
+        "not_int_semantics"
+    );
+    assert!(transfer["expected"]["requires"]["query"].is_null());
+}
+
+#[test]
+fn malformed_bitvec_contract_clause_is_still_a_parse_error() {
+    let source = "atom concrete(x: i64) -> i64\n\
+                 semantics: bitvec;\n\
+                 ensures: result >= x 0;\n\
+                 body: x;\n\
+                 atom apply(f: atom_ref(i64) -> i64, x: i64) -> i64\n\
+                 ensures: result >= x;\n\
+                 contract(f): ensures: result >= arg0;\n\
+                 body: call(f, x);\n\
+                 atom run(x: i64) -> i64\n\
+                 ensures: result >= x;\n\
+                 body: apply(atom_ref(concrete), x);\n";
+    let inspected = run("inspect-contract", source);
+    assert!(inspected.status.success(), "{}", text(&inspected));
+    let report: Value = serde_json::from_slice(&inspected.stdout).unwrap();
+    let caller = report["atoms"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|atom| atom["name"] == "run")
+        .unwrap();
+    let transfer = &caller["higher_order_transfers"][0];
+    assert_eq!(transfer["status"], "unresolved");
+    assert_eq!(transfer["reason"], "contract clause does not parse");
+    assert_eq!(transfer["actual"]["ensures"]["query_status"], "parse_error");
+    assert!(transfer["actual"]["ensures"]["query"].is_null());
 }
 
 #[test]
