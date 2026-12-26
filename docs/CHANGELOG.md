@@ -1,5 +1,12 @@
 ## Unreleased
 
+- **Wider exact steps and hardware observation replay** (#2116): the
+  independent-semantics exact slice (`x86_64_finite_simple_v2`) now also covers
+  moves, extensions, `lea`, flag consumers, conditional branches and frame
+  steps whose modeled successor was compared. `recheck-machine-tv
+  --hardware-observation` replays register observations bound to the object
+  against the reference, and `scripts/observe_hardware_steps.py` records them
+  on an x86_64 Linux CPU. Verdicts only move from accepted to inconclusive.
 - **Derived profile conformance** (#2114): the Machine-TV independent-semantics
   report now carries `profile_conformance` per function. Nondeterminism width
   and premise evidence are derived from the reference relation each instruction

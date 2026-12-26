@@ -11779,6 +11779,52 @@
       }
     },
     {
+      "surface_id": "cli:native-bundle recheck-machine-tv:option:hardware_observation",
+      "canonical_id": "mumei.cli.native_bundle.recheck_machine_tv.hardware_observation",
+      "surface_kind": "cli_option",
+      "spelling": "--hardware-observation",
+      "surface_spellings": [
+        "--hardware-observation"
+      ],
+      "aliases": [],
+      "lifecycle_state": "active",
+      "stability_state": "stable",
+      "inventory_state": "inventoried",
+      "capabilities": [
+        "native_bundle_recheck"
+      ],
+      "effect_facets": [
+        "additional_assurance.machine_tv_independent_semantics"
+      ],
+      "evidence_identity_roles": [
+        "assurance_strength"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "replay of an unauthenticated hardware observation file against the independent reference; requires --independent-semantics, and a mismatch or a file bound to another object fails closed",
+        "applicable_capabilities": [
+          "native_bundle_recheck"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "explicit_cli"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "clap_introspection",
+        "detail": "native-bundle recheck-machine-tv hardware_observation"
+      },
+      "command_path": "native-bundle recheck-machine-tv",
+      "value_shape": {
+        "required": false,
+        "takes_value": true,
+        "action": "Set",
+        "default_values": [],
+        "possible_values": []
+      }
+    },
+    {
       "surface_id": "cli:native-bundle recheck-exit-status",
       "canonical_id": "mumei.cli.native_bundle.recheck_exit_status",
       "surface_kind": "cli_command",

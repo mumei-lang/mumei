@@ -12996,3 +12996,118 @@ fn recheck_object_acceptance_json_rejects_missing_multifile_sources_with_a_repor
         fs::rename(&removed, &path).unwrap();
     }
 }
+
+#[test]
+fn recheck_machine_tv_replays_observations_from_this_cpu() {
+    let root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_source(root.path(), SETCC_SHIFTS);
+    let report = consume(
+        "recheck-machine-tv --json --independent-semantics advisory",
+        &source,
+        &bundle,
+        &id,
+    );
+    assert_success(&report);
+    let report_path = root.path().join("report.json");
+    fs::write(&report_path, &report.stdout).unwrap();
+    let observation_path = root.path().join("observation.json");
+    assert_success(
+        &Command::new("python3")
+            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/observe_hardware_steps.py"))
+            .arg(&report_path)
+            .arg("--output")
+            .arg(&observation_path)
+            .args(["--samples", "32"])
+            .output()
+            .unwrap(),
+    );
+    let replay = |path: &Path, mode: &str| {
+        consume(
+            &format!(
+                "recheck-machine-tv --json {mode} --hardware-observation {}",
+                path.display()
+            ),
+            &source,
+            &bundle,
+            &id,
+        )
+    };
+    let advisory = "--independent-semantics advisory";
+
+    let output = replay(&observation_path, advisory);
+    assert_success(&output);
+    let descriptor: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let lt = &descriptor["independent_semantics"]["functions"]["lt"]["exact_step_observation"];
+    assert!(
+        lt["hardware_observation"]
+            .as_str()
+            .unwrap()
+            .starts_with("reported_agreement"),
+        "{lt:#}"
+    );
+    assert_eq!(lt["replay"]["status"], "reference_replay_agreed");
+    assert_eq!(
+        lt["replay"]["steps"].as_u64().unwrap() as usize,
+        lt["observable_steps"].as_array().unwrap().len()
+    );
+    assert_eq!(lt["reachability"]["status"], "not_performed");
+    assert_eq!(lt["hardware_replay"]["mismatches"], serde_json::json!([]));
+
+    let document: serde_json::Value =
+        serde_json::from_slice(&fs::read(&observation_path).unwrap()).unwrap();
+    let edited = |name: &str, edit: &dyn Fn(&mut serde_json::Value)| {
+        let mut document = document.clone();
+        edit(&mut document);
+        let path = root.path().join(name);
+        fs::write(&path, serde_json::to_vec(&document).unwrap()).unwrap();
+        path
+    };
+    let mismatch = edited("mismatch.json", &|document| {
+        let after = &mut document["observations"][0]["after"]["registers"];
+        let flipped = if after["r15"] == "0x0" { "0x1" } else { "0x0" };
+        after["r15"] = serde_json::json!(flipped);
+    });
+    let output = replay(&mismatch, advisory);
+    assert_eq!(output.status.code(), Some(3));
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("register %r15"));
+
+    for (path, mode) in [
+        (observation_path.clone(), "--independent-semantics disabled"),
+        (
+            edited("digest.json", &|document| {
+                document["object_sha256"] = serde_json::json!("0".repeat(64));
+            }),
+            advisory,
+        ),
+        (
+            edited("function.json", &|document| {
+                document["observations"][0]["function"] = serde_json::json!("absent");
+            }),
+            advisory,
+        ),
+        (
+            edited("instruction.json", &|document| {
+                document["observations"][0]["instruction"] = serde_json::json!("retq ");
+            }),
+            advisory,
+        ),
+        (
+            edited("unknown_field.json", &|document| {
+                document["verified"] = serde_json::json!(true);
+            }),
+            advisory,
+        ),
+        (
+            edited("empty.json", &|document| {
+                document["observations"] = serde_json::json!([]);
+            }),
+            advisory,
+        ),
+        (root.path().join("missing.json"), advisory),
+    ] {
+        let output = replay(&path, mode);
+        assert!(!output.status.success(), "{path:?} {mode}");
+        assert!(output.stdout.is_empty(), "{path:?} {mode}");
+    }
+}

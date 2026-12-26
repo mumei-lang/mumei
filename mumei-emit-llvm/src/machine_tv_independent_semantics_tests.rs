@@ -4494,6 +4494,9 @@ fn relocated_jumps_support_no_profile_claim() {
         judgment.conformance.claim,
         ProfileTransferClaim::NotEstablished
     );
+    let jump = report.checked[0].offset;
+    assert!(!report.extended_exact.contains_key(&jump), "{report:?}");
+    assert!(!report.exact_step_offsets().contains(&jump), "{report:?}");
 }
 
 #[test]
@@ -4541,4 +4544,44 @@ fn branches_that_write_input_memory_are_mismatches() {
             .iter()
             .all(|checked| checked.mnemonic != jump));
     }
+}
+
+#[test]
+fn llvm17_objects_make_frame_steps_exact_but_not_calls_or_returns() {
+    let mut frame_mnemonics = BTreeSet::new();
+    let mut released = 0;
+    for (source, ir) in STAGE3_IR {
+        let (address, bytes, targets) = compiled_function_with_targets(ir, "helper");
+        let report = check_with_boundary(&bytes, address, source, &targets, Tampers::default());
+        let exact = report.exact_step_offsets();
+        for step in &report.checked {
+            let relation = report.relations.get(&step.offset);
+            match step.mnemonic.as_str() {
+                "callq" | "retq" => assert!(!exact.contains(&step.offset), "{step:?}"),
+                _ if step.family == IndependentSemanticsFamily::Frame => {
+                    if relation == Some(&StepRelation::Exact) {
+                        assert!(exact.contains(&step.offset), "{step:?}");
+                        frame_mnemonics.insert(step.mnemonic.clone());
+                    } else {
+                        released += 1;
+                        assert!(!exact.contains(&step.offset), "{step:?}");
+                    }
+                }
+                _ => (),
+            }
+        }
+        let observable = report.hardware_observable_steps();
+        for step in &report.checked {
+            if step.family == IndependentSemanticsFamily::Frame {
+                assert!(!observable.contains_key(&step.offset), "{step:?}");
+            }
+        }
+    }
+    for mnemonic in ["pushq", "popq"] {
+        assert!(
+            frame_mnemonics.contains(mnemonic),
+            "{mnemonic}: {frame_mnemonics:?}"
+        );
+    }
+    assert!(released > 0);
 }

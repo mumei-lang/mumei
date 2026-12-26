@@ -10,7 +10,7 @@ This is static producer-local mapping, not runtime effective configuration evide
 | Surface kind | Count |
 |---|---:|
 | `cli_command` | 82 |
-| `cli_option` | 308 |
+| `cli_option` | 309 |
 | `cli_positional` | 91 |
 | `config_key` | 25 |
 | `environment_variable` | 56 |
@@ -144,6 +144,7 @@ This is static producer-local mapping, not runtime effective configuration evide
 | `mumei.cli.native_bundle.check.enable_bounded_aggregates` | `--enable-bounded-aggregates` | `completeness_bound.bounded_aggregates_profile` | applicable only to native-bundle lanes evaluating the bounded aggregate profile, including chain-coverage; not unrelated verify/build lanes |
 | `mumei.cli.native_bundle.recheck_artifact.caller_memory_store_lift` | `--caller-memory-store-lift` | `completeness_bound.machine_tv_profile`, `execution_behavior.compilation` | experimental single-writable-loan native profile; incompatible with bounded aggregate profile where enforced |
 | `mumei.cli.native_bundle.recheck_machine_tv.independent_semantics` | `--independent-semantics` | `additional_assurance.machine_tv_independent_semantics` | opt-in disabled/advisory/required independent instruction-semantics double-check; required mode treats unchecked instructions as fail-closed |
+| `mumei.cli.native_bundle.recheck_machine_tv.hardware_observation` | `--hardware-observation` | `additional_assurance.machine_tv_independent_semantics` | replay of an unauthenticated hardware observation file against the independent reference; requires --independent-semantics, and a mismatch or a file bound to another object fails closed |
 | `mumei.cli.build.output` | `--output` | `artifact_output.path_selection` | applies whenever the owning capability executes |
 | `mumei.cli.build.emit` | `--emit` | `artifact_output.format_selection`, `artifact_output.evidence_emission`, `execution_behavior.compilation` | applies whenever the owning capability executes |
 | `mumei.cli.build.semantic_contract` | `--semantic-contract` | `artifact_output.evidence_emission` | applies whenever the owning capability executes |
