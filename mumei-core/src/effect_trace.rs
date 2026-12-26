@@ -631,8 +631,8 @@ fn request_response_failures(
             &mut failures,
         )
     });
-    let terminal_evaluation_complete = world.as_ref().map_or_else(
-        || {
+    let terminal_evaluation_complete = world.as_ref().map_or(
+        {
             trace.capture.capture_complete
                 && matches!(
                     trace.termination.kind,
