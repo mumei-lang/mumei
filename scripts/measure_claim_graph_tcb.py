@@ -59,6 +59,70 @@ def current_commit() -> str | None:
     return None
 
 
+def check_schema_budget(repo_root: Path, inventory: dict[str, Any]) -> list[str]:
+    if not isinstance(inventory, dict):
+        return ["inventory must be an object"]
+    schema_budget = inventory.get("schema_budget")
+    if not isinstance(schema_budget, dict):
+        return ["schema_budget must be an object"]
+
+    errors: list[str] = []
+    schemas = schema_budget.get("schemas")
+    if not isinstance(schemas, list):
+        schemas = []
+        errors.append("schema_budget.schemas must be an array")
+
+    registered_files: list[str] = []
+    active_count = 0
+    for index, schema in enumerate(schemas):
+        if not isinstance(schema, dict):
+            errors.append(f"schema_budget.schemas[{index}] must be an object")
+            continue
+        file_name = schema.get("file")
+        if not isinstance(file_name, str):
+            errors.append(f"schema_budget.schemas[{index}].file must be a string")
+        else:
+            registered_files.append(file_name)
+        if schema.get("status") == "active":
+            active_count += 1
+
+    registered_set = set(registered_files)
+    if len(registered_files) != len(registered_set):
+        errors.append("schema_budget.schemas contains duplicate file entries")
+
+    schema_directory = repo_root / "schema"
+    if not schema_directory.is_dir():
+        errors.append("schema directory does not exist")
+    else:
+        actual_files = {
+            path.relative_to(repo_root).as_posix()
+            for path in schema_directory.glob("*.schema.json")
+            if path.is_file()
+        }
+        unregistered = sorted(actual_files - registered_set)
+        missing = sorted(registered_set - actual_files)
+        if unregistered:
+            errors.append(f"unregistered schema files: {', '.join(unregistered)}")
+        if missing:
+            errors.append(f"registered schema files not found: {', '.join(missing)}")
+
+    max_active = schema_budget.get("max_active")
+    if not isinstance(max_active, int) or isinstance(max_active, bool):
+        errors.append("schema_budget.max_active must be an integer")
+    elif active_count != max_active:
+        errors.append(
+            f"active schema count {active_count} does not equal max_active {max_active}"
+        )
+
+    history = schema_budget.get("budget_history")
+    if not isinstance(history, list) or not history or not isinstance(history[-1], dict):
+        errors.append("schema_budget.budget_history must have a final object entry")
+    elif history[-1].get("max_active") != max_active:
+        errors.append("last schema_budget.budget_history max_active does not match max_active")
+
+    return errors
+
+
 def measure(inventory_path: Path) -> dict[str, Any]:
     inventory = json.loads(inventory_path.read_text(encoding="utf-8"))
     components = {
@@ -163,11 +227,30 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--inventory", default=str(DEFAULT_INVENTORY))
     parser.add_argument("--format", choices=("json", "text"), default="json")
+    parser.add_argument("--check-schema-budget", action="store_true")
     args = parser.parse_args()
 
     inventory_path = Path(args.inventory)
     if not inventory_path.is_absolute():
         inventory_path = Path.cwd() / inventory_path
+    if args.check_schema_budget:
+        try:
+            inventory = json.loads(inventory_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError, json.JSONDecodeError) as error:
+            print(
+                f"cannot check claim-graph TCB schema budget: {error}",
+                file=sys.stderr,
+            )
+            return 1
+        errors = check_schema_budget(ROOT, inventory)
+        if errors:
+            print("claim-graph TCB schema budget check failed:", file=sys.stderr)
+            for error in errors:
+                print(f"- {error}", file=sys.stderr)
+            return 1
+        print("claim-graph TCB schema budget check passed")
+        return 0
+
     try:
         report = measure(inventory_path)
     except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as error:

@@ -65,11 +65,12 @@ schema count alongside the previous release's values.
 
 ```text
 Inventory: mumei.claim-graph-tcb-inventory/v1
-Commit: 2ae579b65c23717751a070f57d0945a6f94ff3d0
+Commit: cdbabac5ac6208849c1d446e849b0b1de26d3ee7
 Components:
   lean.exporter: external_repo
   lean.translator: external_repo
   mumei.chain_coverage_loader: 2 .rs files, 1991 nonblank lines
+  mumei.claim_graph_projection: 2 .rs files, 1838 nonblank lines
   mumei.core_semantics_classifier: 1 .rs files, 371 nonblank lines
   mumei.hir_lowering: 4 .rs files, 3621 nonblank lines
   mumei.kernel_statement_matcher: 1 .rs files, 868 nonblank lines
@@ -78,7 +79,6 @@ Components:
   mumei.parser: 7 .rs files, 10046 nonblank lines
   mumei.proof_cert_loader: 10 .rs files, 6495 nonblank lines
   mumei.resolver: 7 .rs files, 8282 nonblank lines
-  mumei.runtime_observation_projection: 1 .rs files, 626 nonblank lines
   mumei.smt_encoding: 10 .rs files, 26805 nonblank lines
   mumei.source_hir_checker: 2 .rs files, 2758 nonblank lines
   platform.linker_loader_os_hardware: platform
@@ -92,47 +92,47 @@ Components:
   tool.llvm: external_tool
   tool.z3: external_tool
 Edges by status:
-  hir -> mir [checked]: 7 .rs files, 44871 nonblank lines; mumei_code=[mumei.chain_coverage_loader, mumei.native_bundle_record, producer.hir_mir]; external_repo=0 []; external_tool=1 [producer.chain_coverage_matrix]; platform=0 []
+  hir -> mir [checked]: 9 .rs files, 46709 nonblank lines; mumei_code=[mumei.chain_coverage_loader, mumei.claim_graph_projection, mumei.native_bundle_record, producer.hir_mir]; external_repo=0 []; external_tool=1 [producer.chain_coverage_matrix]; platform=0 []
   hir -> mir [assumed]: 0 .rs files, 0 nonblank lines; mumei_code=[]; external_repo=0 []; external_tool=0 []; platform=0 []
   hir -> mir [unchecked]: 0 .rs files, 0 nonblank lines; mumei_code=[]; external_repo=0 []; external_tool=0 []; platform=0 []
   hir -> mir [unsupported]: 0 .rs files, 0 nonblank lines; mumei_code=[]; external_repo=0 []; external_tool=0 []; platform=0 []
   hir -> mir [inconsistent]: 0 .rs files, 0 nonblank lines; mumei_code=[]; external_repo=0 []; external_tool=0 []; platform=0 []
   hir -> solver_obligation [checked]: 0 .rs files, 0 nonblank lines; mumei_code=[]; external_repo=0 []; external_tool=0 []; platform=0 []
-  hir -> solver_obligation [assumed]: 29 .rs files, 49125 nonblank lines; mumei_code=[mumei.core_semantics_classifier, mumei.hir_lowering, mumei.parser, mumei.resolver, mumei.smt_encoding]; external_repo=0 []; external_tool=1 [tool.z3]; platform=0 []
+  hir -> solver_obligation [assumed]: 31 .rs files, 50963 nonblank lines; mumei_code=[mumei.claim_graph_projection, mumei.core_semantics_classifier, mumei.hir_lowering, mumei.parser, mumei.resolver, mumei.smt_encoding]; external_repo=0 []; external_tool=1 [tool.z3]; platform=0 []
   hir -> solver_obligation [unchecked]: 0 .rs files, 0 nonblank lines; mumei_code=[]; external_repo=0 []; external_tool=0 []; platform=0 []
   hir -> solver_obligation [unsupported]: 0 .rs files, 0 nonblank lines; mumei_code=[]; external_repo=0 []; external_tool=0 []; platform=0 []
   hir -> solver_obligation [inconsistent]: 0 .rs files, 0 nonblank lines; mumei_code=[]; external_repo=0 []; external_tool=0 []; platform=0 []
-  llvm_ir -> object_code [checked]: 33 .rs files, 70712 nonblank lines; mumei_code=[mumei.chain_coverage_loader, mumei.llvm_emitter, producer.native_acceptance]; external_repo=0 []; external_tool=3 [producer.chain_coverage_matrix, tool.llvm, tool.z3]; platform=1 [platform.linker_loader_os_hardware]
+  llvm_ir -> object_code [checked]: 35 .rs files, 72550 nonblank lines; mumei_code=[mumei.chain_coverage_loader, mumei.claim_graph_projection, mumei.llvm_emitter, producer.native_acceptance]; external_repo=0 []; external_tool=3 [producer.chain_coverage_matrix, tool.llvm, tool.z3]; platform=1 [platform.linker_loader_os_hardware]
   llvm_ir -> object_code [assumed]: 0 .rs files, 0 nonblank lines; mumei_code=[]; external_repo=0 []; external_tool=0 []; platform=0 []
   llvm_ir -> object_code [unchecked]: 0 .rs files, 0 nonblank lines; mumei_code=[]; external_repo=0 []; external_tool=0 []; platform=0 []
   llvm_ir -> object_code [unsupported]: 0 .rs files, 0 nonblank lines; mumei_code=[]; external_repo=0 []; external_tool=0 []; platform=0 []
   llvm_ir -> object_code [inconsistent]: 0 .rs files, 0 nonblank lines; mumei_code=[]; external_repo=0 []; external_tool=0 []; platform=0 []
-  machine_code -> instruction_observables [checked]: 5 .rs files, 20672 nonblank lines; mumei_code=[mumei.chain_coverage_loader, producer.independent_semantics]; external_repo=0 []; external_tool=1 [producer.chain_coverage_matrix]; platform=1 [platform.linker_loader_os_hardware]
+  machine_code -> instruction_observables [checked]: 7 .rs files, 22510 nonblank lines; mumei_code=[mumei.chain_coverage_loader, mumei.claim_graph_projection, producer.independent_semantics]; external_repo=0 []; external_tool=1 [producer.chain_coverage_matrix]; platform=1 [platform.linker_loader_os_hardware]
   machine_code -> instruction_observables [assumed]: 0 .rs files, 0 nonblank lines; mumei_code=[]; external_repo=0 []; external_tool=0 []; platform=0 []
   machine_code -> instruction_observables [unchecked]: 0 .rs files, 0 nonblank lines; mumei_code=[]; external_repo=0 []; external_tool=0 []; platform=0 []
   machine_code -> instruction_observables [unsupported]: 0 .rs files, 0 nonblank lines; mumei_code=[]; external_repo=0 []; external_tool=0 []; platform=0 []
   machine_code -> instruction_observables [inconsistent]: 0 .rs files, 0 nonblank lines; mumei_code=[]; external_repo=0 []; external_tool=0 []; platform=0 []
-  object_code -> runtime_observation [checked]: 4 .rs files, 39741 nonblank lines; mumei_code=[mumei.native_bundle_record, mumei.runtime_observation_projection]; external_repo=0 []; external_tool=0 []; platform=1 [platform.linker_loader_os_hardware]
+  object_code -> runtime_observation [checked]: 5 .rs files, 40953 nonblank lines; mumei_code=[mumei.claim_graph_projection, mumei.native_bundle_record]; external_repo=0 []; external_tool=0 []; platform=1 [platform.linker_loader_os_hardware]
   object_code -> runtime_observation [assumed]: 0 .rs files, 0 nonblank lines; mumei_code=[]; external_repo=0 []; external_tool=0 []; platform=0 []
   object_code -> runtime_observation [unchecked]: 0 .rs files, 0 nonblank lines; mumei_code=[]; external_repo=0 []; external_tool=0 []; platform=0 []
   object_code -> runtime_observation [unsupported]: 0 .rs files, 0 nonblank lines; mumei_code=[]; external_repo=0 []; external_tool=0 []; platform=0 []
   object_code -> runtime_observation [inconsistent]: 0 .rs files, 0 nonblank lines; mumei_code=[]; external_repo=0 []; external_tool=0 []; platform=0 []
-  solver_obligation -> kernel_obligation [checked]: 18 .rs files, 17409 nonblank lines; mumei_code=[mumei.kernel_statement_matcher, mumei.parser, mumei.proof_cert_loader]; external_repo=1 [lean.exporter]; external_tool=1 [tool.lean_kernel]; platform=0 []
-  solver_obligation -> kernel_obligation [assumed]: 10 .rs files, 6495 nonblank lines; mumei_code=[mumei.proof_cert_loader]; external_repo=2 [lean.exporter, lean.translator]; external_tool=1 [tool.lean_kernel]; platform=0 []
+  solver_obligation -> kernel_obligation [checked]: 20 .rs files, 19247 nonblank lines; mumei_code=[mumei.claim_graph_projection, mumei.kernel_statement_matcher, mumei.parser, mumei.proof_cert_loader]; external_repo=1 [lean.exporter]; external_tool=1 [tool.lean_kernel]; platform=0 []
+  solver_obligation -> kernel_obligation [assumed]: 12 .rs files, 8333 nonblank lines; mumei_code=[mumei.claim_graph_projection, mumei.proof_cert_loader]; external_repo=2 [lean.exporter, lean.translator]; external_tool=1 [tool.lean_kernel]; platform=0 []
   solver_obligation -> kernel_obligation [unchecked]: 0 .rs files, 0 nonblank lines; mumei_code=[]; external_repo=0 []; external_tool=0 []; platform=0 []
   solver_obligation -> kernel_obligation [unsupported]: 0 .rs files, 0 nonblank lines; mumei_code=[]; external_repo=0 []; external_tool=0 []; platform=0 []
   solver_obligation -> kernel_obligation [inconsistent]: 0 .rs files, 0 nonblank lines; mumei_code=[]; external_repo=0 []; external_tool=0 []; platform=0 []
-  source_atom -> hir [checked]: 20 .rs files, 24707 nonblank lines; mumei_code=[mumei.hir_lowering, mumei.parser, mumei.resolver, mumei.source_hir_checker]; external_repo=0 []; external_tool=0 []; platform=0 []
+  source_atom -> hir [checked]: 22 .rs files, 26545 nonblank lines; mumei_code=[mumei.claim_graph_projection, mumei.hir_lowering, mumei.parser, mumei.resolver, mumei.source_hir_checker]; external_repo=0 []; external_tool=0 []; platform=0 []
   source_atom -> hir [assumed]: 0 .rs files, 0 nonblank lines; mumei_code=[]; external_repo=0 []; external_tool=0 []; platform=0 []
   source_atom -> hir [unchecked]: 0 .rs files, 0 nonblank lines; mumei_code=[]; external_repo=0 []; external_tool=0 []; platform=0 []
   source_atom -> hir [unsupported]: 0 .rs files, 0 nonblank lines; mumei_code=[]; external_repo=0 []; external_tool=0 []; platform=0 []
   source_atom -> hir [inconsistent]: 0 .rs files, 0 nonblank lines; mumei_code=[]; external_repo=0 []; external_tool=0 []; platform=0 []
-  source_atom -> llvm_ir [checked]: 31 .rs files, 56774 nonblank lines; mumei_code=[mumei.chain_coverage_loader, mumei.llvm_emitter, producer.llvm_tv]; external_repo=0 []; external_tool=3 [producer.chain_coverage_matrix, tool.llvm, tool.z3]; platform=0 []
+  source_atom -> llvm_ir [checked]: 33 .rs files, 58612 nonblank lines; mumei_code=[mumei.chain_coverage_loader, mumei.claim_graph_projection, mumei.llvm_emitter, producer.llvm_tv]; external_repo=0 []; external_tool=3 [producer.chain_coverage_matrix, tool.llvm, tool.z3]; platform=0 []
   source_atom -> llvm_ir [assumed]: 0 .rs files, 0 nonblank lines; mumei_code=[]; external_repo=0 []; external_tool=0 []; platform=0 []
   source_atom -> llvm_ir [unchecked]: 0 .rs files, 0 nonblank lines; mumei_code=[]; external_repo=0 []; external_tool=0 []; platform=0 []
   source_atom -> llvm_ir [unsupported]: 0 .rs files, 0 nonblank lines; mumei_code=[]; external_repo=0 []; external_tool=0 []; platform=0 []
   source_atom -> llvm_ir [inconsistent]: 0 .rs files, 0 nonblank lines; mumei_code=[]; external_repo=0 []; external_tool=0 []; platform=0 []
-  source_atom -> machine_code [checked]: 31 .rs files, 69339 nonblank lines; mumei_code=[mumei.chain_coverage_loader, mumei.llvm_emitter, producer.machine_lift]; external_repo=0 []; external_tool=3 [producer.chain_coverage_matrix, tool.llvm, tool.z3]; platform=1 [platform.linker_loader_os_hardware]
+  source_atom -> machine_code [checked]: 33 .rs files, 71177 nonblank lines; mumei_code=[mumei.chain_coverage_loader, mumei.claim_graph_projection, mumei.llvm_emitter, producer.machine_lift]; external_repo=0 []; external_tool=3 [producer.chain_coverage_matrix, tool.llvm, tool.z3]; platform=1 [platform.linker_loader_os_hardware]
   source_atom -> machine_code [assumed]: 0 .rs files, 0 nonblank lines; mumei_code=[]; external_repo=0 []; external_tool=0 []; platform=0 []
   source_atom -> machine_code [unchecked]: 0 .rs files, 0 nonblank lines; mumei_code=[]; external_repo=0 []; external_tool=0 []; platform=0 []
   source_atom -> machine_code [unsupported]: 0 .rs files, 0 nonblank lines; mumei_code=[]; external_repo=0 []; external_tool=0 []; platform=0 []

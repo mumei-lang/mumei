@@ -188,7 +188,7 @@
     {
       "id": "mumei.claim_graph_projection",
       "kind": "mumei_code",
-      "description": "Claim-graph CLI input validation and per-edge status projection.",
+      "description": "claim-graph CLI input validation and per-edge status projection",
       "paths": [
         "mumei-core/src/refinement_claim_graph.rs",
         "src/commands/inspect_claim_graph.rs"
