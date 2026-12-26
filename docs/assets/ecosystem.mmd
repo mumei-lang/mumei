@@ -1,0 +1,25 @@
+%%{init: {"flowchart": {"htmlLabels": false, "curve": "basis", "nodeSpacing": 30, "rankSpacing": 35, "wrappingWidth": 320}, "theme": "neutral", "themeVariables": {"fontSize": "16px"}}}%%
+flowchart TB
+  code["Existing code or natural-language spec"]
+  agent["mumei-agent · proposes
+audit · extract-spec · migrate · heal"]
+  mm[".mm contracts"]
+  core["mumei · decides
+Core + Z3"]
+  lean["mumei-lean · decides selected unknowns
+Lean kernel"]
+  out["Counterexample or proof certificate"]
+  accept["Consumer acceptance
+verify-cert · claims"]
+  demo["mumei-demo · measures every step
+never strengthens evidence"]
+
+  code --> agent --> mm --> core
+  core -- "verified / counterexample" --> out
+  core -- "unknown" --> lean
+  lean -- "lean_verified" --> out
+  out --> accept
+  out -. "counterexample → heal" .-> agent
+  demo -.- agent
+  demo -.- core
+  demo -.- lean

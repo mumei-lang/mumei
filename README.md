@@ -1,33 +1,20 @@
 # Mumei
 
-Mumei is a proof-driven language and verifier for `.mm` contracts, with Z3-backed checks and evidence-bearing artifacts.
-Unsupported cases remain inconclusive rather than being treated as proofs.
+Mumei verifies `.mm` contracts with Z3 against modeled semantics and emits machine-readable evidence.
 
 [Docs site](https://mumei-lang.github.io/mumei/) · [Paper](https://mumei-lang.github.io/mumei/paper/)
 
-## A first contract
+## Why use it
 
-```mumei
-atom increment(n: i64) -> i64
-    requires: n >= 0;
-    ensures: result > n;
-    effects: [];
-    body: n + 1;
-```
-
-Running this atom through `mumei verify` reports it verified and exits successfully. A second atom with `ensures: false;` is rejected as an inconsistent specification (`ensures_unsat`) before a solver proof attempt. With a satisfiable but incorrect postcondition such as `ensures: result == n;`, the same body produces a validated counterexample with `n = 0`.
-
-```mumei
-atom impossible(n: i64) -> i64
-    requires: n >= 0;
-    ensures: false;
-    effects: [];
-    body: n + 1;
-```
+- Check modeled contract semantics for every input, not only tested inputs.
+- Get a concrete, validated counterexample when verification fails.
+- Re-check machine-readable certificates and reports in CI or other tools.
 
 ## Ecosystem
 
-Across the ecosystem, LLMs, agents, and adapters propose; Mumei Core + Z3, the Lean kernel, and explicit acceptance rules decide; the demo measures results and never strengthens evidence. See the canonical [Verification-Native boundary](https://github.com/mumei-lang/mumei/blob/develop/docs/VERIFICATION_NATIVE.md).
+![Mumei ecosystem: mumei-agent proposes, mumei and mumei-lean decide, mumei-demo measures](docs/assets/ecosystem.svg)
+
+Agents propose; Core + Z3, Lean, and explicit acceptance rules decide; the demo measures without strengthening evidence. See the canonical [Verification-Native boundary](https://github.com/mumei-lang/mumei/blob/develop/docs/VERIFICATION_NATIVE.md).
 
 | Repository | Role | Authority | Start here when |
 | --- | --- | --- | --- |
@@ -38,9 +25,51 @@ Across the ecosystem, LLMs, agents, and adapters propose; Mumei Core + Z3, the L
 
 ## Trust boundary
 
-**Guarantees:** supported `.mm` contracts are checked against the verifier's modeled semantics, with outcomes and limitations represented in reports and certificates.
+**Guarantees:** Supported `.mm` contracts are checked against modeled semantics; reports and certificates record outcomes and limits.
 
-**Does not guarantee:** arbitrary program correctness, complete modeling of runtime/FFI behavior, or semantic equivalence merely because an artifact or external proof is present. Review the [acceptance contract](https://github.com/mumei-lang/mumei/blob/develop/docs/VERIFICATION_NATIVE.md) before treating evidence as trusted.
+**Does not guarantee:** arbitrary program correctness, full runtime/FFI modeling, or semantic equivalence from an artifact or external proof. See the [acceptance contract](https://github.com/mumei-lang/mumei/blob/develop/docs/VERIFICATION_NATIVE.md).
+
+## Try it
+
+This `withdraw` contract misses the `amount <= balance` precondition:
+
+```mumei
+atom withdraw(balance: i64, amount: i64) -> i64
+    requires: balance >= 0 && amount >= 0;
+    ensures: result >= 0;
+    effects: [];
+    body: balance - amount;
+```
+
+```bash
+mumei verify withdraw.mm
+```
+
+```text
+counter_example: {"amount": Number(1), "balance": Number(0)}
+❌ Verification: 0 passed, 1 failed, 0 unverifiable, 0 skipped (cached), 0 Lean escalation candidate(s)
+```
+
+Add `amount <= balance` to `requires` and rerun:
+
+```text
+✅ Verification passed: 1 item(s) verified, 0 Lean escalation candidate(s)
+```
+
+`ensures: false;` is rejected as `ensures_unsat` before any proof attempt.
+
+**Start from existing code with mumei-agent:** with `mumei` on `PATH`, save the [Go `nth` fixture](https://github.com/mumei-lang/mumei-demo/blob/main/scenarios/no_mm_audit/buggy_nth.go) as `nth.go`; see the [full flow](https://github.com/mumei-lang/mumei-agent/blob/develop/README.md).
+
+```bash
+git clone https://github.com/mumei-lang/mumei-agent.git && cd mumei-agent && uv sync
+MUMEI_BIN="$(command -v mumei)" uv run python -m agent audit --code-file nth.go --language go --format json --output report.json
+jq -r '.verification_status, .verification_violations[]' report.json
+```
+
+```text
+refuted
+Go function `nth` can index `values[idx]` without a bounds contract (Z3 counterexample: idx=-1, len_values=0)
+```
 
 ## Install
 
@@ -61,49 +90,19 @@ cargo install --path .
 
 ## Capabilities
 
-### Language
-
-- `atom` declarations pair `requires` and `ensures` with a body; refined types and generic parameters add checked constraints.
-- Traits can declare algebraic laws, which the verifier checks for implementations.
-- Effects include temporal state transitions; ownership, borrowing, and structured-concurrency checks reject supported misuse.
-
-### Verification
-
-- `mumei verify` discharges supported contract obligations with Z3 and reports counterexamples for failed postconditions.
-- Solver `unknown` stays inconclusive; `mumei verify --escalate-lean` can route eligible obligations to mumei-lean.
-- Structured diagnostics keep specification contradictions and unsupported cases distinct from successful proofs.
-
-### Evidence and acceptance
-
-- `mumei verify --proof-cert` emits proof certificates; `mumei verify-cert` can enforce `--toolchain-pin`, `--evidence-pin`, and `--runtime-policy`.
-- `mumei claims` builds the Claim Book; opt-in `--require-dual-checker <LEAN_CERT> <SHA256>` requires both checker results.
-- `mumei inspect-contract`, `mumei inspect-source-hir`, and `mumei inspect-claim-graph` expose read-only contract, representation, and claim views.
-
-### Native artifacts
-
-- `mumei build --emit llvm-ir` emits LLVM IR; `--emit c-header` emits C headers.
-- `mumei native-bundle` supports a restricted pure-i64 bundle; `mumei native-bundle recheck-machine-tv` checks a bounded profile, not a verified compiler or general semantic equivalence.
-
-### Tooling
-
-- `mumei lsp` starts the language server, and `mumei repl` opens the interactive shell; this repository also ships an MCP server.
-- `mumei add` manages local package dependencies, `mumei publish` publishes to the local registry, and `mumei doc` generates docs from source comments.
-
-## Starting from existing code
-
-You do not need to write `.mm` first: [mumei-agent](https://github.com/mumei-lang/mumei-agent) can audit existing code, suggest a migration, then heal a generated `.mm` candidate.
-Use its `audit` → `migrate-suggest` → `heal` flow to review findings before accepting any proposed contract or repair.
-When supported source contracts are available, the deterministic extraction path needs no LLM key.
+| Area | Capabilities |
+| --- | --- |
+| Language | `atom` contracts, refinement and generic types, traits with checked laws, temporal effects, ownership, borrowing, and structured-concurrency checks. |
+| Verification | `mumei verify` uses Z3 for supported obligations; counterexamples are validated, while `unknown` stays inconclusive and can escalate to Lean. |
+| Evidence & acceptance | `mumei verify --proof-cert`; `mumei verify-cert` with `--toolchain-pin`, `--evidence-pin`, `--runtime-policy`; Claim Book via `mumei claims` and opt-in `--require-dual-checker <LEAN_CERT> <SHA256>`; read-only `mumei inspect-contract`, `mumei inspect-source-hir`, and `mumei inspect-claim-graph`. |
+| Native artifacts | `mumei build --emit llvm-ir` and `--emit c-header`; restricted pure-i64 `mumei native-bundle`; bounded `mumei native-bundle recheck-machine-tv`, not a verified compiler or general equivalence proof. |
+| Tooling | `mumei lsp`, `mumei repl`, the MCP server, `mumei add`, `mumei publish`, and `mumei doc`. |
 
 ## Documentation
 
-- **Start:** [Onboarding](https://github.com/mumei-lang/mumei/blob/develop/docs/ONBOARDING.md) · [Adoption guide](https://github.com/mumei-lang/mumei/blob/develop/docs/ADOPTION_GUIDE.md)
-- **Use:** [CLI](https://github.com/mumei-lang/mumei/blob/develop/docs/CLI.md) · [Examples](https://github.com/mumei-lang/mumei/blob/develop/docs/EXAMPLES.md) · [MCP](https://github.com/mumei-lang/mumei/blob/develop/docs/MCP.md)
-- **Reference:** [Language](https://github.com/mumei-lang/mumei/blob/develop/docs/LANGUAGE.md) · [Generated CLI reference](https://github.com/mumei-lang/mumei/blob/develop/docs/CLI_REFERENCE.md)
-- **Trust & design:** [Verification-Native boundary](https://github.com/mumei-lang/mumei/blob/develop/docs/VERIFICATION_NATIVE.md) · [Proof certificates](https://github.com/mumei-lang/mumei/blob/develop/docs/PROOF_CERTIFICATE.md)
-- **Project:** [Roadmap](https://github.com/mumei-lang/mumei/blob/develop/docs/CROSS_PROJECT_ROADMAP.md) · [Changelog](https://github.com/mumei-lang/mumei/blob/develop/docs/CHANGELOG.md)
-
-The complete categorized guide is in [docs/README.md](https://github.com/mumei-lang/mumei/blob/develop/docs/README.md).
+- **Start/use:** [Onboarding](https://github.com/mumei-lang/mumei/blob/develop/docs/ONBOARDING.md) · [Adoption guide](https://github.com/mumei-lang/mumei/blob/develop/docs/ADOPTION_GUIDE.md) · [CLI](https://github.com/mumei-lang/mumei/blob/develop/docs/CLI.md) · [Examples](https://github.com/mumei-lang/mumei/blob/develop/docs/EXAMPLES.md) · [MCP](https://github.com/mumei-lang/mumei/blob/develop/docs/MCP.md)
+- **Reference/trust:** [Language](https://github.com/mumei-lang/mumei/blob/develop/docs/LANGUAGE.md) · [Generated CLI reference](https://github.com/mumei-lang/mumei/blob/develop/docs/CLI_REFERENCE.md) · [Verification-Native boundary](https://github.com/mumei-lang/mumei/blob/develop/docs/VERIFICATION_NATIVE.md) · [Proof certificates](https://github.com/mumei-lang/mumei/blob/develop/docs/PROOF_CERTIFICATE.md)
+- **Project:** [Roadmap](https://github.com/mumei-lang/mumei/blob/develop/docs/CROSS_PROJECT_ROADMAP.md) · [Changelog](https://github.com/mumei-lang/mumei/blob/develop/docs/CHANGELOG.md) · [Complete docs guide](https://github.com/mumei-lang/mumei/blob/develop/docs/README.md)
 
 ## License
 
