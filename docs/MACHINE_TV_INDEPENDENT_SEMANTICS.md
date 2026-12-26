@@ -236,7 +236,7 @@ compared and agreed. The profile is `x86_64_finite_simple_v2`.
 | Steps | Exact |
 | --- | --- |
 | register/immediate `add`, `sub`, `and`, `or`, `xor`, `cmp`, `test`, `inc`, `dec`, `neg`, `not` | yes |
-| register/immediate moves, extensions, `cltd`/`cqto`, `lea` | yes |
+| register/immediate moves, extensions, `cltd`/`cqto`, `leaq` | yes |
 | `adc`, `sbb`, `setcc`, `cmovcc`, conditional branches, non-relocated `jmp` | yes |
 | `push`, `pop`, `%rsp` adjustment, `%rsp` slot loads and stores | yes, unless the successor is unconstrained |
 | other memory loads and result stores (faults, aliasing), division (traps) | no |
@@ -250,7 +250,7 @@ added one at a time, each with a reference comparison that supports it.
 ### Hardware observations
 
 `observable_steps` lists the exact steps that a register snapshot can observe
-(frame steps and `jmp` are not among them), and `object_sha256` names the object
+(frame steps, `jmp` and `%rsp`-based `leaq` are not among them), and `object_sha256` names the object
 they belong to. `scripts/observe_hardware_steps.py` runs those instructions on
 an x86_64 Linux CPU. It assembles only an allowlist of register/immediate
 instructions and never executes the checked object:
@@ -264,7 +264,7 @@ mumei native-bundle recheck-machine-tv BUNDLE SOURCE --expected-build-id ID \
 ```
 
 The second run evaluates the reference on each recorded pre-state and compares
-the registers, the modeled flags and, for a branch, whether it was taken.
+the registers, the modeled flags and, for a branch, whether it was taken. The\nlogic forms must report CF and OF clear; the carry that `inc`/`dec` preserve is\nnot modeled and not compared.
 
 | `hardware_observation` | Meaning |
 | --- | --- |
@@ -274,7 +274,9 @@ the registers, the modeled flags and, for a branch, whether it was taken.
 
 A mismatch exits 3 without a descriptor. A file with another object digest, an
 unknown function, a step that is not observable and exact, different instruction
-text, or an unknown field is an error.
+text, or an unknown or repeated field is an error. A file holds at most 4096
+observations and 8 MiB; lower `--samples` when a module has too many steps.
+The file is read only after the double-check itself has passed.
 
 `replay.status` becomes `reference_replay_agreed` and counts distinct steps.
 `reachability` stays `not_performed`: the recorded inputs are chosen by the

@@ -7104,15 +7104,6 @@ fn write_machine_tv(
             _ => (),
         }
     }
-    let object_sha256 = hardware_observation::object_sha256(&data.object_bytes);
-    let replays = match hardware_observation {
-        Some(path) if !unknown => hardware_observation::replay_file(
-            path,
-            &object_sha256,
-            &evaluation.independent_semantics,
-        )?,
-        _ => BTreeMap::new(),
-    };
     let independent_semantics_status =
         independent_semantics_status(&evaluation.independent_semantics);
     if !unknown && independent_semantics_mode != machine_tv::IndependentSemanticsMode::Disabled {
@@ -7143,6 +7134,15 @@ fn write_machine_tv(
             std::process::exit(3);
         }
     }
+    let object_sha256 = hardware_observation::object_sha256(&data.object_bytes);
+    let replays = match hardware_observation {
+        Some(path) if !unknown => hardware_observation::replay_file(
+            path,
+            &object_sha256,
+            &evaluation.independent_semantics,
+        )?,
+        _ => BTreeMap::new(),
+    };
     if replays.values().any(|replay| !replay.mismatches.is_empty()) {
         for (function_name, replay) in &replays {
             for mismatch in &replay.mismatches {

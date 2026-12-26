@@ -5,7 +5,8 @@
 //! drives one reference step and the reported post-state must match. Nothing
 //! here authenticates that a CPU produced the values, so agreement is reported
 //! as `reported_*` and establishes neither reachability nor a proof. Frame
-//! forms are not observable this way and are never counted as observed.
+//! forms and `%rsp`-based `leaq` are not observable this way and are never
+//! counted as observed.
 
 use super::*;
 
@@ -104,9 +105,14 @@ fn observable_form(instruction: &IndependentSemanticsCheckedInstruction) -> Opti
         layout,
     )
     .ok()?;
-    // `jmp` and frame forms leave nothing a register snapshot can observe.
-    (!matches!(form.op, Op::Jmp { .. }) && form.family != IndependentSemanticsFamily::Frame)
-        .then_some(form)
+    // `jmp` and frame forms leave nothing a register snapshot can observe, and
+    // an address based on `%rsp` reads a value the snapshot does not carry.
+    let unobservable = match form.op {
+        Op::Jmp { .. } => true,
+        Op::Address { address, .. } => address.base == Some(RSP),
+        _ => form.family == IndependentSemanticsFamily::Frame,
+    };
+    (!unobservable).then_some(form)
 }
 
 impl IndependentSemanticsReport {
@@ -246,9 +252,13 @@ fn replay_step(
                         sign(&value, width)?,
                         Some(truth(overflow)?),
                     ],
-                    Flags::Result { value, width } => {
-                        [None, zero(&value, width)?, sign(&value, width)?, None]
-                    }
+                    // Logic forms clear CF and OF, as `test_condition` assumes.
+                    Flags::Result { value, width } => [
+                        Some(false),
+                        zero(&value, width)?,
+                        sign(&value, width)?,
+                        Some(false),
+                    ],
                     Flags::ZeroFlagResult { value, width } => {
                         [None, zero(&value, width)?, None, None]
                     }

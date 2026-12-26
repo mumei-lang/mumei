@@ -13,6 +13,7 @@ on:
       - 'mumei-emit-*/**'
       - 'src/**'
       - 'scripts/install.sh'
+      - 'scripts/observe_hardware_steps.py'
       - 'scripts/setup*'
       - 'tests/**'
       - 'docs/CLI_REFERENCE.md'

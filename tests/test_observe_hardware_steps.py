@@ -55,6 +55,8 @@ def test_register_only_instructions_are_runnable(instruction):
         "movq %rdi, %rax; syscall",
         "movq %rdi, %rax\nsyscall",
         "movq $sym, %rax",
+        "movq %rdi,\n%rax",
+        "leaq (%rdi,\n%rsi), %rax",
         '.incbin "/etc/passwd"',
         "",
     ],
@@ -77,6 +79,32 @@ def test_descriptor_without_a_runnable_step_is_rejected():
         }
     }
     with pytest.raises(ValueError):
+        observe.observe(descriptor)
+
+
+def descriptor_with(instruction, steps):
+    observable = [{"offset": i, "instruction": instruction} for i in range(steps)]
+    view = {"object_sha256": "0" * 64, "observable_steps": observable}
+    functions = {"f": {"exact_step_observation": view}}
+    return {"independent_semantics": {"functions": functions}}
+
+
+def test_more_observations_than_the_recheck_accepts_are_not_recorded():
+    with pytest.raises(ValueError, match="lower --samples"):
+        observe.observe(descriptor_with("cqto", 513), samples=8)
+
+
+def test_a_file_the_recheck_would_not_read_is_not_written():
+    document = {"function": ""}
+    padding = observe.MAX_BYTES - len(observe.encode(document))
+    assert len(observe.encode({"function": "f" * padding})) == observe.MAX_BYTES
+    with pytest.raises(ValueError, match="lower --samples"):
+        observe.encode({"function": "f" * (padding + 1)})
+
+
+@pytest.mark.parametrize("descriptor", [{}, {"independent_semantics": {}}])
+def test_descriptor_without_a_double_check_report_is_rejected(descriptor):
+    with pytest.raises(ValueError, match="independent_semantics"):
         observe.observe(descriptor)
 
 

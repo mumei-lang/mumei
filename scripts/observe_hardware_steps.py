@@ -21,6 +21,9 @@ import tempfile
 from pathlib import Path
 
 SCHEMA = "mumei.hardware-observation/v1"
+# The limits `--hardware-observation` accepts.
+MAX_OBSERVATIONS = 4096
+MAX_BYTES = 8 * 1024 * 1024
 # GPR number order with %rsp left out.
 REGISTERS = [
     "rax",
@@ -45,15 +48,15 @@ CONDITIONS = "e|ne|s|ns|l|ge|le|g|b|ae|be|a"
 _REG = r"%(?:[re]?(?:ax|bx|cx|dx|si|di|bp)|[abcd]l|[sd]il|bpl|r(?:8|9|1[0-5])[bdw]?)"
 _NUMBER = r"-?(?:0x[0-9a-fA-F]+|[0-9]+)"
 _OPERAND = rf"(?:{_REG}|\${_NUMBER})"
-_ADDRESS = rf"(?:{_NUMBER})?\((?:{_REG})?(?:,\s*{_REG}(?:,\s*[1248])?)?\)"
+_ADDRESS = rf"(?:{_NUMBER})?\((?:{_REG})?(?:,[ \t]*{_REG}(?:,[ \t]*[1248])?)?\)"
 
 _PLAIN = re.compile(
     rf"(?:(?:mov|add|sub|and|or|xor|cmp|test|adc|sbb)[blq]|movabsq|movz[bw][lq]|movs[bw][lq]"
-    rf"|movslq|cmov(?:{CONDITIONS})[lq]?) {_OPERAND},\s*{_REG}"
+    rf"|movslq|cmov(?:{CONDITIONS})[lq]?) {_OPERAND},[ \t]*{_REG}"
     rf"|(?:(?:inc|dec|neg|not)[blq]|set(?:{CONDITIONS})) {_REG}"
     r"|cltd|cqto"
 )
-_LEA = re.compile(rf"lea[lq] {_ADDRESS},\s*{_REG}")
+_LEA = re.compile(rf"lea[lq] {_ADDRESS},[ \t]*{_REG}")
 _JCC = re.compile(rf"(j(?:{CONDITIONS})) {_NUMBER}")
 
 
@@ -151,11 +154,26 @@ def state_json(registers, flags):
     }
 
 
+def encode(document):
+    """The file bytes, refusing a file the recheck would not read."""
+    data = (json.dumps(document, separators=(",", ":")) + "\n").encode()
+    if len(data) > MAX_BYTES:
+        raise ValueError(
+            f"the observation file exceeds {MAX_BYTES} bytes; lower --samples"
+        )
+    return data
+
+
 def observe(descriptor, samples=8, seed=0, compiler="cc"):
     """Return (observation document, skipped (function, offset, instruction))."""
     digests = set()
     steps, skipped = [], []
-    functions = descriptor["independent_semantics"]["functions"]
+    functions = descriptor.get("independent_semantics", {}).get("functions")
+    if not functions:
+        raise ValueError(
+            "the descriptor has no independent_semantics report; run "
+            "recheck-machine-tv with --json --independent-semantics advisory"
+        )
     for function, report in sorted(functions.items()):
         view = report["exact_step_observation"]
         digests.add(view["object_sha256"])
@@ -168,6 +186,12 @@ def observe(descriptor, samples=8, seed=0, compiler="cc"):
                 steps.append((entry, body))
     if not steps or len(digests) != 1:
         raise ValueError("the descriptor has no runnable step for exactly one object")
+
+    if len(steps) * samples > MAX_OBSERVATIONS:
+        raise ValueError(
+            f"{len(steps)} steps x {samples} samples exceed {MAX_OBSERVATIONS} "
+            "observations; lower --samples"
+        )
 
     states = inputs(samples, seed)
     cases = [(index, state) for index in range(len(steps)) for state in states]
@@ -224,9 +248,12 @@ def main():
         parser.error("observations need an x86_64 Linux host")
     if args.samples < 1:
         parser.error("--samples must be positive")
-    descriptor = json.loads(Path(args.descriptor).read_text())
-    document, skipped = observe(descriptor, args.samples, args.seed)
-    Path(args.output).write_text(json.dumps(document, indent=1) + "\n")
+    try:
+        descriptor = json.loads(Path(args.descriptor).read_text())
+        document, skipped = observe(descriptor, args.samples, args.seed)
+        Path(args.output).write_bytes(encode(document))
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
     for function, offset, instruction in skipped:
         print(f"skipped {function}+{offset}: {instruction}", file=sys.stderr)
     print(f"{len(document['observations'])} observations, {len(skipped)} steps skipped")

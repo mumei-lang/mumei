@@ -223,6 +223,34 @@ fn replay_compares_registers_and_modeled_flags() {
 }
 
 #[test]
+fn replay_requires_logic_forms_to_clear_carry_and_overflow() {
+    for text in [
+        "andq %rsi, %rax",
+        "orq %rsi, %rax",
+        "xorq %rsi, %rax",
+        "testq %rsi, %rax",
+    ] {
+        let report = check(&[text]);
+        let mut before = state(5, 5);
+        (before.cf, before.of) = (true, true);
+        let mut after = state(if text.starts_with("xor") { 0 } else { 5 }, 5);
+        after.zf = text.starts_with("xor");
+        let replay = |after| {
+            report
+                .replay_hardware_observations(&[observation(0, text, before, after)])
+                .unwrap()
+        };
+        assert!(replay(after).mismatches.is_empty(), "{text}");
+        (after.cf, after.of) = (true, true);
+        assert_eq!(
+            replay(after).mismatches[0].observables,
+            ["flag cf", "flag of"],
+            "{text}"
+        );
+    }
+}
+
+#[test]
 fn replay_rejects_observations_that_do_not_bind() {
     let report = check(&["movq %rdi, %rax", "imulq %rsi, %rax"]);
     let zero = HardwareState::default();
@@ -249,6 +277,55 @@ fn replay_rejects_observations_that_do_not_bind() {
         .unwrap()
         .apply(&mut view);
     assert_eq!(view, unchanged);
+}
+
+#[test]
+fn rsp_based_addresses_are_exact_but_not_observable() {
+    let report = check(&["leaq 8(%rsp), %rax", "leaq 8(%rbp), %rax"]);
+    assert_eq!(report.exact_step_observation().exact_steps, 2, "{report:?}");
+    assert_eq!(
+        report
+            .hardware_observable_steps()
+            .into_keys()
+            .collect::<Vec<_>>(),
+        [4]
+    );
+    let zero = HardwareState::default();
+    let mut after = zero;
+    after.registers[0] = 8;
+    let from_rsp = observation(0, "leaq 8(%rsp), %rax", zero, after);
+    assert!(report.replay_hardware_observations(&[from_rsp]).is_err());
+}
+
+#[test]
+fn replay_checks_the_branch_outcome_and_untouched_state() {
+    let report = check(&[
+        "cmpq %rsi, %rdi",
+        "je 4",
+        "movq %rdi, %rax",
+        "movq %rsi, %rax",
+    ]);
+    let mut before = HardwareState::default();
+    before.zf = true;
+    let mut taken = observation(4, "je 4", before, before);
+    taken.branch_taken = Some(true);
+    let replay = |observation: &HardwareStepObservation| {
+        report.replay_hardware_observations(std::slice::from_ref(observation))
+    };
+    assert!(replay(&taken).unwrap().mismatches.is_empty());
+
+    let mut wrong = taken.clone();
+    wrong.branch_taken = Some(false);
+    wrong.after.zf = false;
+    wrong.after.registers[7] = 1;
+    assert_eq!(
+        replay(&wrong).unwrap().mismatches[0].observables,
+        ["branch_taken", "register %rdi", "flag zf"]
+    );
+
+    let mut missing = taken.clone();
+    missing.branch_taken = None;
+    assert!(replay(&missing).is_err());
 }
 
 /// The reference replay against this CPU, over every observable form.
