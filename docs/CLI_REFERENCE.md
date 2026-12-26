@@ -37,7 +37,9 @@ description: "Generated exhaustive reference for visible Mumei commands, argumen
 | `mumei native-bundle accept-evidence` | 2 | Evaluate a saved native consumer Evidence report against fresh pinned source/LLVM checks into a bounded acceptance descriptor |
 | `mumei native-bundle accept-artifact` | 2 | Evaluate pinned artifact reproduction under the recorded toolchain into a bounded acceptance descriptor |
 | `mumei native-bundle accept-object` | 7 | Evaluate reproduced object machine code against the verified source within the machine-code TV profile into a bounded acceptance descriptor |
-| `mumei native-bundle accept-link` | 2 | Report bounded semantic closure for a pinned multifile native link |
+| `mumei native-bundle build-unit` | 1 | Verify and compile one module as an independently built link unit |
+| `mumei native-bundle link-units` | 2 | Link independently built units into a pinned executable bundle |
+| `mumei native-bundle accept-link` | 2 | Report bounded semantic closure for a pinned multifile or linked-unit native bundle |
 | `mumei native-bundle recheck-evidence` | 2 | Replay a saved native consumer Evidence report against fresh pinned source/LLVM checks, without proof acceptance |
 | `mumei native-bundle recheck-object-acceptance` | 15 | Replay a saved accept-object descriptor against a fresh object acceptance, optionally pinning its detached producer signature |
 | `mumei native-bundle recheck-abi` | 4 | Recheck a pinned pure-i64 main bundle's static ABI prerequisites, not machine or runtime semantics |
@@ -757,9 +759,47 @@ Usage: mumei native-bundle accept-object [OPTIONS] --expected-build-id <EXPECTED
 | `--produced-at <PRODUCED_AT>` | — | — | Optional declared production timestamp stamped into the signature envelope (RFC 3339, excluding leap seconds); unsigned like the key id |
 | `--signature-output <SIGNATURE_OUTPUT>` | — | — | Write a detached signature envelope for the exact JSON output without replacing a file |
 
+## `mumei native-bundle build-unit`
+
+Verify and compile one module as an independently built link unit
+
+Usage:
+
+```text
+Usage: mumei native-bundle build-unit --output <OUTPUT> <SOURCE>
+```
+
+### Positional arguments
+
+| Name | Required | Description |
+|---|---|---|
+| `SOURCE` | Yes | Module source; imports are resolved only for their contracts |
+
+### Options
+
+| Option | Default | Possible values | Description |
+|---|---|---|---|
+| `-o, --output <OUTPUT>` | — | — | New unit directory |
+
+## `mumei native-bundle link-units`
+
+Link independently built units into a pinned executable bundle
+
+Usage:
+
+```text
+Usage: mumei native-bundle link-units --unit <DIR> --output <OUTPUT>
+```
+### Options
+
+| Option | Default | Possible values | Description |
+|---|---|---|---|
+| `--unit <DIR>` | — | — | Unit directory produced by build-unit; repeat once per unit |
+| `-o, --output <OUTPUT>` | — | — | New bundle directory |
+
 ## `mumei native-bundle accept-link`
 
-Report bounded semantic closure for a pinned multifile native link
+Report bounded semantic closure for a pinned multifile or linked-unit native bundle
 
 Usage:
 
@@ -778,7 +818,7 @@ Usage: mumei native-bundle accept-link [OPTIONS] --expected-build-id <EXPECTED_B
 
 | Option | Default | Possible values | Description |
 |---|---|---|---|
-| `--expected-build-id <EXPECTED_BUILD_ID>` | — | — | SHA-256 of native-bundle.json obtained through a separately trusted channel |
+| `--expected-build-id <EXPECTED_BUILD_ID>` | — | — | SHA-256 of native-bundle.json (native-unit-link.json for linked units) obtained through a separately trusted channel |
 | `--provider-contract <PATH>` | — | — | Trusted JSON contract for host/runtime providers and optional region isolation |
 
 ## `mumei native-bundle recheck-evidence`

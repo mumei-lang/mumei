@@ -1,14 +1,16 @@
 use super::{
     bounded_source_text, collect_multifile_sources, components, evaluate_rechecked_object,
-    object_symbol_surface, read_regular, recheck_artifact_loaded, recheck_object_artifacts,
-    recheck_snapshot_inputs, record_family, source_members, ObjectAcceptance,
-    ObjectRecheckPipeline, RecordFamily, SnapshotInputs, SnapshotRecheck, SnapshotSource,
+    link_units, object_symbol_surface, read_regular, recheck_artifact_loaded,
+    recheck_object_artifacts, recheck_snapshot_inputs, record_family, source_members,
+    ObjectAcceptance, ObjectRecheckPipeline, RecordFamily, SnapshotInputs, SnapshotRecheck,
+    SnapshotSource,
 };
 use mumei_core::native_bundle::{
     link_closure::{
         LinkCheck, LinkClosureReport, LinkOutcome, LinkProviderContract, ProviderKind,
-        RegionIsolationPolicy, PROFILE_PROVIDED_EFFECTS,
+        RegionIsolationPolicy, PROFILE_INDEPENDENT_UNITS, PROFILE_PROVIDED_EFFECTS,
     },
+    link_units::UNIT_LINK_RECORD_FILE,
     load_pinned_multifile_record, member_name, multifile_refined_admission,
     prepare_multifile_source, BundleError, BundleFile, ContentIdentity, SourceRecheck, RECORD_FILE,
 };
@@ -34,7 +36,18 @@ pub(super) fn run(
     if contract.is_some() {
         report.profile = PROFILE_PROVIDED_EFFECTS;
     }
-    let (outcome, reason) = evaluate(bundle, source, contract.as_ref(), &mut report)?;
+    let units = !bundle.join(RECORD_FILE).exists() && bundle.join(UNIT_LINK_RECORD_FILE).exists();
+    let (outcome, reason) = if units {
+        if contract.is_some() {
+            return Err(BundleError(
+                "independently built units admit no provider contract",
+            ));
+        }
+        report.profile = PROFILE_INDEPENDENT_UNITS;
+        link_units::evaluate(bundle, source, &mut report)?
+    } else {
+        evaluate(bundle, source, contract.as_ref(), &mut report)?
+    };
     report.outcome = outcome;
     report.linked_verified = outcome == LinkOutcome::Accepted;
     report.reason = reason;
