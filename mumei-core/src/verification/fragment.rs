@@ -1010,8 +1010,10 @@ fn stmt_has_bitwise_op(stmt: &Stmt) -> bool {
 
 fn atom_uses_finite_field_semantics(atom: &Atom) -> bool {
     atom_contract_parts(atom).into_iter().any(|part| {
-        Lexer::new(part).tokenize().windows(2).any(|tokens| {
-            matches!((&tokens[0].token, &tokens[1].token),
+        let tokens = Lexer::new(part).tokenize();
+        tokens.windows(2).enumerate().any(|(index, pair)| {
+            (index == 0 || tokens[index - 1].token != Token::Dot)
+                && matches!((&pair[0].token, &pair[1].token),
                 (Token::Ident(name), Token::LParen)
                     if matches!(name.as_str(), "ff_eq" | "ff_zero" | "ff_one" |
                         "ff_add" | "ff_mul" | "ff_in_field"))
