@@ -325,12 +325,16 @@ Set `MUMEI_WAIT_TRACE` to a file path when running a compiled program (including
 through `mumei run`) to have the runtime append one `mumei.wait-trace/v1` JSON
 line per event: `entered`, `blocked`, `rechecked_pending`, `exited`. It is off
 when unset. Lines carry process, invocation and channel or group ids, never
-payload values. Only a regular file is accepted; a new one is created with mode
-`0600`. Use a fresh file per run.
+payload values. Only a regular file owned by the running user is accepted, not a
+symlink; a new one is created with mode `0600`, and an existing one keeps its
+mode. Use a fresh file per run. `blocked` and `rechecked_pending` are written
+while the wait's mutex is held, so a slow file system delays other users of that
+channel or group. A line that would exceed the process file-size limit is
+dropped rather than letting `SIGXFSZ` terminate the program.
 
 `reconcile_trace` accounts for each invocation and rejects the whole trace on a
-malformed line or a sequence gap. An invocation without `exited` is reported as
-observed so far. An invocation whose lines were all lost cannot be detected.
+malformed line or a sequence gap. An invocation without `exited`, including one
+whose task thread was cancelled, is reported as observed so far. An invocation whose lines were all lost cannot be detected.
 The runtime cannot see `acquire` sections or the lock-order result, so traced
 reports say `scope_unobserved` and `not_checked`. Only channel send/receive and
 the generated `task_group:any` wait are traced. Join, resource locks and extern
@@ -342,12 +346,13 @@ source occurs, and it changes no verifier verdict.
 #### Extern blocking classification
 
 `classify_extern` lists the `std` Rust backends that are known from their
-implementation to block without a cancellation wakeup:
+implementation to block without a cooperative cancellation wakeup:
 
 | Extern | Returns when |
 |---|---|
 | `http_get`, `http_post`, `http_put`, `http_delete` | The response is read, the request fails, or the client's 30 second timeout takes effect. |
-| `http_server_accept` | A client connects and sends a request line or closes, or a socket operation fails. It sets no timeout. |
+| `http_server_accept` | A client connects and sends a request line or closes and the request table is free, or a socket operation fails. It sets no timeout. |
+| `http_server_respond` | The client takes the whole response into socket buffers, or a socket operation fails. It sets no timeout and holds the request table while writing. |
 
 Every other extern is `unclassified`, which is not a claim that it returns
 without blocking. The classification matches ABI and name, so it says nothing

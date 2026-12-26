@@ -16,7 +16,8 @@ pub struct ExternWaitContract {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ExternBlocking {
-    /// Blocks the calling thread; task-group cancellation does not wake it.
+    /// Blocks the calling thread; cooperative task-group cancellation does not
+    /// wake it.
     NonCancellable(&'static ExternWaitContract),
     Unclassified,
 }
@@ -39,7 +40,13 @@ const CONTRACTS: &[ExternWaitContract] = &[
         name: "http_server_accept",
         blocks_on: "accept and then the request line, neither with a timeout",
         return_condition:
-            "A client connects and sends a request line or closes, or a socket operation fails.",
+            "A client connects and sends a request line or closes and the request table is free, or a socket operation fails.",
+    },
+    ExternWaitContract {
+        name: "http_server_respond",
+        blocks_on: "writing the response with no timeout while holding the request table",
+        return_condition:
+            "The client takes the whole response into socket buffers, or a socket operation fails.",
     },
 ];
 

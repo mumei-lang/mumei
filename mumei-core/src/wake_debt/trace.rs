@@ -93,7 +93,10 @@ pub fn reconcile_trace(trace: &str) -> Result<Vec<TracedWait>, TraceError> {
         let key = (line.pid, line.invocation);
         match event {
             None => {
-                if line.seq != 0 || invocations.contains_key(&key) {
+                if line.seq != 0 {
+                    return Err(fail("entry sequence is not zero"));
+                }
+                if invocations.contains_key(&key) {
                     return Err(fail("invocation entered more than once"));
                 }
                 invocations.insert(
@@ -228,6 +231,15 @@ mod tests {
         let blocked = line(1, 1, "channel_recv", BLOCKED);
         let cases = [
             (vec![blocked.clone()], "event before entry"),
+            (
+                vec![line(1, 1, "channel_recv", ENTERED)],
+                "entry sequence is not zero",
+            ),
+            (
+                vec![entered.replace("\"seq\":0", "\"seq\":0,\"seq\":0")],
+                "malformed line",
+            ),
+            (vec![entered.clone(), " ".to_string()], "malformed line"),
             (
                 vec![entered.clone(), line(1, 2, "channel_recv", BLOCKED)],
                 "sequence gap or repeat",
