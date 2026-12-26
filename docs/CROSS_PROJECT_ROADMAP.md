@@ -436,6 +436,7 @@ round-1 anchor and bumped `VERIFIER_POLICY_VERSION` where a verdict changed.
 | R3-1 | **Lane D automatic `.mm` generation arm** | `mumei-demo` | C13 | Opt-in `--llm-generate` runs `extract-spec --generate`: 10/12 variants emit `.mm`; direct `mumei verify` 9 proven / 1 inconclusive / 0 refuted. `proven` checks an LLM-authored reimplementation, not the original code; transplanting generated contracts onto handwritten projections was 0/4 (signature mismatch), real-bug detection stays 0/6; digest-pinned. | Landed: [mumei-demo#989](https://github.com/mumei-lang/mumei-demo/pull/989) |
 | R3-2 | **`expr_to_z3` stack frame** | `mumei` | S1 (verifier robustness) | Heavy arms moved to `#[inline(never)]` helpers: debug frame 281,608 → 63,624 B, nonlinear test minimum stack 2,013,760 → 662,592 B (debug); no verdict change, no policy bump. Public `mumei-core` verification APIs document that they run on the caller's stack (CLI uses a 256 MiB worker). | Landed: [#3213](https://github.com/mumei-lang/mumei/pull/3213) |
 | R3-3 | **Lane D signature-anchored generation** | `mumei-agent` + `mumei-demo` | C13 | `extract-spec --generate --target-signature` fails closed with `signature_mismatch` when the generated atom's signature differs. In-profile projections grew from 2 to 4 pairs (`go-binomial`, `cpython-calendar` added; `go-slices-clone` and `cpython-dedent` stay out-of-profile because aliasing/lifetime and variable-length string scanning are not expressible faithfully). With `--anchor-signature`: generation, signature match and transplantation 8/8; contracts discriminate (buggy refuted / fixed proven) for 2/8 origins (0/4 extracted from buggy source, 2/4 from fixed source), 2/4 cases; 4 `vacuous_or_weak`, 2 `overstrict`; handwritten contracts discriminate 4/4. Small sample, not a statistical claim; digest-pinned. | Landed: [mumei-agent#1787](https://github.com/mumei-lang/mumei-agent/pull/1787), [mumei-demo#992](https://github.com/mumei-lang/mumei-demo/pull/992) |
+| R3-4 | **Lane D intent-origin generation** | `mumei-demo` | C13 | `--intent-origin` generates one signature-anchored contract per in-profile case from pre-fix upstream documentation only (no source; revision pinned to the buggy revision). 4/4 generated, matched and transplanted; discriminates 1/4 (`go-binomial`), 3 `overstrict` (2 of them buggy proven / fixed refuted), 0 `vacuous_or_weak`. Same run: buggy-source origins 0/4, fixed-source origins 2/4. A secondary projection-domain-restricted recheck (generated `requires` conjoined with the projection's; frozen modules re-verified offline) moves only `go-div32`'s intent origin from `overstrict` to `discriminates` (2/4); code-origin counts are unchanged. For 3/4 cases the pre-fix documentation did not specify the fixed behavior (`date-fns` documented floor rounding, `Div32` called overflow undefined, `formatweekday` gave no selection rule), so missing intent, not only code-derived extraction, limits automatic detection. Small sample; digest-pinned. | In review: [mumei-demo#996](https://github.com/mumei-lang/mumei-demo/pull/996) |
 
 **Contract-clause arithmetic (design decision, not scheduled)**: In the
 default `Int` mode, contract clauses use unbounded mathematical `Int`; the
@@ -448,10 +449,23 @@ covers body arithmetic only. The claim graph keeps
 which verification flags were used.
 
 **Next candidates (not yet scheduled)**:
-- Lane D contract weakness — contracts extracted from buggy source describe
-  the buggy behavior (0/4 discriminate), and half of all origins are
-  `vacuous_or_weak`; measure whether vacuity/mutation feedback during
-  `--generate` raises discrimination without using the fixed variant.
+- Lane D weak contracts — 5/8 code-derived origins are `vacuous_or_weak`.
+  Measure whether vacuity/mutation feedback during `--generate` strengthens
+  them without using the fixed variant. This does not address contracts that
+  encode the buggy behavior: strengthening a buggy-source contract makes it
+  describe the bug more precisely. Mutation here perturbs one atom body and
+  checks whether the contract still proves; it belongs to the SMT /
+  implementation-contract layer and does not trigger the deferred
+  state-machine / protocol verifiers (Veil, TLA+, Quint, Ivy). All Lane D
+  in-profile cases are stateless functions. That layer becomes relevant
+  only when the corpus gains multi-call state, concurrency or protocol-order
+  defects, and then starts with a `mumei.protocol-projection/v1` contract,
+  not a tool adoption.
+- Lane D buggy behavior encoded as intent — independent intent helps only
+  where it was written before the fix (R3-4: 1/4). Candidates are surfacing
+  `underspecified_intent` when the documentation is silent on a behavior the
+  contract fixes, and enlarging the corpus with cases whose pre-fix
+  documentation states the intended behavior.
 
 Already covered elsewhere: state-machine analyses that exceed their state
 bound fail closed as inconclusive rather than exiting successfully;
