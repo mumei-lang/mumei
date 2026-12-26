@@ -201,6 +201,47 @@ ordered `mumei` work because they touch only `mumei-demo` evidence.
 | 4 | **Atom- and object-bound runtime observation** | `mumei` | S4 / C08 / C10 | Bind runtime observations to an atom and the native-bundle object digest/symbol so the `object_code -> runtime_observation` edge can consume them as finite observations. | Unbound, stale or mismatched observations keep the edge `unchecked`; a consumed observation is never reported as a deductive proof. |
 | 5 | **Trusted computing base inventory and reduction** | `mumei`, `mumei-agent` | Guardrails / C01 / C02 | Publish a machine-readable inventory of the verification-infrastructure code trusted by each claim-graph edge, and pair any new schema, policy or validator family with consolidation or retirement of an existing one. | The trusted base per edge is inspectable and its size is tracked over releases. |
 
+**Status (2026-12-26)**: all follow-up items 1a–5 are landed —
+1a [mumei-demo#984](https://github.com/mumei-lang/mumei-demo/pull/984),
+1b [mumei-demo#983](https://github.com/mumei-lang/mumei-demo/pull/983),
+2 [#3135](https://github.com/mumei-lang/mumei/pull/3135) /
+[#3136](https://github.com/mumei-lang/mumei/pull/3136) /
+[mumei-agent#1780](https://github.com/mumei-lang/mumei-agent/pull/1780),
+3 [#3137](https://github.com/mumei-lang/mumei/pull/3137) /
+[mumei-lean#205](https://github.com/mumei-lang/mumei-lean/pull/205),
+4 [#3138](https://github.com/mumei-lang/mumei/pull/3138),
+5 [#3139](https://github.com/mumei-lang/mumei/pull/3139) /
+[mumei-agent#1781](https://github.com/mumei-lang/mumei-agent/pull/1781);
+the S3 abort-vacuity negative control is
+[mumei-demo#985](https://github.com/mumei-lang/mumei-demo/pull/985).
+
+#### Semantic depth follow-up stages: round 2
+
+Round 2 closes the known gaps the round-1 items recorded. Each item kept its
+round-1 anchor and bumped `VERIFIER_POLICY_VERSION` where a verdict changed.
+
+| Order | Item | Primary owner | Deepens | Result | Status |
+| --- | --- | --- | --- | --- | --- |
+| R2-1 | **Signed division overflow obligation** | `mumei` | S1 / C03 | `--check-i64-overflow` now rejects reachable `i64::MIN / -1` in bodies (`%` stays defined by the emitter; contract clauses stay unbounded `Int`); policy 97. | Landed: [#3152](https://github.com/mumei-lang/mumei/pull/3152) |
+| R2-2 | **Fail-closed higher-order contract clauses** | `mumei` | S2 / S3 / C02 | Callback/callee contract strings use the checked parser (`Inconclusive` on parse failure); inspection rows carry `query_status` (`mumei.higher-order-contract/v2`, v1 rows still accepted); policy 98. | Landed: [#3177](https://github.com/mumei-lang/mumei/pull/3177) (closes #3089) |
+| R2-3 | **Branch-joined and helper-propagated must-noreturn** | `mumei` | S3 / C13 | All-branch `if`/exhaustive `match` joins and verified non-recursive helper atoms propagate must-noreturn; loops, short-circuit RHS, guards and recursion stay conservative; policy 100. | Landed: [#3178](https://github.com/mumei-lang/mumei/pull/3178) |
+| R2-4 | **Chained comparison lowering for kernel correspondence** | `mumei-lean` | S5 / C09 | `a <= x < b` lowers to the explicit conjunction the Core desugars to, so N2 kernel statement correspondence no longer reports `unchecked` for chains. | Landed: [mumei-lean#206](https://github.com/mumei-lang/mumei-lean/pull/206) |
+| R2-5 | **Lane D opt-in LLM arm** | `mumei-demo` | C13 | Same 6 pairs / 12 variants, separate from the deterministic arm: real-bug detection 0/6 (unchanged), standalone `extract-spec` 12/12 (was 0/12), 440.9 s and 73,550 tokens; digest-pinned. | Landed: [mumei-demo#987](https://github.com/mumei-lang/mumei-demo/pull/987) |
+
+**Next candidates (not yet scheduled)**:
+- Lane D: LLM-extracted clauses use model-invented helper notation and no
+  `.mm` module is emitted, so direct `mumei verify` of automatic specs is still
+  0 attempted. Projecting extracted clauses to checkable `.mm` (or classifying
+  them out of profile) is the next C13 measurement gap.
+- `expr_to_z3` stack headroom: the default 2 MiB test stack is within about
+  20 KiB of the minimum `hard_nonlinear_spec_validation_respects_timeout`
+  needs. New work on that recursive path should move logic into
+  `#[inline(never)]` helpers; reducing the frame size is a candidate hardening
+  item.
+- Contract-clause arithmetic definedness: `--check-i64-overflow` covers body
+  arithmetic only, and contract clauses remain unbounded `Int`; the claim graph
+  keeps `signed_division_no_overflow` as an assumption until that is checked.
+
 Already covered elsewhere: state-machine analyses that exceed their state
 bound fail closed as inconclusive rather than exiting successfully;
 specification validity is handled by the `mumei-demo` formalization-support
