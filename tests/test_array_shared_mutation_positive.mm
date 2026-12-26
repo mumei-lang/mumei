@@ -121,3 +121,11 @@ body: {
     v[0] = 9;
     v[0]
 };
+
+atom nonwriting_atom_alias_on_shared_array(s: S) -> i64
+requires: len(s.xs) > 0;
+ensures: true;
+body: {
+    let read = atom_ref(first);
+    call(read, s.xs)
+};

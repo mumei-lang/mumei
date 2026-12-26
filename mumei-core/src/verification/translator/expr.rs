@@ -8355,7 +8355,7 @@ fn call_ref_expr_to_z3<'a>(
             vc.reject_quantifier_dependent_call(callee_name, &arg_vals)?;
             reject_shared_array_mutating_call_args(
                 vc,
-                CalleeRef::Expr(callee),
+                CalleeRef::Atom(&callee_atom),
                 args,
                 &arg_vals,
                 env,
@@ -9229,13 +9229,7 @@ fn user_defined_call_to_z3<'a>(
         let recursive_instance = vc.is_instantiating_contract(&callee.name);
         // The unconstrained recursive result only weakens assumptions.
         vc.reject_quantifier_dependent_call(name, &arg_vals)?;
-        reject_shared_array_mutating_call_args(
-            vc,
-            CalleeRef::Name(name.as_str()),
-            args,
-            &arg_vals,
-            env,
-        )?;
+        reject_shared_array_mutating_call_args(vc, CalleeRef::Atom(&callee), args, &arg_vals, env)?;
         let cong = vc.callee_congruent(&callee);
 
         // 仮引数名と実引数値の対応を構築
