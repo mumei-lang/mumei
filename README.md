@@ -88,26 +88,33 @@ Add `amount <= balance` to `requires` and rerun:
 
 `ensures: false;` is rejected as `ensures_unsat` before any proof attempt.
 
-**Start from existing code with mumei-agent:** with `mumei` and [`uv`](https://docs.astral.sh/uv/) installed, save this as `nth.go` and audit it; see the [full flow](https://github.com/mumei-lang/mumei-agent/blob/develop/README.md).
+**Find a crash in existing code with mumei-agent** (no tests, specs or LLM key; needs `mumei` and [`uv`](https://docs.astral.sh/uv/)). This Go function returns the last element, but crashes with `index out of range` when `values` is empty:
 
 ```go
-// nth.go
+// last.go
 package lists
 
-func nth(values []int, idx int) int {
-	return values[idx]
+func last(values []int) int {
+	return values[len(values)-1]
 }
 ```
 
 ```bash
 uv tool install git+https://github.com/mumei-lang/mumei-agent   # once
-mumei-agent audit --code-file nth.go --format text
+mumei-agent audit --code-file last.go --format text
 ```
 
 ```text
 verification_status: refuted
-verification_violations: ['Go function `nth` can index `values[idx]` without a bounds contract (Z3 counterexample: idx=-1, len_values=0)']
+verification_violations: ['Go function `last` can index `values[len(values)-1]` without a bounds contract (Z3 counterexample: len_values=0)']
 ```
+
+- `refuted`: some input makes `last` crash.
+- `len_values=0`: that input is an empty slice, `last([]int{})`.
+- Tests check only the inputs you wrote; audit checks every input.
+- Add `if len(values) == 0 { return 0 }` and rerun: `verification_status: verified`.
+
+See the [full flow](https://github.com/mumei-lang/mumei-agent/blob/develop/README.md).
 
 ## Install
 
