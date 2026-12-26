@@ -2,8 +2,9 @@
 //!
 //! The default `Int` encoding is unbounded, so `epoch + 1` never overflows in
 //! a proof while the compiled `i64` wraps (or panics in a checked build). The
-//! flag rejects a body `+`, `-` or `*` whose `i64` operands can produce a
-//! result outside the `i64` range. Contracts keep unbounded arithmetic.
+//! flag rejects a body `+`, `-`, `*`, or signed `/` whose operands can produce a
+//! result outside the target integer range (including `MIN / -1`). Contracts keep
+//! unbounded arithmetic.
 
 use std::process::Command;
 
@@ -62,18 +63,147 @@ fn division_definedness_probe_documents_current_verifier_checks() {
     assert!(guarded_output.status.success(), "{}", text(&guarded_output));
     assert!(text(&guarded_output).contains("\"outcome_class\": \"passed\""));
 
-    // This records the current Int-mode gap; a future verifier fix should deliberately update it.
     let signed_overflow_output = verify(
         "signed_division_overflow_probe",
         guarded_division,
         &["--json", "--check-i64-overflow"],
     );
-    assert!(
-        signed_overflow_output.status.success(),
+    assert_eq!(
+        signed_overflow_output.status.code(),
+        Some(1),
         "{}",
         text(&signed_overflow_output)
     );
-    assert!(text(&signed_overflow_output).contains("\"outcome_class\": \"passed\""));
+    assert!(
+        text(&signed_overflow_output).contains("Integer arithmetic may overflow i64"),
+        "{}",
+        text(&signed_overflow_output)
+    );
+}
+
+#[test]
+fn signed_division_overflow_matrix_under_check_i64_overflow() {
+    let guarded_cases = [
+        (
+            "guard_divisor_neq_minus_one",
+            "atom f(x: i64, y: i64) -> i64\n\
+                requires: y != 0 && y != -1;\n\
+                ensures: true;\n\
+                body: x / y;\n",
+        ),
+        (
+            "guard_divisor_positive",
+            "atom f(x: i64, y: i64) -> i64\n\
+                requires: y > 0;\n\
+                ensures: true;\n\
+                body: x / y;\n",
+        ),
+        (
+            "guard_dividend_gt_min",
+            "atom f(x: i64, y: i64) -> i64\n\
+                requires: y != 0 && x > (-9223372036854775807 - 1);\n\
+                ensures: true;\n\
+                body: x / y;\n",
+        ),
+        (
+            "guard_branch_excludes_min_div_minus_one",
+            "atom f(x: i64, y: i64) -> i64\n\
+                requires: y != 0;\n\
+                ensures: true;\n\
+                body: if x == (-9223372036854775807 - 1) && y == -1 { 0 } else { x / y };\n",
+        ),
+        (
+            "unsigned_u64_division_does_not_overflow",
+            "atom f(x: u64, y: u64) -> u64\n\
+                requires: y != 0;\n\
+                ensures: true;\n\
+                body: x / y;\n",
+        ),
+        (
+            "signed_rem_does_not_require_division_overflow_guard",
+            "atom f(x: i64, y: i64) -> i64\n\
+                requires: y != 0;\n\
+                ensures: true;\n\
+                body: x % y;\n",
+        ),
+        (
+            "contract_clause_division_stays_unbounded",
+            "atom f(x: i64, y: i64) -> i64\n\
+                requires: y != 0 && (x / y) >= (-9223372036854775807 - 1);\n\
+                ensures: true;\n\
+                body: 0;\n",
+        ),
+        (
+            "narrow_i32_division_fits_in_sdiv_i64",
+            "atom f(x: i32, y: i32) -> i64\n\
+                requires: y != 0;\n\
+                ensures: true;\n\
+                body: x / y;\n",
+        ),
+        (
+            "guarded_match_guard_division_passes",
+            "atom f(x: i64, y: i64, z: i64) -> i64\n\
+                requires: y != 0 && y != -1;\n\
+                ensures: true;\n\
+                body: match z { v if (x / y) > 0 => v, _ => 0 };\n",
+        ),
+    ];
+    for (tag, source) in guarded_cases {
+        let output = verify(tag, source, &["--check-i64-overflow"]);
+        assert!(
+            output.status.success(),
+            "expected {tag} to pass:\n{}",
+            text(&output)
+        );
+    }
+
+    let rejected_cases = [
+        (
+            "computed_min_dividend_rejected",
+            "atom f(x: i64, y: i64) -> i64\n\
+                requires: x <= 0 && x >= (-9223372036854775807 - 1) && y == -1;\n\
+                ensures: true;\n\
+                body: x / y;\n",
+            "Integer arithmetic may overflow i64",
+        ),
+        (
+            "branch_local_unguarded_division_rejected",
+            "atom f(x: i64, y: i64, c: bool) -> i64\n\
+                requires: y != 0;\n\
+                ensures: true;\n\
+                body: if c { x / y } else { 0 };\n",
+            "Integer arithmetic may overflow i64",
+        ),
+        (
+            "match_guard_unguarded_division_rejected",
+            "atom f(x: i64, y: i64, z: i64) -> i64\n\
+                requires: y != 0;\n\
+                ensures: true;\n\
+                body: match z { v if (x / y) > 0 => v, _ => 0 };\n",
+            "Integer arithmetic may overflow i64",
+        ),
+        (
+            "loop_condition_unguarded_division_rejected",
+            "atom f(x: i64, y: i64) -> i64\n\
+                requires: y != 0;\n\
+                ensures: true;\n\
+                body: { let i = 0; while (x / y) > 0 invariant i >= 0 { i = i + 0; }; i };\n",
+            "Integer arithmetic may overflow i64",
+        ),
+    ];
+    for (tag, source, expected_msg) in rejected_cases {
+        let output = verify(tag, source, &["--check-i64-overflow"]);
+        assert!(
+            !output.status.success(),
+            "expected {tag} to fail:\n{}",
+            text(&output)
+        );
+        assert!(
+            text(&output).contains(expected_msg),
+            "expected {tag} to contain {expected_msg:?}:\n{}",
+            text(&output)
+        );
+    }
 }
 
 #[test]
