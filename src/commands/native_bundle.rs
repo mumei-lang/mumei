@@ -30,6 +30,7 @@ use std::{
 mod abi_recheck;
 pub(super) mod chain_coverage;
 mod evidence;
+mod hardware_observation;
 mod link_closure;
 mod link_units;
 mod loan_acceptance;
@@ -1902,6 +1903,7 @@ pub(crate) fn run(command: NativeBundleCommand) {
             expected_build_id,
             json,
             independent_semantics,
+            hardware_observation,
         } => match recheck_object_pipeline(
             Path::new(&bundle),
             Path::new(&source),
@@ -1919,6 +1921,7 @@ pub(crate) fn run(command: NativeBundleCommand) {
                 &expected_build_id,
                 json,
                 independent_semantics_mode(&independent_semantics),
+                hardware_observation.as_deref().map(Path::new),
             ),
         },
         NativeBundleCommand::BuildUnit { source, output } => {
@@ -6968,6 +6971,8 @@ fn profile_nondet_width_json(width: machine_tv::ProfileNondetWidth) -> serde_jso
 fn independent_semantics_json(
     mode: machine_tv::IndependentSemanticsMode,
     reports: &BTreeMap<String, machine_tv::IndependentSemanticsReport>,
+    object_sha256: &str,
+    replays: &BTreeMap<String, machine_tv::HardwareReplay>,
 ) -> serde_json::Value {
     let (checked, unchecked, mismatches) = independent_semantics_totals(reports);
     let unchecked_reasons = reports
@@ -6981,8 +6986,12 @@ fn independent_semantics_json(
             for instruction in &report.checked {
                 *checked_forms.entry(instruction.family.as_str()).or_default() += 1;
             }
-            let exact = report.exact_step_observation();
-            let value = serde_json::json!({
+            let mut exact = report.exact_step_observation();
+            let replay = replays.get(function_name);
+            if let Some(replay) = replay {
+                replay.apply(&mut exact);
+            }
+            let mut value = serde_json::json!({
                 "status": report.status(),
                 "checked_instruction_count": report.checked.len(),
                 "unchecked_instruction_count": report.unchecked.len(),
@@ -6999,6 +7008,15 @@ fn independent_semantics_json(
                     "exact_steps": exact.exact_steps,
                     "unsupported_steps": exact.unsupported_steps,
                     "is_exact": exact.is_exact,
+                    "object_sha256": object_sha256,
+                    "observable_steps": report
+                        .hardware_observable_steps()
+                        .into_iter()
+                        .map(|(offset, instruction)| serde_json::json!({
+                            "offset": offset,
+                            "instruction": instruction,
+                        }))
+                        .collect::<Vec<_>>(),
                 },
                 "profile_conformance": profile_conformance_json(report),
                 "unchecked_forms": report.unchecked.iter().map(|unchecked| serde_json::json!({
@@ -7013,6 +7031,10 @@ fn independent_semantics_json(
                     "observables": mismatch.observables,
                 })).collect::<Vec<_>>(),
             });
+            if let Some(replay) = replay {
+                value["exact_step_observation"]["hardware_replay"] =
+                    hardware_observation::replay_json(replay);
+            }
             (function_name.clone(), value)
         })
         .collect::<serde_json::Map<_, _>>();
@@ -7032,7 +7054,15 @@ fn write_machine_tv(
     expected_build_id: &str,
     json: bool,
     independent_semantics_mode: machine_tv::IndependentSemanticsMode,
+    hardware_observation: Option<&Path>,
 ) -> Result<(), BundleError> {
+    if hardware_observation.is_some()
+        && independent_semantics_mode == machine_tv::IndependentSemanticsMode::Disabled
+    {
+        return Err(BundleError(
+            "--hardware-observation requires --independent-semantics advisory or required",
+        ));
+    }
     let evaluation = match evaluate_machine_tv(&data, independent_semantics_mode) {
         Ok(evaluation) => evaluation,
         Err(message) => {
@@ -7074,6 +7104,15 @@ fn write_machine_tv(
             _ => (),
         }
     }
+    let object_sha256 = hardware_observation::object_sha256(&data.object_bytes);
+    let replays = match hardware_observation {
+        Some(path) if !unknown => hardware_observation::replay_file(
+            path,
+            &object_sha256,
+            &evaluation.independent_semantics,
+        )?,
+        _ => BTreeMap::new(),
+    };
     let independent_semantics_status =
         independent_semantics_status(&evaluation.independent_semantics);
     if !unknown && independent_semantics_mode != machine_tv::IndependentSemanticsMode::Disabled {
@@ -7103,6 +7142,22 @@ fn write_machine_tv(
             drop(data);
             std::process::exit(3);
         }
+    }
+    if replays.values().any(|replay| !replay.mismatches.is_empty()) {
+        for (function_name, replay) in &replays {
+            for mismatch in &replay.mismatches {
+                eprintln!(
+                    "Hardware observation mismatch in {function_name} at offset {}: {}.",
+                    mismatch.offset,
+                    mismatch.observables.join(", ")
+                );
+            }
+        }
+        eprintln!(
+            "Machine-code TV inconclusive; a supplied hardware observation disagrees with the independent reference."
+        );
+        drop(data);
+        std::process::exit(3);
     }
     let result = if json {
         let mut checks_performed = vec![
@@ -7177,6 +7232,8 @@ fn write_machine_tv(
             descriptor["independent_semantics"] = independent_semantics_json(
                 independent_semantics_mode,
                 &evaluation.independent_semantics,
+                &object_sha256,
+                &replays,
             );
         }
         serde_json::to_vec_pretty(&descriptor)
@@ -7221,6 +7278,9 @@ fn write_machine_tv(
                 "Independent-semantics double-check ({}): {independent_semantics_status}; {checked} instructions checked, {unchecked} unchecked, {mismatches} mismatches.",
                 independent_semantics_mode.as_str(),
             );
+        }
+        if hardware_observation.is_some() {
+            println!("{}", hardware_observation::replay_line(&replays));
         }
         Ok(())
     };
@@ -10531,6 +10591,8 @@ entry:
         let descriptor = independent_semantics_json(
             machine_tv::IndependentSemanticsMode::Advisory,
             &advisory.independent_semantics,
+            "",
+            &BTreeMap::new(),
         );
         assert_eq!(descriptor["mode"], "opt_in_advisory");
         assert_eq!(descriptor["mismatch_count"], 0);
@@ -10539,11 +10601,11 @@ entry:
         let exact = &descriptor["functions"]["add"]["exact_step_observation"];
         assert_eq!(
             exact["profile"]["target_profile"],
-            "x86_64_finite_simple_v1"
+            "x86_64_finite_simple_v2"
         );
         assert_eq!(
             exact["profile"]["observation_granularity"],
-            "symbolic_registers_modeled_flags_and_step_location"
+            "symbolic_registers_modeled_flags_frame_slots_and_step_location"
         );
         assert_eq!(
             exact["replay"],

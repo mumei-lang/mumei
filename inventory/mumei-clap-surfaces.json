@@ -4008,6 +4008,22 @@
           "short_aliases": [],
           "takes_value": true,
           "value_name": "INDEPENDENT_SEMANTICS"
+        },
+        {
+          "action": "Set",
+          "default_values": [],
+          "help": "Replay a mumei.hardware-observation/v1 file recorded for this object against the independent reference; reported values are not authenticated, a mismatch exits 3, and it needs --independent-semantics",
+          "help_heading": null,
+          "id": "hardware_observation",
+          "kind": "option",
+          "long": "hardware-observation",
+          "long_aliases": [],
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "short_aliases": [],
+          "takes_value": true,
+          "value_name": "HARDWARE_OBSERVATION"
         }
       ],
       "name": "recheck-machine-tv",

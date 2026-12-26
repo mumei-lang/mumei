@@ -155,7 +155,8 @@
         "src/commands/native_bundle.rs",
         "mumei-emit-llvm/src/machine_tv_independent_semantics.rs",
         "mumei-emit-llvm/src/machine_tv_independent_boundary_semantics.rs",
-        "mumei-emit-llvm/src/machine_tv_profile_derivation.rs"
+        "mumei-emit-llvm/src/machine_tv_profile_derivation.rs",
+        "mumei-emit-llvm/src/machine_tv_hardware_observation.rs"
       ]
     },
     {

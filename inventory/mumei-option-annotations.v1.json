@@ -4537,6 +4537,25 @@
         "environment"
       ]
     },
+    "mumei.cli.native_bundle.recheck_machine_tv.hardware_observation": {
+      "capabilities": [
+        "native_bundle_recheck"
+      ],
+      "effect_facets": [
+        "additional_assurance.machine_tv_independent_semantics"
+      ],
+      "evidence_identity_roles": [
+        "assurance_strength"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "replay of an unauthenticated hardware observation file against the independent reference; requires --independent-semantics, and a mismatch or a file bound to another object fails closed",
+        "applicable_capabilities": [
+          "native_bundle_recheck"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
     "mumei.cli.native_bundle.recheck_machine_tv.independent_semantics": {
       "capabilities": [
         "native_bundle_recheck"

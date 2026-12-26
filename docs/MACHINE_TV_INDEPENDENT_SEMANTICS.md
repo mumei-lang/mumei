@@ -228,6 +228,62 @@ A relocated jump leaves the function, so it belongs to `call_boundary`.
 A judgment covers only the instructions of that function and does not change
 verdicts or acceptance.
 
+## Exact step observation
+
+`exact_step_observation` counts the steps whose whole modeled successor was
+compared and agreed. The profile is `x86_64_finite_simple_v2`.
+
+| Steps | Exact |
+| --- | --- |
+| register/immediate `add`, `sub`, `and`, `or`, `xor`, `cmp`, `test`, `inc`, `dec`, `neg`, `not` | yes |
+| register/immediate moves, extensions, `cltd`/`cqto`, `lea` | yes |
+| `adc`, `sbb`, `setcc`, `cmovcc`, conditional branches, non-relocated `jmp` | yes |
+| `push`, `pop`, `%rsp` adjustment, `%rsp` slot loads and stores | yes, unless the successor is unconstrained |
+| other memory loads and result stores (faults, aliasing), division (traps) | no |
+| multiplication, shifts, `retq` (partial comparison) | no |
+| calls, relocated jumps, unchecked or mismatched steps | no |
+
+`inc`/`dec` keep their earlier classification here, although
+`profile_conformance` still treats their comparison as partial. New families are
+added one at a time, each with a reference comparison that supports it.
+
+### Hardware observations
+
+`observable_steps` lists the exact steps that a register snapshot can observe
+(frame steps and `jmp` are not among them), and `object_sha256` names the object
+they belong to. `scripts/observe_hardware_steps.py` runs those instructions on
+an x86_64 Linux CPU. It assembles only an allowlist of register/immediate
+instructions and never executes the checked object:
+
+```bash
+mumei native-bundle recheck-machine-tv BUNDLE SOURCE --expected-build-id ID \
+  --json --independent-semantics advisory > report.json
+python3 scripts/observe_hardware_steps.py report.json --output observation.json
+mumei native-bundle recheck-machine-tv BUNDLE SOURCE --expected-build-id ID \
+  --json --independent-semantics advisory --hardware-observation observation.json
+```
+
+The second run evaluates the reference on each recorded pre-state and compares
+the registers, the modeled flags and, for a branch, whether it was taken.
+
+| `hardware_observation` | Meaning |
+| --- | --- |
+| `not_observed` | no observation for this function |
+| `reported_agreement_partial` | all observations agree, but some steps of the function have none or are not exact |
+| `reported_agreement` | every step is exact and has an agreeing observation |
+
+A mismatch exits 3 without a descriptor. A file with another object digest, an
+unknown function, a step that is not observable and exact, different instruction
+text, or an unknown field is an error.
+
+`replay.status` becomes `reference_replay_agreed` and counts distinct steps.
+`reachability` stays `not_performed`: the recorded inputs are chosen by the
+producer, not reached from the program's entry. The values are not
+authenticated, so `reported_*` means that a file agreed with the reference, not
+that a CPU was proven to behave that way. This is not the mumei-lean
+`ExactStepModel`, which models an abstract two-register machine rather than
+x86-64.
+
 ## Admitted SIB forms inventory
 
 The read-only input-memory path supports these operand shapes:

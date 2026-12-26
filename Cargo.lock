@@ -1432,6 +1432,7 @@ dependencies = [
  "llvm-sys",
  "mumei-core",
  "object 0.41.0",
+ "serde_json",
  "tempfile",
  "z3",
  "z3-sys",

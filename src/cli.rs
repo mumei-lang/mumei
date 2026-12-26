@@ -1258,6 +1258,9 @@ pub(crate) enum NativeBundleCommand {
         /// Opt-in double-check of covered lifted instructions against independent reference semantics: advisory exits 3 on a mismatch, required also exits 3 on any unchecked instruction; disabled keeps the default verdicts
         #[arg(long, default_value = "disabled", value_parser = ["disabled", "advisory", "required"])]
         independent_semantics: String,
+        /// Replay a mumei.hardware-observation/v1 file recorded for this object against the independent reference; reported values are not authenticated, a mismatch exits 3, and it needs --independent-semantics
+        #[arg(long)]
+        hardware_observation: Option<String>,
     },
     /// Execute the reproduced executable and compare its OS exit status with the record pin; no runtime/ABI semantics
     RecheckExitStatus {

@@ -153,6 +153,21 @@ pub struct IndependentSemanticsReport {
     pub relations: BTreeMap<u64, StepRelation>,
     /// Offsets of jumps relocated to another function, which leave this one.
     pub relocated_jumps: BTreeSet<u64>,
+    /// Offsets outside the register/immediate ALU slice whose whole modeled
+    /// successor state was compared and agreed.
+    pub extended_exact: BTreeMap<u64, ExactStepForm>,
+}
+
+/// Family of an exact step beyond the register/immediate ALU slice. Forms
+/// that can fault (input-memory loads, division), have an unconstrained
+/// successor (calls, released argument words) or are compared only partially
+/// (returns, multiplication, shifts) have no variant on purpose.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExactStepForm {
+    DataMove,
+    FlagConsumer,
+    Branch,
+    Frame,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -380,8 +395,8 @@ pub struct ExactStepObservationView {
 }
 
 impl IndependentSemanticsReport {
-    /// Project local symbolic agreement, not replay or reachability evidence.
-    pub fn exact_step_observation(&self) -> ExactStepObservationView {
+    /// Every step offset of the report with its fail-closed classification.
+    fn exact_step_classifications(&self) -> BTreeMap<u64, ExactStepClassification> {
         let mut steps = BTreeMap::new();
         for instruction in &self.checked {
             let classification = ExactStepClassification::from_checked(instruction);
@@ -394,6 +409,13 @@ impl IndependentSemanticsReport {
                 })
                 .or_insert(classification);
         }
+        for offset in self.extended_exact.keys() {
+            if self.relations.get(offset) == Some(&StepRelation::Exact) {
+                steps
+                    .entry(*offset)
+                    .and_modify(|step| *step = ExactStepClassification::Exact);
+            }
+        }
         for offset in self
             .unchecked
             .iter()
@@ -402,6 +424,20 @@ impl IndependentSemanticsReport {
         {
             steps.insert(offset, ExactStepClassification::Unsupported);
         }
+        steps
+    }
+
+    fn exact_step_offsets(&self) -> BTreeSet<u64> {
+        self.exact_step_classifications()
+            .into_iter()
+            .filter(|(_, step)| *step == ExactStepClassification::Exact)
+            .map(|(offset, _)| offset)
+            .collect()
+    }
+
+    /// Project local symbolic agreement, not replay or reachability evidence.
+    pub fn exact_step_observation(&self) -> ExactStepObservationView {
+        let steps = self.exact_step_classifications();
         let exact_steps = steps
             .values()
             .filter(|&&step| step == ExactStepClassification::Exact)
@@ -413,8 +449,9 @@ impl IndependentSemanticsReport {
         };
         ExactStepObservationView {
             profile: ExactSemanticsProfile {
-                target_profile: "x86_64_finite_simple_v1",
-                observation_granularity: "symbolic_registers_modeled_flags_and_step_location",
+                target_profile: "x86_64_finite_simple_v2",
+                observation_granularity:
+                    "symbolic_registers_modeled_flags_frame_slots_and_step_location",
             },
             // Window equality does not run a replay or prove reachability
             // from function entry, and neither would observe a physical CPU.
@@ -905,6 +942,7 @@ fn double_check_decoded(
         // transition the object performs.
         if report.relocated_jumps.contains(&instruction.offset) {
             report.relations.remove(&instruction.offset);
+            report.extended_exact.remove(&instruction.offset);
         }
     }
     report
@@ -913,6 +951,11 @@ fn double_check_decoded(
 impl IndependentSemanticsReport {
     fn record_step(&mut self, instruction: &Instruction, form: &Form, verdict: Verdict) {
         let partial = matches!(verdict, Verdict::Agree) && form.op.compares_partial_successor();
+        if matches!(verdict, Verdict::Agree) {
+            if let Some(kind) = form.op.extended_exact_form() {
+                self.extended_exact.insert(instruction.offset, kind);
+            }
+        }
         self.record(instruction, form.family, verdict);
         if partial {
             self.relations
@@ -1662,6 +1705,29 @@ enum Op {
 }
 
 impl Op {
+    fn extended_exact_form(&self) -> Option<ExactStepForm> {
+        let trapless = |operand| !matches!(operand, Operand::Memory(_));
+        match *self {
+            Self::Move { source, .. } if trapless(source) => Some(ExactStepForm::DataMove),
+            Self::Extend { .. } | Self::AccumulatorSign { .. } | Self::Address { .. } => {
+                Some(ExactStepForm::DataMove)
+            }
+            Self::Binary {
+                op: BinaryOp::Adc | BinaryOp::Sbb,
+                source,
+                ..
+            } if trapless(source) => Some(ExactStepForm::FlagConsumer),
+            Self::SetCc { .. } | Self::Cmov { .. } => Some(ExactStepForm::FlagConsumer),
+            Self::Jcc { .. } | Self::Jmp { .. } => Some(ExactStepForm::Branch),
+            Self::Push { .. }
+            | Self::Pop { .. }
+            | Self::StackAdjust { .. }
+            | Self::FrameStore { .. }
+            | Self::FrameLoad { .. } => Some(ExactStepForm::Frame),
+            _ => None,
+        }
+    }
+
     /// Return steps compare leaves and ABI preservation; the others leave
     /// flags (some or all of them) the reference does not model.
     fn compares_partial_successor(&self) -> bool {
@@ -2805,6 +2871,13 @@ enum Flags<'ctx> {
         overflow: Bool<'ctx>,
         width: u32,
     },
+    /// Flag bits read from a machine, used only to replay observations.
+    Bits {
+        carry: Bool<'ctx>,
+        zero: Bool<'ctx>,
+        sign: Bool<'ctx>,
+        overflow: Bool<'ctx>,
+    },
 }
 
 impl<'ctx> Flags<'ctx> {
@@ -2867,6 +2940,29 @@ impl<'ctx> Flags<'ctx> {
                     "ge" => less.not(),
                     "le" => Bool::or(context, &[&less, &zero]),
                     "g" => Bool::and(context, &[&less.not(), &zero.not()]),
+                    _ => return None,
+                })
+            }
+            Flags::Bits {
+                carry,
+                zero,
+                sign,
+                overflow,
+            } => {
+                let less = sign._eq(overflow).not();
+                Some(match suffix {
+                    "e" => zero.clone(),
+                    "ne" => zero.not(),
+                    "s" => sign.clone(),
+                    "ns" => sign.not(),
+                    "l" => less,
+                    "ge" => less.not(),
+                    "le" => Bool::or(context, &[&less, zero]),
+                    "g" => Bool::and(context, &[&less.not(), &zero.not()]),
+                    "b" => carry.clone(),
+                    "ae" => carry.not(),
+                    "be" => Bool::or(context, &[carry, zero]),
+                    "a" => Bool::and(context, &[&carry.not(), &zero.not()]),
                     _ => return None,
                 })
             }
@@ -3671,6 +3767,14 @@ mod boundary;
 #[path = "machine_tv_profile_derivation.rs"]
 mod profile_derivation;
 
+#[path = "machine_tv_hardware_observation.rs"]
+mod hardware_observation;
+
+pub use hardware_observation::{
+    HardwareReplay, HardwareReplayMismatch, HardwareState, HardwareStepObservation,
+    HARDWARE_REGISTERS,
+};
+
 pub use profile_derivation::{
     judge_observed_profile_extension, observed_profile_families, ObservedProfileJudgment,
     ProfileInstructionFamily, StepRelation,
@@ -3679,6 +3783,10 @@ pub use profile_derivation::{
 #[cfg(test)]
 #[path = "machine_tv_independent_semantics_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "machine_tv_hardware_observation_tests.rs"]
+mod hardware_observation_tests;
 
 #[cfg(test)]
 mod exact_step_tests {
@@ -3726,10 +3834,10 @@ mod exact_step_tests {
         .exact_step_observation();
         assert_eq!((view.exact_steps, view.unsupported_steps), (4, 0));
         assert!(view.is_exact);
-        assert_eq!(view.profile.target_profile, "x86_64_finite_simple_v1");
+        assert_eq!(view.profile.target_profile, "x86_64_finite_simple_v2");
         assert_eq!(
             view.profile.observation_granularity,
-            "symbolic_registers_modeled_flags_and_step_location"
+            "symbolic_registers_modeled_flags_frame_slots_and_step_location"
         );
         assert_eq!(
             (view.replay.status, view.replay.steps),
@@ -3845,8 +3953,9 @@ mod exact_step_tests {
     fn conformance_profiles() -> (ProfileDescriptor, ProfileDescriptor) {
         let narrow = ProfileDescriptor {
             profile: ExactSemanticsProfile {
-                target_profile: "x86_64_finite_simple_v1",
-                observation_granularity: "symbolic_registers_modeled_flags_and_step_location",
+                target_profile: "x86_64_finite_simple_v2",
+                observation_granularity:
+                    "symbolic_registers_modeled_flags_frame_slots_and_step_location",
             },
             nondet_width: ProfileNondetWidth::Deterministic,
             premise_evidence: ProfileEvidenceLevel::Proven,
