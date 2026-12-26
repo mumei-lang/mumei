@@ -730,6 +730,44 @@ fn matching_runtime_observation_checks_a_single_native_bundle_record() {
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[test]
+fn symlinked_runtime_source_keeps_graph_and_unchecks_runtime_edge() {
+    let dir = TestDir::new("runtime-observation-symlink");
+    let (source, record_path, build_id, descriptor_path, descriptor_sha256) =
+        build_runtime_observation_fixture(&dir, RUNTIME_MODULE_SOURCE);
+    let target = dir.write("runtime-source-target.mm", RUNTIME_MODULE_SOURCE);
+    std::fs::remove_file(&source).unwrap();
+    std::os::unix::fs::symlink(&target, &source).unwrap();
+
+    let output = inspect_with_runtime_observation(
+        &dir,
+        &source,
+        &record_path,
+        &build_id,
+        &descriptor_path,
+        &descriptor_sha256,
+    );
+    assert!(
+        output.status.success(),
+        "claim graph failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let main = report["atoms"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|atom| atom["name"] == "main")
+        .unwrap();
+    assert_eq!(main["edges"][8]["status"], "unchecked");
+    assert_eq!(
+        main["edges"][8]["reason"],
+        "current source cannot be read under native bundle source limits"
+    );
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
 fn bom_added_after_build_makes_runtime_observation_source_stale() {
     let dir = TestDir::new("runtime-observation-bom-stale");
     let (source, record_path, build_id, descriptor_path, descriptor_sha256) =

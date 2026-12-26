@@ -103,17 +103,12 @@ pub(crate) fn cmd_inspect_claim_graph(
             std::process::exit(crate::commands::verify::EXIT_INPUT_ERROR);
         }
     };
-    let runtime_source_bytes = if runtime_observation_inputs.descriptor.is_some() {
-        match super::input::read_regular(Path::new(input), super::native_bundle::SOURCE_BYTES) {
-            Ok(bytes) => Some(bytes),
-            Err(error) => {
-                eprintln!("error: runtime observation source input: {error}");
-                std::process::exit(crate::commands::verify::EXIT_INPUT_ERROR);
-            }
-        }
-    } else {
-        None
-    };
+    let runtime_source_bytes = runtime_observation_inputs
+        .descriptor
+        .as_ref()
+        .and_then(|_| {
+            super::input::read_regular(Path::new(input), super::native_bundle::SOURCE_BYTES).ok()
+        });
     let current_atoms = module_env.atoms.values().collect::<Vec<_>>();
     let source_has_main = source_items
         .iter()
@@ -165,9 +160,7 @@ pub(crate) fn cmd_inspect_claim_graph(
             record,
             descriptor,
             &source,
-            runtime_source_bytes
-                .as_deref()
-                .expect("runtime descriptor has a source snapshot"),
+            runtime_source_bytes.as_deref(),
             chain_build_id.as_deref(),
         )),
         _ => None,
@@ -460,7 +453,7 @@ fn project_runtime_observation(
     record: &PinnedRuntimeRecord,
     descriptor: &PinnedRuntimeDescriptor,
     source: &str,
-    source_bytes: &[u8],
+    source_bytes: Option<&[u8]>,
     chain_build_id: Option<&str>,
 ) -> RuntimeObservationProjection {
     if matches!(&record.kind, RuntimeRecordKind::Multifile) {
@@ -519,6 +512,11 @@ fn project_runtime_observation(
         );
     }
 
+    let Some(source_bytes) = source_bytes else {
+        return unchecked_runtime_observation(
+            "current source cannot be read under native bundle source limits",
+        );
+    };
     let Some(record_source_sha256) = record.source_sha256.as_deref() else {
         return unchecked_runtime_observation(
             "native bundle record does not bind a source snapshot",
