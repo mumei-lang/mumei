@@ -32,4 +32,5 @@ jobs:
             tests/test_mcp_server.py tests/test_mcp_p10_tools.py \
             tests/test_machine_tv_canonicalization_scan.py \
             tests/test_measure_dual_checker_release_profile.py \
+            tests/test_measure_ux_baseline.py \
             tests/test_observe_hardware_steps.py -q

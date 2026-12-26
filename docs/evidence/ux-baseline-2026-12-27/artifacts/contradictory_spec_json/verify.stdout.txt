@@ -1,0 +1,55 @@
+{
+  "atom": "identity",
+  "diagnostics": [
+    {
+      "atom": "",
+      "code": "note",
+      "message": "requires_unsat: requires clause is unsatisfiable before proof attempt",
+      "severity": "warning",
+      "tags": []
+    },
+    {
+      "atom": "identity",
+      "code": "failed",
+      "failure_type": "requires_unsat",
+      "message": "Verification Error: Spec contradiction in atom 'identity': requires clause is unsatisfiable before proof attempt",
+      "severity": "error",
+      "tags": [
+        "failed",
+        "z3_sat"
+      ]
+    }
+  ],
+  "exit_code": 1,
+  "failure_type": "requires_unsat",
+  "inferred_invariants": [],
+  "input_a": "N/A",
+  "input_b": "N/A",
+  "outcome_class": "contradictory_spec",
+  "raw_reason": "Spec contradiction in atom 'identity': requires clause is unsatisfiable before proof attempt",
+  "reason": "Spec contradiction in atom 'identity': requires clause is unsatisfiable before proof attempt",
+  "skipped_clauses": 0,
+  "span": {
+    "col": 1,
+    "file": "input.mm",
+    "len": 4,
+    "line": 1
+  },
+  "status": "failed",
+  "structured_feedback": {
+    "error_type": "requires_unsat",
+    "feedback_instruction": "Review the verification failure and adjust the code or contracts accordingly (検証失敗を確認し、コードまたは契約を適宜修正してください)",
+    "location": {
+      "file": "input.mm",
+      "line": 1
+    },
+    "outcome_class": "contradictory_spec",
+    "raw_reason": "Spec contradiction in atom 'identity': requires clause is unsatisfiable before proof attempt",
+    "reconstruction_loss": null,
+    "status": "verification_failed"
+  },
+  "suggestion": "Review the verification failure and adjust the code or contracts accordingly (検証失敗を確認し、コードまたは契約を適宜修正してください)",
+  "timeout_ms": 10000,
+  "warnings": [],
+  "z3_version": "4.14.1.0"
+}

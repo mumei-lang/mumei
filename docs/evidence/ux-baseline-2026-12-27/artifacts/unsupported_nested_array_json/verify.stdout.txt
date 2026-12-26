@@ -1,0 +1,42 @@
+{
+  "diagnostics": [
+    {
+      "atom": "nested",
+      "code": "failed",
+      "message": "Type Error: atom 'nested' uses a nested array type ('[[T]]'), which verification does not support",
+      "severity": "error",
+      "tags": [
+        "failed",
+        "z3_skipped"
+      ]
+    }
+  ],
+  "escalation_candidates": 0,
+  "exit_code": 1,
+  "failed": 1,
+  "inferred_invariants": {},
+  "infra_errors": 0,
+  "outcome_class": "encoding_error",
+  "raw_reason": "Type Error: atom 'nested' uses a nested array type ('[[T]]'), which verification does not support",
+  "skipped": 0,
+  "skipped_clauses": 0,
+  "status": "failed",
+  "structured_feedback": [
+    {
+      "error_type": null,
+      "feedback_instruction": "Verification failed. Review the verifier report and repair the atom.",
+      "location": {
+        "file": "input.mm",
+        "line": 1
+      },
+      "outcome_class": "encoding_error",
+      "raw_reason": "Type Error: atom 'nested' uses a nested array type ('[[T]]'), which verification does not support",
+      "reconstruction_loss": null,
+      "status": "verification_failed"
+    }
+  ],
+  "unverifiable": 0,
+  "verified": 0,
+  "warnings": [],
+  "z3_version": "4.14.1.0"
+}
