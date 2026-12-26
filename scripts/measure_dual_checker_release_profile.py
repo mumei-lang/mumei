@@ -67,15 +67,26 @@ TOOL_VERSIONS = {
 
 def contained(root: Path, relative: str | Path) -> Path:
     relative = Path(relative)
-    if relative.is_absolute() or ".." in relative.parts:
+    if not relative.parts or relative.is_absolute() or ".." in relative.parts:
         raise ValueError("path must be relative and contained")
+    root = root.resolve(strict=True)
     path = root / relative
-    if not path.resolve().is_relative_to(root.resolve()) or path.resolve() != root.resolve() / relative:
-        raise ValueError("path must be contained without symlinks")
+    current = root
+    for component in relative.parts:
+        current /= component
+        try:
+            mode = current.lstat().st_mode
+        except FileNotFoundError:
+            break
+        if stat.S_ISLNK(mode):
+            raise ValueError("path must be contained without symlinks")
+        if not (stat.S_ISDIR(mode) or (current == path and stat.S_ISREG(mode))):
+            raise ValueError("path must contain only directories and regular files")
     return path
 
 
 def source_files(root: Path, tree: str) -> list[str]:
+    root = root.resolve(strict=True)
     directory = contained(root, tree)
     if not directory.is_dir():
         raise ValueError("source tree unavailable")
@@ -160,6 +171,12 @@ def read_json(path: Path) -> tuple[str, dict | None]:
     except (OSError, ValueError, RecursionError):
         return "malformed", None
     return ("ok", data) if isinstance(data, dict) else ("malformed", None)
+
+
+@contextmanager
+def temporary_workspace(prefix: str):
+    with tempfile.TemporaryDirectory(prefix=prefix) as workspace:
+        yield Path(workspace).resolve(strict=True)
 
 
 def command(args: list[str], cwd: Path, env: dict[str, str], timeout: int = TIMEOUT_SECONDS) -> dict:
@@ -275,6 +292,7 @@ def classify(phases: dict, book_state: str, report: dict | None, inputs: dict,
 
 
 def isolate_lean(source: Path, target: Path) -> None:
+    source = source.resolve(strict=True)
     target.mkdir()
     lean_modules = contained(source, "MumeiLean")
     if not lean_modules.is_dir():
@@ -297,8 +315,7 @@ def isolate_lean(source: Path, target: Path) -> None:
 def run_module(root: Path, lean: Path, lean_seed: Path, binary: Path, env: dict[str, str],
                sources: list[str], relative: str) -> dict:
     start = time.monotonic_ns()
-    with tempfile.TemporaryDirectory(prefix="dual-checker-") as work:
-        cwd = Path(work)
+    with temporary_workspace("dual-checker-") as cwd:
         for name in sources:
             dest = contained(cwd, name)
             dest.parent.mkdir(parents=True, exist_ok=True)
@@ -502,8 +519,8 @@ def main() -> int:
             "repeat_count": REPEATS,
         }
         groups = {}
-        with tempfile.TemporaryDirectory(prefix="dual-checker-support-") as prep:
-            lean_seed = Path(prep) / "lean"
+        with temporary_workspace("dual-checker-support-") as prep:
+            lean_seed = prep / "lean"
             isolate_lean(lean, lean_seed)
             prep_result = command(["lake", "build", "MumeiLean"], lean_seed, env, LEAN_PREP_TIMEOUT_SECONDS)
             if not matches_exit(prep_result, 0):

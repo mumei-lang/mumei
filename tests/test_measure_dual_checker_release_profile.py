@@ -2,6 +2,7 @@ import hashlib
 import json
 import os
 import re
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -217,6 +218,50 @@ def test_containment_and_sorted_discovery(tmp_path):
     (tree / "escaped.mm").symlink_to(tmp_path / "outside")
     with pytest.raises(ValueError, match="symlinks"):
         measure.source_files(root, "std")
+
+
+@pytest.fixture
+def symlinked_tmpdir(tmp_path, monkeypatch):
+    parent = tmp_path.resolve() / "real-temp"
+    parent.mkdir()
+    alias = tmp_path / "tmp-alias"
+    alias.symlink_to(parent, target_is_directory=True)
+    monkeypatch.setenv("TMPDIR", str(alias))
+    monkeypatch.setattr(tempfile, "tempdir", None)
+    return alias, parent
+
+
+def test_workspace_in_symlinked_tmpdir_supports_regular_io(symlinked_tmpdir):
+    alias, parent = symlinked_tmpdir
+    with measure.temporary_workspace("dual-checker-support-") as workspace:
+        assert workspace.parent == parent
+        assert (alias / workspace.name).is_dir()
+        original = measure.contained(alias / workspace.name, "original")
+        assert original == workspace / "original"
+        with measure.open_new(original, "wb") as stream:
+            stream.write(b"support")
+        copy = measure.contained(workspace, "copy")
+        measure.copy_regular(original, copy)
+        assert measure.read_regular(copy) == b"support"
+    assert not workspace.exists()
+
+
+def test_workspace_in_symlinked_tmpdir_rejects_internal_aliases_and_special_files(symlinked_tmpdir):
+    alias, _ = symlinked_tmpdir
+    with measure.temporary_workspace("dual-checker-") as workspace:
+        real = workspace / "real"
+        real.mkdir()
+        (real / "file").touch()
+        (workspace / "dir-link").symlink_to(real, target_is_directory=True)
+        (workspace / "file-link").symlink_to(real / "file")
+        os.mkfifo(workspace / "fifo")
+        for relative in ("dir-link/file", "file-link"):
+            with pytest.raises(ValueError, match="symlinks"):
+                measure.contained(alias / workspace.name, relative)
+            with pytest.raises((OSError, ValueError)):
+                measure.read_regular(workspace / relative)
+        with pytest.raises(ValueError, match="regular files"):
+            measure.contained(workspace, "fifo")
 
 
 def test_artifact_io_rejects_fifo_and_symlinks(tmp_path):
