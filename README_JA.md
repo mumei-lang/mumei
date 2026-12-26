@@ -71,7 +71,7 @@ func nth(values []int, idx int) int {
 
 ```bash
 uv tool install git+https://github.com/mumei-lang/mumei-agent   # once
-mumei-agent audit --code-file buggy_nth.go --format text
+mumei-agent audit --code-file nth.go --format text
 ```
 
 ```text
