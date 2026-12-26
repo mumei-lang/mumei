@@ -118,7 +118,7 @@ verify the actual bytes, file contents, or durability.
 In addition to the shared correlation, uniqueness, and termination rules,
 line-write profiles can declare `no_request_after_partial_write` (no request
 may follow a partial response) and `all_writes_committed`. When evaluated, the
-latter requires a committed response for every observed request and fails on
+latter requires a committed response after every observed request and fails on
 any non-committed response. It is vacuously satisfied for no observed writes;
 consumers must inspect the observation for an actual write.
 
@@ -258,6 +258,9 @@ The closed JSON Schema artifacts are
 `schema/effect-trace-profile.schema.json`,
 `schema/effect-trace.schema.json` and
 `schema/effect-trace-check.schema.json`.
+JSON Schema checks parsed values, not input bytes. The CLI additionally
+rejects duplicate object keys and oversized inputs; the Rust wire types
+require integer tokens for unsigned counters and sequence numbers.
 
 ## Finite observation versus deductive proof
 

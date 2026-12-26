@@ -78,12 +78,11 @@ impl UncoveredResponseKind {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(try_from = "UncoveredResponseWire")]
 pub struct UncoveredResponse {
     pub request_sequence: u64,
     pub kind: UncoveredResponseKind,
-    classification: FailureClassification,
 }
 
 impl UncoveredResponse {
@@ -91,12 +90,22 @@ impl UncoveredResponse {
         Self {
             request_sequence,
             kind,
-            classification: kind.classification(),
         }
     }
 }
 
-#[derive(Deserialize)]
+impl Serialize for UncoveredResponse {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        UncoveredResponseWire {
+            request_sequence: self.request_sequence,
+            kind: self.kind,
+            classification: self.kind.classification(),
+        }
+        .serialize(serializer)
+    }
+}
+
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct UncoveredResponseWire {
     request_sequence: u64,
@@ -108,11 +117,10 @@ impl TryFrom<UncoveredResponseWire> for UncoveredResponse {
     type Error = &'static str;
 
     fn try_from(wire: UncoveredResponseWire) -> Result<Self, Self::Error> {
-        let response = Self::new(wire.request_sequence, wire.kind);
-        if response.classification != wire.classification {
+        if wire.kind.classification() != wire.classification {
             return Err("failure classification does not match the uncovered response");
         }
-        Ok(response)
+        Ok(Self::new(wire.request_sequence, wire.kind))
     }
 }
 
@@ -170,7 +178,7 @@ fn deserialize_premise_ids<'de, D: Deserializer<'de>>(
     Ok(ids)
 }
 
-fn deserialize_object<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+pub(super) fn deserialize_object<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     deserializer: D,
 ) -> Result<T, D::Error> {
     struct ObjectVisitor<T>(PhantomData<T>);
@@ -192,9 +200,9 @@ fn deserialize_object<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
 
 #[derive(Deserialize)]
 #[serde(transparent, bound(deserialize = "T: Deserialize<'de>"))]
-struct ObjectOnly<T>(#[serde(deserialize_with = "deserialize_object")] T);
+pub(super) struct ObjectOnly<T>(#[serde(deserialize_with = "deserialize_object")] pub(super) T);
 
-fn deserialize_objects<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+pub(super) fn deserialize_objects<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     deserializer: D,
 ) -> Result<Vec<T>, D::Error> {
     Vec::<ObjectOnly<T>>::deserialize(deserializer).map(|objects| {

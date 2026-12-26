@@ -46,16 +46,13 @@
       "const": "finite_runtime_observation_not_deductive_proof"
     },
     "total_event_count": {
-      "type": "integer",
-      "minimum": 0
+      "$ref": "#/$defs/u64"
     },
     "observable_event_count": {
-      "type": "integer",
-      "minimum": 0
+      "$ref": "#/$defs/u64"
     },
     "internal_event_count": {
-      "type": "integer",
-      "minimum": 0
+      "$ref": "#/$defs/u64"
     },
     "failures": {
       "type": "array",
@@ -116,7 +113,7 @@
             "additionalProperties": false,
             "required": ["sequence", "kind"],
             "properties": {
-              "sequence": { "type": "integer", "minimum": 0, "maximum": 18446744073709551615 },
+              "sequence": { "$ref": "#/$defs/u64" },
               "kind": { "enum": ["request", "commit", "state_commit", "partial_commit", "error_response", "resource_exhausted"] }
             }
           }
@@ -128,7 +125,7 @@
             "additionalProperties": false,
             "required": ["request_sequence", "kind", "classification"],
             "properties": {
-              "request_sequence": { "type": "integer", "minimum": 0, "maximum": 18446744073709551615 },
+              "request_sequence": { "$ref": "#/$defs/u64" },
               "kind": { "enum": ["error_response", "partial_write", "resource_exhausted", "no_response", "aborted"] },
               "classification": { "enum": ["model_unsupported", "incomplete_execution"] }
             },
@@ -143,5 +140,8 @@
     "boundary": {
       "const": "finite runtime observation only: checked means this trace satisfies the declared narrow profile, not that all executions satisfy it deductively; profile-external behavior, OS/filesystem semantics, runtime capture completeness, loader behavior and producer authenticity remain outside the check unless separately evidenced"
     }
+  },
+  "$defs": {
+    "u64": { "type": "integer", "minimum": 0, "maximum": 18446744073709551615 }
   }
 }

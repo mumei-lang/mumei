@@ -238,10 +238,13 @@ pub struct TraceProfile {
     pub profile_id: String,
     pub effect_domain: String,
     pub operation: String,
+    #[serde(deserialize_with = "world::deserialize_object")]
     pub event_vocabulary: EventVocabulary,
     pub always_invariants: Vec<AlwaysInvariant>,
     pub terminal_postconditions: Vec<TerminalPostcondition>,
+    #[serde(deserialize_with = "world::deserialize_object")]
     pub assumptions: ProfileAssumptions,
+    #[serde(deserialize_with = "world::deserialize_object")]
     pub consumer_recheck: ConsumerRecheck,
     pub boundary: String,
     #[serde(
@@ -309,7 +312,7 @@ pub struct TraceFailure {
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
-#[serde(deny_unknown_fields)]
+#[serde(remote = "Self", deny_unknown_fields)]
 pub struct TraceCheckReport {
     pub schema_version: String,
     pub profile_id: String,
@@ -317,9 +320,10 @@ pub struct TraceCheckReport {
     pub status: TraceStatus,
     pub runtime_observation_present: bool,
     pub proof_relationship: String,
-    pub total_event_count: usize,
-    pub observable_event_count: usize,
-    pub internal_event_count: usize,
+    pub total_event_count: u64,
+    pub observable_event_count: u64,
+    pub internal_event_count: u64,
+    #[serde(deserialize_with = "world::deserialize_objects")]
     pub failures: Vec<TraceFailure>,
     pub boundary: String,
     #[serde(
@@ -328,6 +332,37 @@ pub struct TraceCheckReport {
         skip_serializing_if = "Option::is_none"
     )]
     pub world: Option<WorldObservation>,
+}
+
+#[derive(Deserialize)]
+#[serde(transparent)]
+struct ReportWire(#[serde(with = "TraceCheckReport")] TraceCheckReport);
+
+impl Serialize for TraceCheckReport {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        Self::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for TraceCheckReport {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let ReportWire(report) = world::deserialize_object(deserializer)?;
+        if report.schema_version != REPORT_SCHEMA
+            || report.boundary != FINITE_OBSERVATION_BOUNDARY
+            || report.proof_relationship != PROOF_RELATIONSHIP
+            || report.profile_id.is_empty()
+            || report.trace_id.is_empty()
+            || report
+                .failures
+                .iter()
+                .any(|failure| failure.kind.is_empty())
+        {
+            return Err(serde::de::Error::custom(
+                "invalid effect trace report field value",
+            ));
+        }
+        Ok(report)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -449,7 +484,7 @@ fn validate_trace(trace: &EffectTrace) -> Result<(), TraceInputError> {
 }
 
 pub fn decode_profile(bytes: &[u8]) -> Result<TraceProfile, TraceInputError> {
-    let profile: TraceProfile = decode(bytes)?;
+    let world::ObjectOnly(profile) = decode(bytes)?;
     validate_profile(&profile)?;
     Ok(profile)
 }
@@ -764,9 +799,11 @@ fn request_response_failures(
     if terminal_evaluation_complete
         && has_postcondition(profile, TerminalPostcondition::AllWritesCommitted)
         && (noncommitted_write_observed
-            || request_positions
-                .keys()
-                .any(|id| !response_positions.contains_key(id)))
+            || request_positions.iter().any(|(id, request)| {
+                response_positions
+                    .get(id)
+                    .is_none_or(|response| response <= request)
+            }))
     {
         add_failure(
             &mut failures,
@@ -862,9 +899,9 @@ pub fn check_trace(profile: &TraceProfile, trace: &EffectTrace) -> TraceCheckRep
         status,
         runtime_observation_present: runtime_observation_present(trace),
         proof_relationship: PROOF_RELATIONSHIP.to_owned(),
-        total_event_count: trace.events.len(),
-        observable_event_count,
-        internal_event_count: trace.events.len() - observable_event_count,
+        total_event_count: trace.events.len() as u64,
+        observable_event_count: observable_event_count as u64,
+        internal_event_count: (trace.events.len() - observable_event_count) as u64,
         failures,
         boundary: FINITE_OBSERVATION_BOUNDARY.to_owned(),
         world,

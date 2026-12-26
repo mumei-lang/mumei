@@ -334,3 +334,32 @@ def test_new_world_enums_are_closed_in_profile_and_report(axis: str, invalid: st
     write_profile["world"][axis] = invalid
     assert not PROFILE_VALIDATOR.is_valid(write_profile)
     assert not REPORT_VALIDATOR.is_valid(record)
+
+
+@pytest.mark.parametrize("path", [
+    "profile_id", "consumer_recheck.procedure", "consumer_recheck.reason",
+    "assumptions.os.0", "assumptions.runtime.0", "assumptions.loader.0",
+])
+def test_trimmed_metadata_matches_rust_profile_validation(path: str) -> None:
+    write_profile = json.loads((FIXTURE_DIR / "world_write_ideal_profile.json").read_text())
+    target = write_profile
+    parts = path.split(".")
+    for part in parts[:-1]:
+        target = target[part]
+    key = int(parts[-1]) if parts[-1].isdigit() else parts[-1]
+    for invalid in ["", "\u0085text", "text\n", "text\u3000"]:
+        target[key] = invalid
+        assert not PROFILE_VALIDATOR.is_valid(write_profile)
+    target[key] = "\ufefftext\ncontinued"
+    PROFILE_VALIDATOR.validate(write_profile)
+
+
+def test_report_envelope_has_closed_objects_and_unsigned_counts() -> None:
+    record = report()
+    for key in ["total_event_count", "observable_event_count", "internal_event_count"]:
+        for invalid in [-1, 2**64]:
+            assert not REPORT_VALIDATOR.is_valid({**record, key: invalid})
+        REPORT_VALIDATOR.validate({**record, key: 2**64 - 1})
+    assert not REPORT_VALIDATOR.is_valid(list(record.values()))
+    assert not REPORT_VALIDATOR.is_valid({**record, "failures": [["failure", "detail"]]})
+    assert not REPORT_VALIDATOR.is_valid({**record, "failures": [{"kind": "", "detail": ""}]})

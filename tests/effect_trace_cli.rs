@@ -178,7 +178,9 @@ fn line_write_fixture_worlds_project_state_changes_and_pending_acknowledgement()
         ),
     ] {
         let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/effect_trace");
-        let output = run(&fixtures.join(trace), &fixtures.join(profile));
+        let profile_path = fixtures.join(profile);
+        let expected_profile = parse_fixture(&fs::read_to_string(&profile_path).unwrap());
+        let output = run(&fixtures.join(trace), &profile_path);
         assert_eq!(output.status.code(), Some(code), "{profile}");
         let diagnostic = report(&output);
         if code == 0 {
@@ -192,6 +194,7 @@ fn line_write_fixture_worlds_project_state_changes_and_pending_acknowledgement()
             assert_eq!(diagnostic["status"], "unchecked", "{profile}");
         }
         let world = &diagnostic["world"];
+        assert_eq!(world["parameters"], expected_profile["world"], "{profile}");
         assert_eq!(world["projection_available"], true, "{profile}");
         assert_eq!(
             world["terminal_postconditions_evaluated"], terminal,
@@ -209,7 +212,7 @@ fn line_write_fixture_worlds_project_state_changes_and_pending_acknowledgement()
         );
         assert_eq!(world["uncovered_responses"], uncovered, "{profile}");
         let mut premises = vec!["io.trace-capture-fidelity", "io.write-commit-observability"];
-        if world["parameters"]["resources"] == "exhaustible" {
+        if expected_profile["world"]["resources"] == "exhaustible" {
             premises.push("io.resource-exhaustion-reporting");
         }
         assert_eq!(

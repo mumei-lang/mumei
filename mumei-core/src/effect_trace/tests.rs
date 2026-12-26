@@ -1033,3 +1033,169 @@ fn exhaustible_read_world_has_no_write_commit_premise() {
         ]
     );
 }
+
+#[test]
+fn all_writes_committed_rejects_acknowledgement_before_request_without_a_world() {
+    let mut profile = write_profile();
+    profile.as_object_mut().unwrap().remove("world");
+    profile["always_invariants"] = json!([]);
+    let trace = mutate_events(&write_trace(), |events| {
+        events.swap(0, 1);
+        events[0]["sequence"] = json!(1);
+        events[1]["sequence"] = json!(2);
+    });
+    let report = check(&profile, &trace);
+    assert_eq!(report.status, TraceStatus::Inconsistent);
+    assert_eq!(failure_kinds(&report), ["terminal_postcondition_violated"]);
+}
+
+#[test]
+fn partial_write_invariant_does_not_hide_duplicate_or_out_of_order_requests() {
+    let mut profile = write_profile();
+    profile["terminal_postconditions"] = json!([]);
+    profile["world"]["service_response"] = json!("success_error_or_partial");
+    let trace = set_path(
+        &write_trace(),
+        "/events/1/result",
+        json!({"status": "partial", "bytes_written": 1, "error": "short write"}),
+    );
+    let duplicate = set_path(&trace, "/events/2/request_id", json!("w1"));
+    let duplicate = mutate_events(&duplicate, |events| {
+        events.pop();
+    });
+    let report = check(&profile, &duplicate);
+    assert_eq!(report.status, TraceStatus::Inconsistent);
+    assert!(failure_kinds(&report).contains(&"duplicate_request_id"));
+    assert!(failure_kinds(&report).contains(&"request_after_partial_write"));
+
+    let out_of_order = set_path(&trace, "/events/2/sequence", json!(2));
+    let report = check(&profile, &out_of_order);
+    assert_eq!(report.status, TraceStatus::Inconsistent);
+    assert!(failure_kinds(&report).contains(&"event_order_violation"));
+    assert!(!report.world.unwrap().projection_available);
+}
+
+#[test]
+fn write_profiles_reject_positional_objects_and_untrimmed_metadata() {
+    let profile = write_profile();
+    for keys in [
+        &["event_vocabulary", "request", "response", "internal"][..],
+        &["assumptions", "os", "runtime", "loader"][..],
+        &["consumer_recheck", "state", "procedure", "reason"][..],
+    ] {
+        let (field, members) = keys.split_first().unwrap();
+        let values: Vec<_> = members
+            .iter()
+            .map(|member| &profile[*field][*member])
+            .collect();
+        let mut positional = profile.clone();
+        positional[*field] = json!(values);
+        assert_eq!(
+            decode_profile(&bytes(&positional)),
+            Err(TraceInputError::InvalidShape),
+            "{field}"
+        );
+    }
+    let positional = json!([
+        profile["schema_version"],
+        profile["profile_id"],
+        profile["effect_domain"],
+        profile["operation"],
+        profile["event_vocabulary"],
+        profile["always_invariants"],
+        profile["terminal_postconditions"],
+        profile["assumptions"],
+        profile["consumer_recheck"],
+        profile["boundary"],
+        profile["world"]
+    ]);
+    assert_eq!(
+        decode_profile(&bytes(&positional)),
+        Err(TraceInputError::InvalidShape)
+    );
+    for pointer in [
+        "/profile_id",
+        "/consumer_recheck/procedure",
+        "/consumer_recheck/reason",
+        "/assumptions/os/0",
+        "/assumptions/runtime/0",
+        "/assumptions/loader/0",
+    ] {
+        for invalid in ["", "\u{85}text", "text\n", "text\u{3000}"] {
+            let malformed = set_path(&profile, pointer, json!(invalid));
+            assert_eq!(
+                decode_profile(&bytes(&malformed)),
+                Err(TraceInputError::InvalidValue),
+                "{pointer}"
+            );
+        }
+    }
+    let valid = set_path(&profile, "/profile_id", json!("\u{feff}text\ncontinued"));
+    assert!(decode_profile(&bytes(&valid)).is_ok());
+}
+
+#[test]
+fn report_envelope_and_premise_ids_match_the_closed_wire_shape() {
+    let mut diagnostic = check(&write_profile(), &write_trace());
+    diagnostic
+        .failures
+        .push(failure("sample_failure", "detail"));
+    let report = serde_json::to_value(&diagnostic).unwrap();
+    assert_eq!(
+        serde_json::from_value::<TraceCheckReport>(report.clone()).unwrap(),
+        diagnostic
+    );
+    for (pointer, invalid) in [
+        ("/schema_version", json!("mumei.effect-trace-check/v2")),
+        ("/proof_relationship", json!("deductive_proof")),
+        ("/boundary", json!("not the boundary")),
+        ("/profile_id", json!("")),
+        ("/trace_id", json!("")),
+        ("/failures/0/kind", json!("")),
+        ("/failures/0", json!(["sample_failure", "detail"])),
+        (
+            "/world/environment_premise_ids",
+            json!(["io.write-commit-observability"]),
+        ),
+        (
+            "/world/environment_premise_ids",
+            json!(["io.trace-capture-fidelity", "io.trace-capture-fidelity"]),
+        ),
+    ] {
+        let invalid = set_path(&report, pointer, invalid);
+        assert!(
+            serde_json::from_value::<TraceCheckReport>(invalid).is_err(),
+            "{pointer}"
+        );
+    }
+    let positional = json!([
+        report["schema_version"],
+        report["profile_id"],
+        report["trace_id"],
+        report["status"],
+        report["runtime_observation_present"],
+        report["proof_relationship"],
+        report["total_event_count"],
+        report["observable_event_count"],
+        report["internal_event_count"],
+        report["failures"],
+        report["boundary"],
+        report["world"],
+    ]);
+    assert!(serde_json::from_value::<TraceCheckReport>(positional).is_err());
+}
+
+#[test]
+fn uncovered_response_serializes_classification_from_its_current_kind() {
+    let mut response: UncoveredResponse = serde_json::from_value(json!({
+        "request_sequence": 1, "kind": "partial_write", "classification": "model_unsupported",
+    }))
+    .unwrap();
+    response.kind = UncoveredResponseKind::Aborted;
+    let wire = serde_json::to_value(&response).unwrap();
+    assert_eq!(wire["classification"], "incomplete_execution");
+    assert_eq!(
+        serde_json::from_value::<UncoveredResponse>(wire).unwrap(),
+        response
+    );
+}
