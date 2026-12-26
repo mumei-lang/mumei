@@ -202,7 +202,12 @@ fn tracing_is_off_by_default_and_unusable_paths_do_not_change_the_program() {
         .status()
         .unwrap()
         .success());
+    let target = dir.path().join("target");
+    std::fs::write(&target, "keep").unwrap();
+    let link = dir.path().join("link");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
     for path in [
+        link,
         dir.path().to_path_buf(),
         dir.path().join("missing/trace.jsonl"),
         PathBuf::from("/dev/null"),
@@ -214,6 +219,7 @@ fn tracing_is_off_by_default_and_unusable_paths_do_not_change_the_program() {
         assert!(stderr.contains(DISABLED_WARNING), "{stderr}");
         assert!(!stderr.contains(path.to_str().unwrap()), "{stderr}");
     }
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "keep");
     let written: Vec<_> = std::fs::read_dir(dir.path())
         .unwrap()
         .map(|entry| entry.unwrap().file_name())
@@ -228,6 +234,36 @@ fn tracing_is_off_by_default_and_unusable_paths_do_not_change_the_program() {
     for wait in read_waits(&path) {
         assert_eq!(wait.report.wake_debt, WakeDebt::NotIncurred);
     }
+}
+
+#[test]
+fn a_closed_standard_stream_does_not_receive_the_trace_descriptor() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let binary = compile(dir.path(), "channel_recv_cancelled", &[]);
+    let path = dir.path().join("closed.jsonl");
+    let status = Command::new("sh")
+        .args(["-c", "exec \"$0\" 2>&-"])
+        .arg(&binary)
+        .env("MUMEI_WAIT_TRACE", &path)
+        .status()
+        .expect("run with stderr closed");
+    assert!(status.success(), "{status:?}");
+    assert!(!read_waits(&path).is_empty());
+}
+
+#[test]
+fn a_file_size_limit_drops_trace_lines_instead_of_killing_the_program() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let binary = compile(dir.path(), "channel_recv_zero", &[]);
+    let path = dir.path().join("limited.jsonl");
+    let output = Command::new("sh")
+        .args(["-c", "ulimit -f 0 && exec \"$0\""])
+        .arg(&binary)
+        .env("MUMEI_WAIT_TRACE", &path)
+        .output()
+        .expect("run with a file size limit");
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(std::fs::metadata(&path).expect("trace file").len(), 0);
 }
 
 #[test]

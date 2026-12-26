@@ -39,6 +39,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -153,20 +154,50 @@ static void mumei_wait_trace_open(void) {
         return;
     }
     int saved_errno = errno;
-    /* O_NONBLOCK keeps a FIFO from stalling a wait; only regular files are
-     * accepted. */
-    int fd = open(path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC | O_NONBLOCK, 0600);
+    int cancel_state;
+    /* open() and friends are cancellation points; tracing must not add one. */
+    (void)pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &cancel_state);
+    /* O_NOFOLLOW and the owner check keep another user of a shared directory
+     * from redirecting the trace; O_NONBLOCK keeps a FIFO from stalling a
+     * wait. */
+    int fd = open(path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK,
+                  0600);
+    /* A standard stream that was closed at startup must not alias the trace. */
+    if (fd >= 0 && fd <= STDERR_FILENO) {
+        int low_fd = fd;
+        fd = fcntl(low_fd, F_DUPFD_CLOEXEC, STDERR_FILENO + 1);
+        (void)close(low_fd);
+    }
     struct stat st;
-    if (fd >= 0 && fstat(fd, &st) == 0 && S_ISREG(st.st_mode)) {
+    if (fd >= 0 && fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == geteuid()) {
         g_wait_trace_fd = fd;
     } else {
         if (fd >= 0) {
             (void)close(fd);
         }
         fprintf(stderr, "[mumei runtime] warning: MUMEI_WAIT_TRACE is not a writable "
-                        "regular file; wait tracing is disabled\n");
+                        "regular file owned by this user; wait tracing is disabled\n");
     }
+    (void)pthread_setcancelstate(cancel_state, NULL);
     errno = saved_errno;
+}
+
+/* Writing past RLIMIT_FSIZE raises SIGXFSZ, which terminates by default. It is
+ * blocked and consumed here so that the program's disposition is untouched. */
+static void mumei_wait_trace_write(const char *line, size_t len) {
+    sigset_t xfsz;
+    sigset_t previous;
+    sigset_t pending;
+    (void)sigemptyset(&xfsz);
+    (void)sigaddset(&xfsz, SIGXFSZ);
+    (void)pthread_sigmask(SIG_BLOCK, &xfsz, &previous);
+    int was_pending = sigpending(&pending) == 0 && sigismember(&pending, SIGXFSZ) == 1;
+    if (write(g_wait_trace_fd, line, len) < 0 && errno == EFBIG && !was_pending &&
+        sigpending(&pending) == 0 && sigismember(&pending, SIGXFSZ) == 1) {
+        int signal_number;
+        (void)sigwait(&xfsz, &signal_number);
+    }
+    (void)pthread_sigmask(SIG_SETMASK, &previous, NULL);
 }
 
 /* A line that cannot be written is dropped; `seq` still advances, so the
@@ -193,8 +224,7 @@ static void mumei_wait_trace_emit(mumei_wait_trace_t *trace, const char *event,
     int cancel_state;
     /* write() is a cancellation point; tracing must not add one. */
     (void)pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &cancel_state);
-    ssize_t written = write(g_wait_trace_fd, line, (size_t)len);
-    (void)written;
+    mumei_wait_trace_write(line, (size_t)len);
     (void)pthread_setcancelstate(cancel_state, NULL);
     errno = saved_errno;
 }
