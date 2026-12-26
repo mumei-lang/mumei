@@ -76,14 +76,24 @@ def check_schema_budget(repo_root: Path, inventory: dict[str, Any]) -> list[str]
     active_count = 0
     for index, schema in enumerate(schemas):
         if not isinstance(schema, dict):
-            errors.append(f"schema_budget.schemas[{index}] must be an object")
+            errors.append(
+                f"schema_budget.schemas[{index}] file '<missing file>' must be an object"
+            )
             continue
         file_name = schema.get("file")
         if not isinstance(file_name, str):
             errors.append(f"schema_budget.schemas[{index}].file must be a string")
+            file_label = f"<invalid file: {file_name!r}>"
         else:
             registered_files.append(file_name)
-        if schema.get("status") == "active":
+            file_label = file_name
+        status = schema.get("status")
+        if status not in ("active", "deprecated"):
+            errors.append(
+                f"schema_budget.schemas[{index}] file {file_label!r} has status "
+                f"{status!r}; expected 'active' or 'deprecated'"
+            )
+        elif status == "active":
             active_count += 1
 
     registered_set = set(registered_files)
@@ -115,10 +125,28 @@ def check_schema_budget(repo_root: Path, inventory: dict[str, Any]) -> list[str]
         )
 
     history = schema_budget.get("budget_history")
-    if not isinstance(history, list) or not history or not isinstance(history[-1], dict):
+    if not isinstance(history, list) or not history:
         errors.append("schema_budget.budget_history must have a final object entry")
-    elif history[-1].get("max_active") != max_active:
-        errors.append("last schema_budget.budget_history max_active does not match max_active")
+    else:
+        for index, entry in enumerate(history):
+            if not isinstance(entry, dict):
+                errors.append(f"schema_budget.budget_history[{index}] must be an object")
+                continue
+            entry_max_active = entry.get("max_active")
+            if not isinstance(entry_max_active, int) or isinstance(
+                entry_max_active, bool
+            ):
+                errors.append(
+                    f"schema_budget.budget_history[{index}].max_active must be an integer"
+                )
+            reason = entry.get("reason")
+            if not isinstance(reason, str) or not reason.strip():
+                errors.append(
+                    f"schema_budget.budget_history[{index}].reason must be a "
+                    "non-empty string"
+                )
+        if isinstance(history[-1], dict) and history[-1].get("max_active") != max_active:
+            errors.append("last schema_budget.budget_history max_active does not match max_active")
 
     return errors
 

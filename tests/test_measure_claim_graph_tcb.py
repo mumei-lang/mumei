@@ -6,6 +6,8 @@ from pathlib import Path
 import subprocess
 import sys
 
+import pytest
+
 from scripts.measure_claim_graph_tcb import check_schema_budget
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -123,3 +125,71 @@ def test_schema_budget_rejects_active_count_over_budget(tmp_path: Path) -> None:
     errors = check_schema_budget(tmp_path, inventory)
 
     assert "active schema count 2 does not equal max_active 1" in errors
+
+
+@pytest.mark.parametrize(
+    ("status", "expected_status"),
+    [(None, "None"), ("unknown", "'unknown'")],
+    ids=("missing-status", "unknown-status"),
+)
+def test_schema_budget_rejects_missing_or_unknown_status(
+    tmp_path: Path, status: str | None, expected_status: str
+) -> None:
+    schema_dir = tmp_path / "schema"
+    schema_dir.mkdir()
+    (schema_dir / "example.schema.json").write_text("{}", encoding="utf-8")
+    schema_entry = {"file": "schema/example.schema.json"}
+    if status is not None:
+        schema_entry["status"] = status
+    inventory = {
+        "schema_budget": {
+            "max_active": 0,
+            "budget_history": [{"max_active": 0, "reason": "fixture"}],
+            "schemas": [schema_entry],
+        }
+    }
+
+    errors = check_schema_budget(tmp_path, inventory)
+
+    expected_error = (
+        f"schema_budget.schemas[0] file 'schema/example.schema.json' "
+        f"has status {expected_status}"
+    )
+    assert any(expected_error in error for error in errors)
+
+
+@pytest.mark.parametrize(
+    "invalid_history_entry",
+    [
+        {"max_active": 0, "reason": ""},
+        {"max_active": 0},
+    ],
+    ids=("empty-reason", "missing-reason"),
+)
+def test_schema_budget_rejects_empty_or_missing_history_reason(
+    tmp_path: Path, invalid_history_entry: dict[str, int | str]
+) -> None:
+    schema_dir = tmp_path / "schema"
+    schema_dir.mkdir()
+    (schema_dir / "example.schema.json").write_text("{}", encoding="utf-8")
+    inventory = {
+        "schema_budget": {
+            "max_active": 0,
+            "budget_history": [
+                invalid_history_entry,
+                {"max_active": 0, "reason": "valid history entry"},
+            ],
+            "schemas": [
+                {
+                    "file": "schema/example.schema.json",
+                    "status": "deprecated",
+                }
+            ],
+        }
+    }
+
+    errors = check_schema_budget(tmp_path, inventory)
+
+    assert (
+        "schema_budget.budget_history[0].reason must be a non-empty string"
+    ) in errors

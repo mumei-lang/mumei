@@ -179,9 +179,18 @@ fn claim_graph_tcb_inventory_matches_projection_and_schema_budget() {
     assert_eq!(emitted_edges, inventory_edges);
 
     let schema_budget = &inventory["schema_budget"];
-    let listed_schemas = schema_budget["schemas"]
+    let schemas = schema_budget["schemas"]
         .as_array()
-        .expect("schema budget list")
+        .expect("schema budget list");
+    for (index, schema) in schemas.iter().enumerate() {
+        let file = schema["file"].as_str().unwrap_or("<missing file>");
+        let status = schema["status"].as_str().unwrap_or("<missing status>");
+        assert!(
+            matches!(status, "active" | "deprecated"),
+            "schema entry {index} ({file}) has invalid status {status}"
+        );
+    }
+    let listed_schemas = schemas
         .iter()
         .map(|schema| schema["file"].as_str().expect("schema file").to_owned())
         .collect::<BTreeSet<_>>();
@@ -206,9 +215,7 @@ fn claim_graph_tcb_inventory_matches_projection_and_schema_budget() {
     let max_active = schema_budget["max_active"]
         .as_u64()
         .expect("schema budget max_active");
-    let active_count = schema_budget["schemas"]
-        .as_array()
-        .expect("schema budget list")
+    let active_count = schemas
         .iter()
         .filter(|schema| schema["status"] == "active")
         .count() as u64;
@@ -216,6 +223,22 @@ fn claim_graph_tcb_inventory_matches_projection_and_schema_budget() {
     let history = schema_budget["budget_history"]
         .as_array()
         .expect("schema budget history");
+    for (index, entry) in history.iter().enumerate() {
+        assert!(
+            entry.is_object(),
+            "schema budget history entry {index} must be an object"
+        );
+        let entry_max_active = &entry["max_active"];
+        assert!(
+            entry_max_active.as_u64().is_some() || entry_max_active.as_i64().is_some(),
+            "schema budget history entry {index} max_active must be an integer"
+        );
+        let reason = entry["reason"].as_str().unwrap_or("");
+        assert!(
+            !reason.trim().is_empty(),
+            "schema budget history entry {index} reason must be non-empty"
+        );
+    }
     assert_eq!(
         history.last().expect("schema budget history entry")["max_active"].as_u64(),
         Some(max_active)
