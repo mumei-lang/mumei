@@ -177,12 +177,16 @@ fn run(cli: Cli, runtime_capture: cli::RuntimeInputCapture) {
             format,
             chain_coverage,
             proof_cert,
+            native_bundle_record,
+            runtime_observation,
         }) => {
             commands::inspect_claim_graph::cmd_inspect_claim_graph(
                 &input,
                 &format,
                 &chain_coverage,
                 &proof_cert,
+                &native_bundle_record,
+                &runtime_observation,
             );
         }
         Some(Command::Setup { force }) => setup::run(force),

@@ -132,6 +132,40 @@ def test_schema_accepts_checked_kernel_statement_projection() -> None:
     assert not VALIDATOR.is_valid(fixture)
 
 
+def test_schema_accepts_pinned_runtime_observation_projection() -> None:
+    fixture = report()
+    fixture["runtime_observation"] = {
+        "record_path": "bundle/native-bundle.json",
+        "build_id": "a" * 64,
+        "descriptor_path": "runtime-observation.json",
+        "descriptor_sha256": "b" * 64,
+        "object_sha256": "c" * 64,
+        "symbol": "main",
+    }
+    edge = fixture["atoms"][0]["edges"][8]
+    edge.update(
+        {
+            "status": "checked",
+            "source": "native_runtime_observation",
+            "reason": "pinned runtime observation of object program.o, entry symbol main",
+            "bounded_profile": "mumei.runtime-observation.pinned-single-invocation/v1",
+            "input_domain": "one pinned invocation on a host of the recorded os/arch",
+            "evidence": {
+                "kind": "native_runtime_observation",
+                "sha256": "b" * 64,
+                "entry": "main",
+            },
+            "excluded_behavior": ["historical execution"],
+            "assumptions": ["the descriptor producer is trusted"],
+        }
+    )
+    VALIDATOR.validate(fixture)
+
+    invalid = deepcopy(fixture)
+    invalid["runtime_observation"]["symbol"] = "helper"
+    assert not VALIDATOR.is_valid(invalid)
+
+
 def test_schema_requires_fixed_edge_order_and_count() -> None:
     fixture = report()
     fixture["atoms"][0]["edges"].reverse()

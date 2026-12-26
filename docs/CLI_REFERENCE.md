@@ -72,7 +72,7 @@ description: "Generated exhaustive reference for visible Mumei commands, argumen
 | `mumei inspect` | 2 | Inspect development environment (Z3, LLVM, std library) |
 | `mumei inspect-contract` | 2 | Inspect canonical elaborated contracts without running the solver |
 | `mumei inspect-source-hir` | 1 | Check bounded source-to-HIR representation correspondence without running the solver |
-| `mumei inspect-claim-graph` | 3 | Inspect the read-only refinement claim graph without changing verification decisions |
+| `mumei inspect-claim-graph` | 5 | Inspect the read-only refinement claim graph without changing verification decisions |
 | `mumei setup` | 1 | Download and configure Z3 + LLVM toolchain into ~/.mumei/ |
 | `mumei add` | 4 | Add a dependency to mumei.toml, or install an emitter plugin |
 | `mumei publish` | 2 | Publish package to local registry (~/.mumei/packages/) |
@@ -1622,6 +1622,8 @@ Usage: mumei inspect-claim-graph [OPTIONS] <INPUT>
 | `--format <FORMAT>` | text | text, json | Output format: text or json (default: text) |
 | `--chain-coverage <PATH>` | — | — | Reference a chain-coverage matrix pinned by its SHA-256 |
 | `--proof-cert <PATH>` | — | — | Reference a proof certificate pinned by its SHA-256 |
+| `--native-bundle-record <PATH>` | — | — | Reference a native bundle record pinned by its build ID |
+| `--runtime-observation <PATH>` | — | — | Reference a runtime-observation descriptor pinned by its SHA-256 |
 
 ## `mumei setup`
 

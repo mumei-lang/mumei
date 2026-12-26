@@ -409,6 +409,12 @@ pub(crate) enum Command {
         /// Reference a proof certificate pinned by its SHA-256
         #[arg(long, num_args = 2, value_names = ["PATH", "SHA256"])]
         proof_cert: Vec<String>,
+        /// Reference a native bundle record pinned by its build ID
+        #[arg(long, num_args = 2, value_names = ["PATH", "BUILD_ID"])]
+        native_bundle_record: Vec<String>,
+        /// Reference a runtime-observation descriptor pinned by its SHA-256
+        #[arg(long, num_args = 2, value_names = ["PATH", "SHA256"])]
+        runtime_observation: Vec<String>,
     },
     /// Download and configure Z3 + LLVM toolchain into ~/.mumei/
     Setup {

@@ -474,7 +474,7 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
             bridge.as_ref().map_err(|reason| *reason),
         ));
     }
-    if let Some((reference, transformation_cells)) =
+    if let Some((reference, transformation_cells, _)) =
         super::native_bundle::chain_coverage::claim_reference(
             chain_coverage,
             Path::new(input),

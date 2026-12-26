@@ -38,7 +38,7 @@ these nine edges in this order:
 | 6 | execution | `llvm_ir` → `object_code` | `refinement` | The `native_acceptance` chain-coverage cell. |
 | 7 | execution | `source_atom` → `machine_code` | `equivalence` | The `machine_lift` chain-coverage cell. |
 | 8 | execution | `machine_code` → `instruction_observables` | `observation` | The `independent_semantics` chain-coverage cell. |
-| 9 | execution | `object_code` → `runtime_observation` | `observation` | `unchecked`; v1 consumes no runtime observation evidence. |
+| 9 | execution | `object_code` → `runtime_observation` | `observation` | `checked` only for a pinned single/module bundle and matching `accept-observations` descriptor under `mumei.runtime-observation.pinned-single-invocation/v1`; otherwise `unchecked`. |
 
 The report reuses `RelationKind`, `EdgeStatus` and `EvidenceReference` from the
 transformation-edge vocabulary. It does not define a second relation, status or
@@ -119,6 +119,40 @@ passed audit. Absent or rejected Lean evidence remains `unchecked`. Without
 `--proof-cert`, existing graph edge semantics are preserved and the optional
 top-level `proof_cert` field is omitted.
 
+A native bundle record and the `accept-observations --json` descriptor can be
+pinned together:
+
+```text
+mumei inspect-claim-graph program.mm --format json \
+  --native-bundle-record bundle/native-bundle.json <BUILD_ID> \
+  --runtime-observation runtime-observation.json <SHA256>
+```
+
+Both files must be readable, valid and match their supplied digests. The
+descriptor must be accepted under the single/module observation scope, have a
+recorded pin envelope, report the exit-status, stdout, stderr and
+runtime-observation checks, and bind to the supplied native-bundle record via
+`evidence_fingerprint`. Core recomputes the current source binding and `main`
+atom content hash with the native-bundle preparation path. A supplied chain
+coverage matrix must name the same build. Only edge 9 for the entry atom
+`main` can become `checked`; sibling atoms remain `unchecked`. Multifile
+records are not supported by this profile. The command performs no execution
+and does not rerun native acceptance.
+
+The checked edge is bounded by profile
+`mumei.runtime-observation.pinned-single-invocation/v1`: one no-argument
+invocation with closed stdin, empty environment, executable-directory working
+directory, a 30-second timeout and 65,536-byte per-channel cap, on some host
+of the descriptor's recorded OS/architecture. It excludes other inputs or
+invocations, historical execution, ABI/process/runtime semantics beyond the
+three observed channels, and producer authenticity. Its assumptions are that
+the unsigned descriptor was emitted by `mumei native-bundle
+accept-observations`, and that the loader, OS and hardware are trusted. A
+single finite observation is not a deductive proof of the atom contract.
+Without `--runtime-observation`, the optional top-level
+`runtime_observation` field is omitted and existing edge 9 output is
+byte-identical.
+
 ### Kernel-statement correspondence
 
 For an edge that F3 would already project as `assumed`, the optional
@@ -148,10 +182,6 @@ status or `all_verified`, policy, Seal Grade, Trust Inventory, Claim Book, or
 routing. The solver-obligation edge remains independently `assumed`; a
 `checked` kernel edge is not proof promotion or compiler-correctness evidence.
 
-The runtime edge `object_code` → `runtime_observation` remains `unchecked`.
-There is no atom-bound runtime-observation producer, and effect traces bind to
-arbitrary subjects rather than this graph's object-code identity.
-
 Each path's `weakest` status is the maximum-ranked status among its edges:
 `checked < assumed < unchecked < unsupported < inconsistent`. It summarizes
 only that path's disclosed edges; it does not infer a verdict for the whole
@@ -169,5 +199,5 @@ program. `summary.edges_by_status` counts the emitted edge statuses.
 In particular, `checked` cells do not imply semantic equivalence across the
 entire chain. An edge status is not a proof-certificate verdict, acceptance
 receipt, Seal Grade, Trust Inventory entry or routing instruction. Runtime
-observation remains unchecked, and loader, OS and hardware remain in the
-trusted base.
+observation remains a finite, bounded observation, and loader, OS and
+hardware remain in the trusted base.

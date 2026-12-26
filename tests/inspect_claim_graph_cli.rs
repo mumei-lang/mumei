@@ -37,6 +37,14 @@ impl TestDir {
             .output()
             .expect("run mumei")
     }
+
+    fn run_owned(&self, args: &[String]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_mumei"))
+            .args(args)
+            .current_dir(self.path())
+            .output()
+            .expect("run mumei")
+    }
 }
 
 impl Drop for TestDir {
@@ -108,6 +116,75 @@ fn inspect_with_proof_cert(
     ])
 }
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn build_runtime_observation_fixture(
+    dir: &TestDir,
+    source_text: &str,
+) -> (PathBuf, PathBuf, String, PathBuf, String) {
+    let source = dir.write("runtime-module.mm", source_text);
+    let bundle = dir.path().join("runtime-bundle");
+    let build = dir.run(&[
+        "native-bundle",
+        "build",
+        source.to_str().unwrap(),
+        "-o",
+        bundle.to_str().unwrap(),
+    ]);
+    assert!(
+        build.status.success(),
+        "native bundle build failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let record = bundle.join(mumei_core::native_bundle::RECORD_FILE);
+    let build_id =
+        mumei_core::native_bundle::sha256(&std::fs::read(&record).expect("read native record"));
+    let accept = dir.run_owned(&[
+        "native-bundle".to_owned(),
+        "accept-observations".to_owned(),
+        bundle.to_str().unwrap().to_owned(),
+        source.to_str().unwrap().to_owned(),
+        "--expected-build-id".to_owned(),
+        build_id.clone(),
+        "--json".to_owned(),
+    ]);
+    assert!(
+        accept.status.success(),
+        "native observation acceptance failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&accept.stdout),
+        String::from_utf8_lossy(&accept.stderr)
+    );
+    let descriptor = dir.write(
+        "runtime-observation.json",
+        std::str::from_utf8(&accept.stdout).expect("acceptance descriptor UTF-8"),
+    );
+    let descriptor_sha256 = mumei_core::native_bundle::sha256(&std::fs::read(&descriptor).unwrap());
+    (source, record, build_id, descriptor, descriptor_sha256)
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn inspect_with_runtime_observation(
+    dir: &TestDir,
+    source: &Path,
+    record: &Path,
+    build_id: &str,
+    descriptor: &Path,
+    descriptor_sha256: &str,
+) -> Output {
+    dir.run_owned(&[
+        "inspect-claim-graph".to_owned(),
+        source.to_str().unwrap().to_owned(),
+        "--format".to_owned(),
+        "json".to_owned(),
+        "--native-bundle-record".to_owned(),
+        record.to_str().unwrap().to_owned(),
+        build_id.to_owned(),
+        "--runtime-observation".to_owned(),
+        descriptor.to_str().unwrap().to_owned(),
+        descriptor_sha256.to_owned(),
+    ])
+}
+
 #[test]
 fn json_report_contains_boundary_trusted_base_and_nine_edges() {
     let dir = TestDir::new("json");
@@ -140,6 +217,43 @@ fn json_report_contains_boundary_trusted_base_and_nine_edges() {
     .unwrap();
     pre_proof_cert["file"] = source.to_str().unwrap().into();
     assert_eq!(report, pre_proof_cert);
+
+    let mut expected =
+        include_str!("fixtures/refinement-claim-graph/scalar_report.json").to_owned();
+    let fixture_file = serde_json::from_value::<String>(
+        serde_json::from_str::<Value>(&expected).unwrap()["file"].clone(),
+    )
+    .unwrap();
+    expected = expected.replace(
+        &format!(
+            "\"file\": {}",
+            serde_json::to_string(&fixture_file).unwrap()
+        ),
+        &format!(
+            "\"file\": {}",
+            serde_json::to_string(source.to_str().unwrap()).unwrap()
+        ),
+    );
+    expected = expected.replace(
+        "\"edges_by_status\": {\n      \"checked\": 1,\n      \"assumed\": 1,\n      \"unchecked\": 7,\n      \"unsupported\": 0,\n      \"inconsistent\": 0\n    }",
+        "\"edges_by_status\": {\n      \"assumed\": 1,\n      \"checked\": 1,\n      \"inconsistent\": 0,\n      \"unchecked\": 7,\n      \"unsupported\": 0\n    }",
+    );
+    if !expected.ends_with('\n') {
+        expected.push('\n');
+    }
+    let raw = dir.run(&[
+        "inspect-claim-graph",
+        source.to_str().unwrap(),
+        "--format",
+        "json",
+    ]);
+    assert!(
+        raw.status.success(),
+        "inspect-claim-graph failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&raw.stdout),
+        String::from_utf8_lossy(&raw.stderr)
+    );
+    assert_eq!(raw.stdout, expected.as_bytes());
 }
 
 #[test]
@@ -490,4 +604,453 @@ fn stale_proof_certificate_leaves_kernel_edge_unchecked() {
     let kernel = &report["atoms"][0]["edges"][2];
     assert_eq!(kernel["status"], "unchecked");
     assert!(kernel["reason"].as_str().unwrap().contains("changed"));
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn write_json_value(dir: &TestDir, name: &str, value: &Value) -> (PathBuf, String) {
+    let bytes = serde_json::to_vec_pretty(value).unwrap();
+    let path = dir.write(name, std::str::from_utf8(&bytes).unwrap());
+    let digest = mumei_core::native_bundle::sha256(&bytes);
+    (path, digest)
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+const RUNTIME_MODULE_SOURCE: &str =
+    "atom main() -> i64 requires: true; ensures: result == 7; body: 7;\n\
+atom helper() -> i64 requires: true; ensures: result == 3; body: 3;\n";
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn matching_runtime_observation_checks_only_the_module_entry_atom() {
+    let dir = TestDir::new("runtime-observation-matching");
+    let (source, record_path, build_id, descriptor_path, descriptor_sha256) =
+        build_runtime_observation_fixture(&dir, RUNTIME_MODULE_SOURCE);
+
+    let output = inspect_with_runtime_observation(
+        &dir,
+        &source,
+        &record_path,
+        &build_id,
+        &descriptor_path,
+        &descriptor_sha256,
+    );
+    assert!(
+        output.status.success(),
+        "claim graph failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let record: Value = serde_json::from_slice(&std::fs::read(&record_path).unwrap()).unwrap();
+    let runtime_input = &report["runtime_observation"];
+    assert_eq!(runtime_input["record_path"], record_path.to_str().unwrap());
+    assert_eq!(runtime_input["build_id"], build_id);
+    assert_eq!(
+        runtime_input["descriptor_path"],
+        descriptor_path.to_str().unwrap()
+    );
+    assert_eq!(runtime_input["descriptor_sha256"], descriptor_sha256);
+    assert_eq!(
+        runtime_input["object_sha256"],
+        record["files"]["object"]["sha256"]
+    );
+    assert_eq!(runtime_input["symbol"], "main");
+
+    let atoms = report["atoms"].as_array().unwrap();
+    let main = atoms.iter().find(|atom| atom["name"] == "main").unwrap();
+    let main_edge = &main["edges"][8];
+    assert_eq!(main_edge["status"], "checked");
+    assert_eq!(main_edge["source"], "native_runtime_observation");
+    assert_eq!(
+        main_edge["bounded_profile"],
+        "mumei.runtime-observation.pinned-single-invocation/v1"
+    );
+    assert_eq!(
+        main_edge["input_domain"],
+        "one no-argument invocation with closed stdin, empty environment, executable-directory working directory, 30000 ms timeout and 65536-byte per-channel cap, on some host of the descriptor's recorded os/arch"
+    );
+    assert_eq!(
+        main_edge["evidence"],
+        serde_json::json!({
+            "kind": "native_runtime_observation",
+            "sha256": descriptor_sha256,
+            "entry": "main",
+        })
+    );
+    assert_eq!(
+        main_edge["excluded_behavior"],
+        serde_json::json!([
+            "other arguments, inputs, environments or invocations",
+            "historical execution",
+            "ABI, process and runtime semantics beyond the exit status, stdout and stderr digests",
+            "producer authenticity of the acceptance descriptor",
+        ])
+    );
+    assert_eq!(
+        main_edge["assumptions"],
+        serde_json::json!([
+            "the acceptance descriptor was emitted by mumei native-bundle accept-observations and is unsigned",
+            "loader, operating system and hardware are trusted",
+            "a single finite observation is not a deductive proof of the atom contract",
+        ])
+    );
+    let helper = atoms.iter().find(|atom| atom["name"] == "helper").unwrap();
+    assert_eq!(helper["edges"][8]["status"], "unchecked");
+    assert_eq!(
+        helper["edges"][8]["reason"],
+        "runtime observation is process-level and binds only the entry atom main"
+    );
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn matching_runtime_observation_checks_a_single_native_bundle_record() {
+    let dir = TestDir::new("runtime-observation-single");
+    let source_text = "atom main() -> i64 requires: true; ensures: result == 7; body: 7;";
+    let (source, record_path, build_id, descriptor_path, descriptor_sha256) =
+        build_runtime_observation_fixture(&dir, source_text);
+    let output = inspect_with_runtime_observation(
+        &dir,
+        &source,
+        &record_path,
+        &build_id,
+        &descriptor_path,
+        &descriptor_sha256,
+    );
+    assert!(
+        output.status.success(),
+        "claim graph failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["atoms"][0]["name"], "main");
+    assert_eq!(report["atoms"][0]["edges"][8]["status"], "checked");
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn symlinked_runtime_source_keeps_graph_and_unchecks_runtime_edge() {
+    let dir = TestDir::new("runtime-observation-symlink");
+    let (source, record_path, build_id, descriptor_path, descriptor_sha256) =
+        build_runtime_observation_fixture(&dir, RUNTIME_MODULE_SOURCE);
+    let target = dir.write("runtime-source-target.mm", RUNTIME_MODULE_SOURCE);
+    std::fs::remove_file(&source).unwrap();
+    std::os::unix::fs::symlink(&target, &source).unwrap();
+
+    let output = inspect_with_runtime_observation(
+        &dir,
+        &source,
+        &record_path,
+        &build_id,
+        &descriptor_path,
+        &descriptor_sha256,
+    );
+    assert!(
+        output.status.success(),
+        "claim graph failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let main = report["atoms"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|atom| atom["name"] == "main")
+        .unwrap();
+    assert_eq!(main["edges"][8]["status"], "unchecked");
+    assert_eq!(
+        main["edges"][8]["reason"],
+        "current source cannot be read under native bundle source limits"
+    );
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn bom_added_after_build_makes_runtime_observation_source_stale() {
+    let dir = TestDir::new("runtime-observation-bom-stale");
+    let (source, record_path, build_id, descriptor_path, descriptor_sha256) =
+        build_runtime_observation_fixture(&dir, RUNTIME_MODULE_SOURCE);
+    std::fs::write(&source, format!("\u{feff}{RUNTIME_MODULE_SOURCE}")).unwrap();
+
+    let output = inspect_with_runtime_observation(
+        &dir,
+        &source,
+        &record_path,
+        &build_id,
+        &descriptor_path,
+        &descriptor_sha256,
+    );
+    assert!(
+        output.status.success(),
+        "claim graph failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let main = report["atoms"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|atom| atom["name"] == "main")
+        .unwrap();
+    assert_eq!(main["edges"][8]["status"], "unchecked");
+    assert_eq!(
+        main["edges"][8]["reason"],
+        "native bundle record source is stale"
+    );
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn invalid_runtime_descriptors_remain_unchecked() {
+    let dir = TestDir::new("runtime-observation-descriptor-gates");
+    let (source, record_path, build_id, descriptor_path, descriptor_sha256) =
+        build_runtime_observation_fixture(&dir, RUNTIME_MODULE_SOURCE);
+    let original: Value =
+        serde_json::from_slice(&std::fs::read(&descriptor_path).unwrap()).unwrap();
+
+    let mut missing_fingerprint = original.clone();
+    missing_fingerprint
+        .as_object_mut()
+        .unwrap()
+        .remove("evidence_fingerprint");
+    let (missing_path, missing_sha) =
+        write_json_value(&dir, "missing-fingerprint.json", &missing_fingerprint);
+    let output = inspect_with_runtime_observation(
+        &dir,
+        &source,
+        &record_path,
+        &build_id,
+        &missing_path,
+        &missing_sha,
+    );
+    assert!(output.status.success());
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["atoms"][0]["edges"][8]["status"], "unchecked");
+    assert_eq!(
+        report["atoms"][0]["edges"][8]["reason"],
+        "observation descriptor is not bound to this native bundle record"
+    );
+
+    let mut wrong_fingerprint = original.clone();
+    wrong_fingerprint["evidence_fingerprint"] =
+        serde_json::json!("0000000000000000000000000000000000000000000000000000000000000000");
+    let (wrong_path, wrong_sha) =
+        write_json_value(&dir, "wrong-fingerprint.json", &wrong_fingerprint);
+    let output = inspect_with_runtime_observation(
+        &dir,
+        &source,
+        &record_path,
+        &build_id,
+        &wrong_path,
+        &wrong_sha,
+    );
+    assert!(output.status.success());
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["atoms"][0]["edges"][8]["status"], "unchecked");
+
+    let mut unrecorded = original.clone();
+    unrecorded["pin_envelope"] = serde_json::json!("unrecorded");
+    let (unrecorded_path, unrecorded_sha) = write_json_value(&dir, "unrecorded.json", &unrecorded);
+    let output = inspect_with_runtime_observation(
+        &dir,
+        &source,
+        &record_path,
+        &build_id,
+        &unrecorded_path,
+        &unrecorded_sha,
+    );
+    assert!(output.status.success());
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["atoms"][0]["edges"][8]["status"], "unchecked");
+
+    let bundle = record_path.parent().unwrap();
+    let per_channel = dir.run_owned(&[
+        "native-bundle".to_owned(),
+        "accept-exit-status".to_owned(),
+        bundle.to_str().unwrap().to_owned(),
+        source.to_str().unwrap().to_owned(),
+        "--expected-build-id".to_owned(),
+        build_id.clone(),
+        "--json".to_owned(),
+    ]);
+    assert!(
+        per_channel.status.success(),
+        "per-channel acceptance failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&per_channel.stdout),
+        String::from_utf8_lossy(&per_channel.stderr)
+    );
+    let per_channel_value: Value = serde_json::from_slice(&per_channel.stdout).unwrap();
+    assert!(!per_channel_value
+        .as_object()
+        .unwrap()
+        .contains_key("evidence_fingerprint"));
+    let per_channel_path = dir.write(
+        "per-channel.json",
+        std::str::from_utf8(&per_channel.stdout).unwrap(),
+    );
+    let per_channel_sha =
+        mumei_core::native_bundle::sha256(&std::fs::read(&per_channel_path).unwrap());
+    let output = inspect_with_runtime_observation(
+        &dir,
+        &source,
+        &record_path,
+        &build_id,
+        &per_channel_path,
+        &per_channel_sha,
+    );
+    assert!(output.status.success());
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["atoms"][0]["edges"][8]["status"], "unchecked");
+
+    assert_ne!(descriptor_sha256, missing_sha);
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn stale_runtime_observation_and_bad_pins_fail_closed() {
+    let dir = TestDir::new("runtime-observation-stale-and-bad-pins");
+    let (source, record_path, build_id, descriptor_path, descriptor_sha256) =
+        build_runtime_observation_fixture(&dir, RUNTIME_MODULE_SOURCE);
+    std::fs::write(
+        &source,
+        RUNTIME_MODULE_SOURCE
+            .replace("result == 7", "result == 8")
+            .replace("body: 7", "body: 8"),
+    )
+    .unwrap();
+    let output = inspect_with_runtime_observation(
+        &dir,
+        &source,
+        &record_path,
+        &build_id,
+        &descriptor_path,
+        &descriptor_sha256,
+    );
+    assert!(output.status.success());
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let main = report["atoms"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|atom| atom["name"] == "main")
+        .unwrap();
+    assert_eq!(main["edges"][8]["status"], "unchecked");
+    assert_eq!(
+        main["edges"][8]["reason"],
+        "native bundle record source is stale"
+    );
+
+    let wrong_record_id = "0000000000000000000000000000000000000000000000000000000000000000";
+    let output = inspect_with_runtime_observation(
+        &dir,
+        &source,
+        &record_path,
+        wrong_record_id,
+        &descriptor_path,
+        &descriptor_sha256,
+    );
+    assert_eq!(output.status.code(), Some(4));
+
+    let output = inspect_with_runtime_observation(
+        &dir,
+        &source,
+        &record_path,
+        &build_id,
+        &descriptor_path,
+        wrong_record_id,
+    );
+    assert_eq!(output.status.code(), Some(4));
+
+    let output = dir.run_owned(&[
+        "inspect-claim-graph".to_owned(),
+        source.to_str().unwrap().to_owned(),
+        "--format".to_owned(),
+        "json".to_owned(),
+        "--runtime-observation".to_owned(),
+        descriptor_path.to_str().unwrap().to_owned(),
+        descriptor_sha256,
+    ]);
+    assert_eq!(output.status.code(), Some(4));
+
+    let invalid_descriptor = dir.write("invalid-descriptor.json", "{");
+    let invalid_sha =
+        mumei_core::native_bundle::sha256(&std::fs::read(&invalid_descriptor).unwrap());
+    let output = inspect_with_runtime_observation(
+        &dir,
+        &source,
+        &record_path,
+        &build_id,
+        &invalid_descriptor,
+        &invalid_sha,
+    );
+    assert_eq!(output.status.code(), Some(4));
+
+    let missing_record = dir.path().join("missing-native-bundle.json");
+    let output = dir.run_owned(&[
+        "inspect-claim-graph".to_owned(),
+        source.to_str().unwrap().to_owned(),
+        "--format".to_owned(),
+        "json".to_owned(),
+        "--native-bundle-record".to_owned(),
+        missing_record.to_str().unwrap().to_owned(),
+        build_id,
+    ]);
+    assert_eq!(output.status.code(), Some(4));
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn runtime_observation_build_must_match_chain_coverage_build() {
+    let dir = TestDir::new("runtime-observation-chain-build");
+    let (source, record_path, build_id, descriptor_path, descriptor_sha256) =
+        build_runtime_observation_fixture(&dir, RUNTIME_MODULE_SOURCE);
+    let bundle = record_path.parent().unwrap();
+    let matrix_output = dir.run_owned(&[
+        "native-bundle".to_owned(),
+        "chain-coverage".to_owned(),
+        bundle.to_str().unwrap().to_owned(),
+        source.to_str().unwrap().to_owned(),
+        "--expected-build-id".to_owned(),
+        build_id.clone(),
+    ]);
+    assert!(
+        matrix_output.status.success(),
+        "chain coverage failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&matrix_output.stdout),
+        String::from_utf8_lossy(&matrix_output.stderr)
+    );
+    let mut matrix: Value = serde_json::from_slice(&matrix_output.stdout).unwrap();
+    matrix["native_bundle_build_id"] =
+        serde_json::json!("0000000000000000000000000000000000000000000000000000000000000000");
+    let (matrix_path, matrix_sha) = write_json_value(&dir, "wrong-build-matrix.json", &matrix);
+    let output = dir.run_owned(&[
+        "inspect-claim-graph".to_owned(),
+        source.to_str().unwrap().to_owned(),
+        "--format".to_owned(),
+        "json".to_owned(),
+        "--chain-coverage".to_owned(),
+        matrix_path.to_str().unwrap().to_owned(),
+        matrix_sha,
+        "--native-bundle-record".to_owned(),
+        record_path.to_str().unwrap().to_owned(),
+        build_id,
+        "--runtime-observation".to_owned(),
+        descriptor_path.to_str().unwrap().to_owned(),
+        descriptor_sha256,
+    ]);
+    assert!(
+        output.status.success(),
+        "claim graph failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["atoms"][0]["edges"][8]["status"], "unchecked");
+    assert_eq!(
+        report["atoms"][0]["edges"][8]["reason"],
+        "runtime observation build differs from chain-coverage build"
+    );
 }

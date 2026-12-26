@@ -63,7 +63,7 @@ const MAX_COMPONENT_BYTES: u64 = 32 * 1024 * 1024;
 /// The per-source byte bound the bounded recheck profile declares:
 /// consumer commands re-read `--source` (and each pinned multifile
 /// member) under this cap, not the loose component cap.
-const SOURCE_BYTES: u64 = 65_536;
+pub(super) const SOURCE_BYTES: u64 = 65_536;
 /// Bounded like the record, not the single-atom evidence size: a module
 /// report carries `1 + 2·atoms` records.
 const MAX_EVIDENCE_BYTES: u64 = 1024 * 1024;
@@ -902,6 +902,7 @@ struct LoadedBundle {
     object_build: ObjectBuild,
     link_build: LinkBuild,
     files: BTreeMap<BundleFile, Vec<u8>>,
+    record_bytes: Vec<u8>,
     source_text: Option<String>,
     record_profile: Option<String>,
 }
@@ -2513,6 +2514,7 @@ pub(crate) fn run(command: NativeBundleCommand) {
                     expected_exit_status,
                     expected_stdout_sha256,
                     expected_stderr_sha256,
+                    evidence_bytes,
                     pin_envelope,
                     stage,
                     ..
@@ -2541,7 +2543,7 @@ pub(crate) fn run(command: NativeBundleCommand) {
                             Outcome::EquivalentWithinProfile,
                             json,
                             acceptance,
-                            None,
+                            evidence_bytes.as_deref(),
                             Some(pin_envelope),
                             &mut std::io::stdout().lock(),
                         )
@@ -2869,7 +2871,7 @@ fn write_native_acceptance(
         // Optional binding: sha256 of the accepted record's bytes lets a
         // holder prove WHICH record this descriptor evaluated, without the
         // descriptor echoing any claim or digest it could replay as identity.
-        // Artifact acceptance has no record input, so the key stays absent.
+        // Routes without a pinned record leave the optional binding absent.
         if let Some(bytes) = evidence_bytes {
             use sha2::{Digest, Sha256};
             value["evidence_fingerprint"] = serde_json::json!(hex::encode(Sha256::digest(bytes)));
@@ -4430,6 +4432,7 @@ fn recheck_snapshot_inputs_with_options(
                 object_build: record.object_build.clone(),
                 link_build: record.link_build.clone(),
                 files,
+                record_bytes: record_bytes.clone(),
                 source_text: None,
                 record_profile: Some(record.profile.clone()),
             };
@@ -4499,6 +4502,7 @@ fn recheck_snapshot_inputs_with_options(
                 object_build: record.object_build.clone(),
                 link_build: record.link_build.clone(),
                 files,
+                record_bytes: record_bytes.clone(),
                 source_text: Some(source.clone()),
                 record_profile: Some(record.profile.clone()),
             };
@@ -4557,6 +4561,7 @@ fn recheck_snapshot_inputs_with_options(
                 object_build: record.object_build.clone(),
                 link_build: record.link_build.clone(),
                 files,
+                record_bytes: record_bytes.clone(),
                 source_text: Some(source.clone()),
                 record_profile: None,
             };
@@ -4720,6 +4725,7 @@ struct ArtifactRecheckResult {
     expected_exit_status: Option<u32>,
     expected_stdout_sha256: Option<String>,
     expected_stderr_sha256: Option<String>,
+    evidence_bytes: Option<Vec<u8>>,
     stage: Option<tempfile::TempDir>,
     source_text: Option<String>,
 }
@@ -9489,6 +9495,7 @@ impl ArtifactRecheckResult {
             expected_exit_status: None,
             expected_stdout_sha256: None,
             expected_stderr_sha256: None,
+            evidence_bytes: None,
             stage: None,
             source_text: None,
         }
@@ -9505,6 +9512,7 @@ impl ArtifactRecheckResult {
             expected_exit_status: None,
             expected_stdout_sha256: None,
             expected_stderr_sha256: None,
+            evidence_bytes: None,
             stage: None,
             source_text: None,
         }
@@ -9545,6 +9553,7 @@ fn recheck_artifact_loaded(
         object_build,
         link_build,
         files,
+        record_bytes,
         source_text,
         record_profile,
     } = loaded;
@@ -9642,6 +9651,7 @@ fn recheck_artifact_loaded(
         expected_stderr_sha256: pins_comparable
             .then(|| link_build.expected_stderr_sha256.clone())
             .flatten(),
+        evidence_bytes: Some(record_bytes),
         canonical_argv_hash: link_build.canonical_arguments_sha256,
         stage: Some(stage),
         source_text,

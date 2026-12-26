@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://mumei-lang.org/schema/refinement-claim-graph.schema.json",
   "title": "Mumei refinement claim graph report",
-  "description": "Read-only projection of disclosed per-layer claim evidence. Pinned proof-certificate structure and freshness are checked only to project eligible kernel evidence; no verification verdict, claim, grade, trust inventory or routing is promoted.",
+  "description": "Read-only projection of disclosed per-layer claim evidence. Pinned proof-certificate structure and freshness and pinned runtime-observation inputs are checked only to project bounded evidence; no verification verdict, claim, grade, trust inventory or routing is promoted.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -61,6 +61,16 @@
         }
       ]
     },
+    "runtime_observation": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/runtime_observation"
+        }
+      ]
+    },
     "atoms": {
       "type": "array",
       "items": {
@@ -107,6 +117,41 @@
         "sha256": {
           "type": "string",
           "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "runtime_observation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "record_path",
+        "build_id",
+        "descriptor_path",
+        "descriptor_sha256",
+        "object_sha256",
+        "symbol"
+      ],
+      "properties": {
+        "record_path": {
+          "$ref": "#/$defs/non_blank"
+        },
+        "build_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "descriptor_path": {
+          "$ref": "#/$defs/non_blank"
+        },
+        "descriptor_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "object_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "symbol": {
+          "const": "main"
         }
       }
     },
@@ -194,6 +239,7 @@
             "verifier_encoding",
             "independent_kernel",
             "chain_coverage_matrix",
+            "native_runtime_observation",
             "not_supplied"
           ]
         },
@@ -499,31 +545,67 @@
               ]
             },
             {
-              "allOf": [
+              "oneOf": [
                 {
-                  "$ref": "#/$defs/claim_edge"
+                  "allOf": [
+                    {
+                      "$ref": "#/$defs/claim_edge"
+                    },
+                    {
+                      "properties": {
+                        "path": {
+                          "const": "execution"
+                        },
+                        "from": {
+                          "const": "object_code"
+                        },
+                        "to": {
+                          "const": "runtime_observation"
+                        },
+                        "relation_kind": {
+                          "const": "observation"
+                        },
+                        "status": {
+                          "const": "unchecked"
+                        },
+                        "source": {
+                          "const": "not_supplied"
+                        }
+                      }
+                    }
+                  ]
                 },
                 {
-                  "properties": {
-                    "path": {
-                      "const": "execution"
+                  "allOf": [
+                    {
+                      "$ref": "#/$defs/claim_edge"
                     },
-                    "from": {
-                      "const": "object_code"
-                    },
-                    "to": {
-                      "const": "runtime_observation"
-                    },
-                    "relation_kind": {
-                      "const": "observation"
-                    },
-                    "status": {
-                      "const": "unchecked"
-                    },
-                    "source": {
-                      "const": "not_supplied"
+                    {
+                      "properties": {
+                        "path": {
+                          "const": "execution"
+                        },
+                        "from": {
+                          "const": "object_code"
+                        },
+                        "to": {
+                          "const": "runtime_observation"
+                        },
+                        "relation_kind": {
+                          "const": "observation"
+                        },
+                        "status": {
+                          "enum": [
+                            "checked",
+                            "unchecked"
+                          ]
+                        },
+                        "source": {
+                          "const": "native_runtime_observation"
+                        }
+                      }
                     }
-                  }
+                  ]
                 }
               ]
             }
