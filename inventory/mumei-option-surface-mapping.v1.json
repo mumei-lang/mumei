@@ -8167,7 +8167,7 @@
       ],
       "applicability": {
         "state": "applicable",
-        "condition": "opt-in bounded link closure on a pinned multifile bundle with no external effects",
+        "condition": "opt-in bounded link closure on a pinned multifile bundle with optional trusted provider contract",
         "applicable_capabilities": [
           "native_bundle_recheck"
         ],
@@ -8303,6 +8303,52 @@
       "command_path": "native-bundle accept-link",
       "value_shape": {
         "required": true,
+        "takes_value": true,
+        "action": "Set",
+        "default_values": [],
+        "possible_values": []
+      }
+    },
+    {
+      "surface_id": "cli:native-bundle accept-link:option:provider_contract",
+      "canonical_id": "mumei.cli.native_bundle.accept_link.provider_contract",
+      "surface_kind": "cli_option",
+      "spelling": "--provider-contract",
+      "surface_spellings": [
+        "--provider-contract"
+      ],
+      "aliases": [],
+      "lifecycle_state": "active",
+      "stability_state": "stable",
+      "inventory_state": "inventoried",
+      "capabilities": [
+        "native_bundle_recheck"
+      ],
+      "effect_facets": [
+        "trust_admission.native_evidence_acceptance"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "explicit caller trust in host and runtime providers with optional static region isolation policy",
+        "applicable_capabilities": [
+          "native_bundle_recheck"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "explicit_cli"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "clap_introspection",
+        "detail": "native-bundle accept-link provider_contract"
+      },
+      "command_path": "native-bundle accept-link",
+      "value_shape": {
+        "required": false,
         "takes_value": true,
         "action": "Set",
         "default_values": [],

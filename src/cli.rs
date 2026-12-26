@@ -1096,6 +1096,9 @@ pub(crate) enum NativeBundleCommand {
         /// SHA-256 of native-bundle.json obtained through a separately trusted channel
         #[arg(long)]
         expected_build_id: String,
+        /// Trusted JSON contract for host/runtime providers and optional region isolation
+        #[arg(long, value_name = "PATH")]
+        provider_contract: Option<String>,
     },
     /// Replay a saved native consumer Evidence report against fresh pinned source/LLVM checks, without proof acceptance
     RecheckEvidence {

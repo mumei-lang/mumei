@@ -3762,9 +3762,24 @@ For a bounded link claim on a pinned multifile bundle, use
 Unlike offline object replay, this command resolves imports from the current
 source tree. Its JSON report (`schema/native-link-closure.schema.json`) uses
 exit 0 for acceptance, 1 for rejection, and 3 when the check is inconclusive.
-Invalid bundle input, such as a mismatched build ID, fails with exit 1 and
-no report. `linked_verified` does not cover type/contract coherence across
-independently built modules or runtime-region isolation; both are reported as
+Invalid bundle or provider contract input fails with exit 1 and no report.
+The default profile rejects external effects, resources, runtime dependencies
+and undefined object symbols. To opt into the provided-effects profile, pass
+`--provider-contract <path>` with a separately trusted JSON contract
+(`schema/native-link-provider-contract.schema.json`). It names allowed effects,
+resources and unresolved symbols, and pins the embedded runtime source digest
+when the bundle links that runtime. Host provider declarations are assumptions
+about the environment, not authentication or proof of provider behavior.
+The ordinary object and machine-code checks still run; a contract does not
+make generated `perform` stubs into host calls.
+
+If the contract includes `region_isolation`, the command checks the reproduced
+`program.o` for reserved sections, definitions and text relocations, and
+disallows writable static storage (including BSS, thread-local storage and common
+symbols) unless explicitly permitted. Policy names are matched exactly as stored
+in the object, including any leading underscores. This does not check runtime
+memory accesses. Without a policy, isolation remains `unchecked`.
+Type/contract coherence across independently built modules is always
 `unchecked`.
 
 ### Object-route acceptance descriptor contract and Common Evidence projection

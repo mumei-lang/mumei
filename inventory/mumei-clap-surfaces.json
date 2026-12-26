@@ -2823,6 +2823,22 @@
           "short_aliases": [],
           "takes_value": true,
           "value_name": "EXPECTED_BUILD_ID"
+        },
+        {
+          "action": "Set",
+          "default_values": [],
+          "help": "Trusted JSON contract for host/runtime providers and optional region isolation",
+          "help_heading": null,
+          "id": "provider_contract",
+          "kind": "option",
+          "long": "provider-contract",
+          "long_aliases": [],
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "short_aliases": [],
+          "takes_value": true,
+          "value_name": "PATH"
         }
       ],
       "name": "accept-link",

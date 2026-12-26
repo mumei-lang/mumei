@@ -5,15 +5,36 @@ use super::{
     ObjectRecheckPipeline, RecordFamily, SnapshotInputs, SnapshotRecheck, SnapshotSource,
 };
 use mumei_core::native_bundle::{
-    link_closure::{LinkCheck, LinkClosureReport, LinkOutcome},
+    link_closure::{
+        LinkCheck, LinkClosureReport, LinkOutcome, LinkProviderContract, ProviderKind,
+        RegionIsolationPolicy, PROFILE_PROVIDED_EFFECTS,
+    },
     load_pinned_multifile_record, member_name, multifile_refined_admission,
     prepare_multifile_source, BundleError, BundleFile, ContentIdentity, SourceRecheck, RECORD_FILE,
 };
-use std::{io::Write, path::Path};
+use mumei_core::parser::Atom;
+use object::{
+    Object, ObjectSection, ObjectSymbol, RelocationTarget, SectionFlags, SectionKind, SymbolKind,
+    SymbolSection,
+};
+use std::{
+    collections::{HashMap, HashSet},
+    io::Write,
+    path::Path,
+};
 
-pub(super) fn run(bundle: &Path, source: &Path, build_id: &str) -> Result<(), BundleError> {
+pub(super) fn run(
+    bundle: &Path,
+    source: &Path,
+    build_id: &str,
+    provider_contract: Option<&Path>,
+) -> Result<(), BundleError> {
+    let contract = provider_contract.map(read_provider_contract).transpose()?;
     let mut report = LinkClosureReport::new(build_id);
-    let (outcome, reason) = evaluate(bundle, source, &mut report)?;
+    if contract.is_some() {
+        report.profile = PROFILE_PROVIDED_EFFECTS;
+    }
+    let (outcome, reason) = evaluate(bundle, source, contract.as_ref(), &mut report)?;
     report.outcome = outcome;
     report.linked_verified = outcome == LinkOutcome::Accepted;
     report.reason = reason;
@@ -34,9 +55,164 @@ pub(super) fn run(bundle: &Path, source: &Path, build_id: &str) -> Result<(), Bu
     }
 }
 
+fn read_provider_contract(path: &Path) -> Result<LinkProviderContract, BundleError> {
+    let bytes = read_regular(path, 1024 * 1024)
+        .map_err(|_| BundleError("cannot read native link provider contract"))?;
+    LinkProviderContract::decode(&bytes)
+}
+
+fn source_requirements_provided(
+    atoms: &[Atom],
+    runtime_digest: Option<&str>,
+    contract: Option<&LinkProviderContract>,
+) -> bool {
+    let Some(contract) = contract else {
+        return runtime_digest.is_none()
+            && atoms.iter().all(|atom| {
+                atom.effects.is_empty()
+                    && atom.effect_pre.is_empty()
+                    && atom.effect_post.is_empty()
+                    && atom.resources.is_empty()
+            });
+    };
+    if runtime_digest.is_some() && contract.runtime_source_sha256.as_deref() != runtime_digest {
+        return false;
+    }
+    let effects: HashMap<_, _> = contract
+        .provided_effects
+        .iter()
+        .map(|provider| (provider.effect.as_str(), provider.provider_kind))
+        .collect();
+    let resources: HashSet<_> = contract
+        .provided_resources
+        .iter()
+        .map(String::as_str)
+        .collect();
+    atoms.iter().all(|atom| {
+        atom.effects
+            .iter()
+            .map(|effect| &effect.name)
+            .chain(atom.effect_pre.keys())
+            .chain(atom.effect_post.keys())
+            .all(|effect| match effects.get(effect.as_str()) {
+                Some(ProviderKind::Host) => true,
+                Some(ProviderKind::EmbeddedRuntime) => runtime_digest.is_some(),
+                None => false,
+            })
+            && atom
+                .resources
+                .iter()
+                .all(|resource| resources.contains(resource.as_str()))
+    })
+}
+
+fn region_isolated(bytes: &[u8], policy: &RegionIsolationPolicy) -> Result<bool, object::Error> {
+    let file = object::File::parse(bytes)?;
+    let owned_sections: HashSet<_> = policy
+        .runtime_owned_sections
+        .iter()
+        .map(String::as_str)
+        .collect();
+    let owned_symbols: HashSet<_> = policy
+        .runtime_owned_symbols
+        .iter()
+        .map(String::as_str)
+        .collect();
+    let reserved_symbol = |name: &str| {
+        owned_symbols.contains(name)
+            || policy
+                .forbidden_symbol_prefixes
+                .iter()
+                .any(|prefix| name.starts_with(prefix))
+    };
+    let writable_storage = |section: &object::Section<'_, '_>| match section.flags() {
+        SectionFlags::Elf { sh_flags, .. } => {
+            sh_flags.contains(object::elf::SHF_WRITE | object::elf::SHF_ALLOC)
+        }
+        _ => matches!(
+            section.kind(),
+            SectionKind::Data
+                | SectionKind::UninitializedData
+                | SectionKind::Tls
+                | SectionKind::UninitializedTls
+                | SectionKind::TlsVariables
+        ),
+    };
+    let relocation_symbol_is_reserved = |index| -> Result<bool, object::Error> {
+        let symbol = file.symbol_by_index(index)?;
+        if reserved_symbol(symbol.name()?) {
+            return Ok(true);
+        }
+        if let Some(index) = symbol.section_index() {
+            return Ok(owned_sections.contains(file.section_by_index(index)?.name()?));
+        }
+        Ok(false)
+    };
+
+    for section in file.sections() {
+        if owned_sections.contains(section.name()?)
+            || (!policy.allow_module_writable_data
+                && writable_storage(&section)
+                && section.size() > 0)
+        {
+            return Ok(false);
+        }
+        if section.kind() == SectionKind::Text {
+            for (_, relocation) in section.relocations() {
+                let reserved = match relocation.target() {
+                    RelocationTarget::Symbol(index) => relocation_symbol_is_reserved(index)?,
+                    RelocationTarget::Section(index) => {
+                        owned_sections.contains(file.section_by_index(index)?.name()?)
+                    }
+                    RelocationTarget::Absolute => false,
+                    _ => return Ok(false),
+                };
+                if reserved
+                    || relocation
+                        .subtractor()
+                        .map(relocation_symbol_is_reserved)
+                        .transpose()?
+                        .unwrap_or(false)
+                {
+                    return Ok(false);
+                }
+            }
+        }
+    }
+    for symbol in file.symbols() {
+        if !(symbol.is_definition()
+            || matches!(
+                symbol.section(),
+                SymbolSection::Absolute | SymbolSection::Common
+            )
+            || (symbol.section_index().is_some() && symbol.kind() != SymbolKind::Section))
+            || symbol.kind() == SymbolKind::File
+        {
+            continue;
+        }
+        if reserved_symbol(symbol.name()?) {
+            return Ok(false);
+        }
+        if !policy.allow_module_writable_data {
+            if symbol.section() == SymbolSection::Common {
+                return Ok(false);
+            }
+            if symbol.kind() == SymbolKind::Data {
+                if let Some(index) = symbol.section_index() {
+                    if writable_storage(&file.section_by_index(index)?) {
+                        return Ok(false);
+                    }
+                }
+            }
+        }
+    }
+    Ok(true)
+}
+
 fn evaluate(
     bundle: &Path,
     source: &Path,
+    contract: Option<&LinkProviderContract>,
     report: &mut LinkClosureReport<'_>,
 ) -> Result<(LinkOutcome, Option<String>), BundleError> {
     let record_bytes = read_regular(&bundle.join(RECORD_FILE), 1024 * 1024)?;
@@ -95,15 +271,13 @@ fn evaluate(
     }
     report.dependency_freshness = LinkCheck::Checked;
 
-    // A declaration or a generated perform stub is not a provider. In v1
-    // there are no external providers, including the embedded runtime.
-    if prepared.atoms.iter().any(|atom| {
-        !atom.effects.is_empty()
-            || !atom.effect_pre.is_empty()
-            || !atom.effect_post.is_empty()
-            || !atom.resources.is_empty()
-    }) || record.link_build.runtime_source_sha256.is_some()
-    {
+    // Declarations and perform stubs don't establish a provider: only an
+    // explicit caller-supplied contract can authorize external requirements.
+    if !source_requirements_provided(
+        &prepared.atoms,
+        record.link_build.runtime_source_sha256.as_deref(),
+        contract,
+    ) {
         report.effect_closure = LinkCheck::Inconsistent;
         return Ok((LinkOutcome::Rejected, Some("unprovided_effect".into())));
     }
@@ -133,6 +307,7 @@ fn evaluate(
     }
     report.module_verified = source == SourceRecheck::RecheckedWithinProfile;
     let artifact = recheck_artifact_loaded(bundle, llvm?, loaded, family)?;
+    let mut provided_undefined = None;
     if let Some(stage) = &artifact.stage {
         let object = read_regular(
             &stage.path().join(BundleFile::Object.file_name()),
@@ -145,14 +320,60 @@ fn evaluate(
             ));
         };
         // Check the reproduced object's boundary, not only the source claims.
-        if !surface.undefined.is_empty() {
+        let provided_symbols: HashSet<_> = contract
+            .into_iter()
+            .flat_map(|contract| {
+                contract
+                    .provided_symbols
+                    .iter()
+                    .chain(
+                        contract
+                            .provided_effects
+                            .iter()
+                            .filter(|provider| {
+                                provider.provider_kind == ProviderKind::Host
+                                    || record.link_build.runtime_source_sha256.is_some()
+                            })
+                            .flat_map(|provider| &provider.symbols),
+                    )
+                    .map(String::as_str)
+            })
+            .collect();
+        if surface
+            .undefined
+            .iter()
+            .any(|symbol| !provided_symbols.contains(symbol.as_str()))
+        {
             report.effect_closure = LinkCheck::Inconsistent;
             return Ok((LinkOutcome::Rejected, Some("unprovided_effect".into())));
         }
         report.effect_closure = LinkCheck::Checked;
+        if contract.is_some() {
+            provided_undefined = Some(surface.undefined);
+        }
+        if let Some(policy) = contract.and_then(|contract| contract.region_isolation.as_ref()) {
+            // Reproduced sections, symbols and relocations include storage and
+            // references introduced after source analysis; inspect them directly.
+            match region_isolated(&object, policy) {
+                Ok(true) => report.runtime_region_isolation = LinkCheck::Checked,
+                Ok(false) => {
+                    report.runtime_region_isolation = LinkCheck::Inconsistent;
+                    return Ok((
+                        LinkOutcome::Rejected,
+                        Some("region_isolation_violation".into()),
+                    ));
+                }
+                Err(_) => {
+                    return Ok((
+                        LinkOutcome::Inconclusive,
+                        Some("cannot inspect reproduced object regions".into()),
+                    ));
+                }
+            }
+        }
     }
     // Object-only acceptance is insufficient for a linked claim.
-    match recheck_object_artifacts(artifact, false)? {
+    match recheck_object_artifacts(artifact, false, provided_undefined.as_ref())? {
         ObjectRecheckPipeline::Different(reason) => {
             Ok((LinkOutcome::Rejected, Some(reason.into())))
         }
@@ -166,5 +387,145 @@ fn evaluate(
             }
             Err(error) => Ok((LinkOutcome::Rejected, Some(error.0.into()))),
         },
+    }
+}
+
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+mod tests {
+    use super::*;
+    use mumei_core::{native_bundle::link_closure::PROVIDER_CONTRACT_SCHEMA, parser::parse_atom};
+    use serde_json::json;
+    use std::{fs, process::Command};
+
+    #[test]
+    fn source_requirements_cover_effect_state_keys_resources_and_the_runtime_pin() {
+        let digest = "a".repeat(64);
+        let contract: LinkProviderContract = serde_json::from_value(json!({
+            "schema_version": PROVIDER_CONTRACT_SCHEMA,
+            "provided_effects": [
+                {"effect": "Before", "provider_kind": "host", "symbols": ["host_before"]},
+                {"effect": "After", "provider_kind": "embedded_runtime", "symbols": []},
+            ],
+            "provided_resources": ["Handle"],
+            "runtime_source_sha256": digest,
+        }))
+        .unwrap();
+        contract.validate().unwrap();
+        let mut atoms = [parse_atom("atom main() -> i64 ensures: true; body: { 0 };")];
+        assert!(source_requirements_provided(&atoms, None, None));
+        assert!(source_requirements_provided(&atoms, None, Some(&contract)));
+        atoms[0].effect_pre.insert("Before".into(), "Idle".into());
+        atoms[0].effect_post.insert("After".into(), "Done".into());
+        atoms[0].resources.push("Handle".into());
+        assert!(source_requirements_provided(
+            &atoms,
+            Some(&digest),
+            Some(&contract)
+        ));
+        assert!(!source_requirements_provided(&atoms, Some(&digest), None));
+        assert!(!source_requirements_provided(&atoms, None, Some(&contract)));
+        assert!(!source_requirements_provided(
+            &atoms,
+            Some(&"b".repeat(64)),
+            Some(&contract)
+        ));
+        atoms[0].resources.push("Missing".into());
+        assert!(!source_requirements_provided(
+            &atoms,
+            Some(&digest),
+            Some(&contract)
+        ));
+        atoms[0].resources.pop();
+        atoms[0].effect_pre.insert("Missing".into(), "Idle".into());
+        assert!(!source_requirements_provided(
+            &atoms,
+            Some(&digest),
+            Some(&contract)
+        ));
+        atoms[0].effect_pre.remove("Missing");
+        atoms[0].effect_post.insert("Missing".into(), "Done".into());
+        assert!(!source_requirements_provided(
+            &atoms,
+            Some(&digest),
+            Some(&contract)
+        ));
+    }
+
+    fn assembled(source: &str) -> Vec<u8> {
+        let dir = tempfile::tempdir().unwrap();
+        let asm = dir.path().join("regions.s");
+        let obj = dir.path().join("regions.o");
+        fs::write(&asm, format!("{source}\n")).unwrap();
+        let status = Command::new("cc")
+            .arg("-c")
+            .arg(asm)
+            .arg("-o")
+            .arg(&obj)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        fs::read(obj).unwrap()
+    }
+
+    #[test]
+    fn region_isolation_rechecks_section_symbol_and_text_relocation_names() {
+        let obj = assembled(
+            ".text\n.globl module_fun\n.type module_fun,@function\nmodule_fun:\ncall runtime_fun\nret\n.section .reserved,\"a\"\n.byte 0",
+        );
+        assert!(region_isolated(&obj, &RegionIsolationPolicy::default()).unwrap());
+        for policy in [
+            RegionIsolationPolicy {
+                runtime_owned_sections: vec![".reserved".into()],
+                ..Default::default()
+            },
+            RegionIsolationPolicy {
+                runtime_owned_symbols: vec!["module_fun".into()],
+                ..Default::default()
+            },
+            RegionIsolationPolicy {
+                runtime_owned_symbols: vec!["runtime_fun".into()],
+                ..Default::default()
+            },
+            RegionIsolationPolicy {
+                forbidden_symbol_prefixes: vec!["module_".into()],
+                ..Default::default()
+            },
+            RegionIsolationPolicy {
+                forbidden_symbol_prefixes: vec!["runtime_".into()],
+                ..Default::default()
+            },
+        ] {
+            assert!(!region_isolated(&obj, &policy).unwrap(), "{policy:?}");
+        }
+        let no_text_relocation = assembled(".data\n.quad runtime_fun");
+        let policy = RegionIsolationPolicy {
+            forbidden_symbol_prefixes: vec!["runtime_".into()],
+            allow_module_writable_data: true,
+            ..Default::default()
+        };
+        assert!(region_isolated(&no_text_relocation, &policy).unwrap());
+        assert!(region_isolated(b"not an object", &policy).is_err());
+    }
+
+    #[test]
+    fn region_isolation_checks_data_and_bss_even_for_zero_sized_data_symbols() {
+        for source in [
+            ".data\n.byte 1",
+            ".bss\n.space 1",
+            ".section .tdata,\"awT\",@progbits\n.byte 1",
+            ".section .tbss,\"awT\",@nobits\n.space 1",
+            ".comm storage,8,8",
+            ".data\n.globl storage\n.type storage,@object\nstorage:",
+        ] {
+            let obj = assembled(source);
+            assert!(!region_isolated(&obj, &RegionIsolationPolicy::default()).unwrap());
+            let allow_data = RegionIsolationPolicy {
+                allow_module_writable_data: true,
+                ..Default::default()
+            };
+            assert!(region_isolated(&obj, &allow_data).unwrap());
+        }
+        let rodata = assembled(".section .rodata\n.byte 1");
+        assert!(region_isolated(&rodata, &RegionIsolationPolicy::default()).unwrap());
     }
 }
