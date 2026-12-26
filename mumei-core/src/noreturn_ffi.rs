@@ -58,13 +58,6 @@ struct Body<'a> {
 }
 
 impl Body<'_> {
-    fn shadows_call(&self, name: &str) -> bool {
-        let base = name.split(['.', ':']).next().unwrap_or(name);
-        self.binders.contains(base)
-            || self.atom.params.iter().any(|param| param.name == base)
-            || self.stmt.binds_name(base)
-    }
-
     fn covers_match(&self, target: &Expr, arms: &[MatchArm], env: &ModuleEnv) -> bool {
         let unguarded = || arms.iter().filter(|arm| arm.guard.is_none());
         if unguarded().any(|arm| irrefutable(&arm.pattern)) {
@@ -100,6 +93,43 @@ impl Body<'_> {
                             && fields.iter().all(irrefutable))
                 })
             })
+    }
+}
+
+#[derive(Clone)]
+enum Evaluated<'a> {
+    Stmt(&'a Stmt),
+    Expr(&'a Expr),
+}
+
+#[derive(Clone)]
+struct Scope<'a> {
+    bindings: BTreeSet<&'a str>,
+    evaluated: Vec<Evaluated<'a>>,
+}
+
+impl<'a> Scope<'a> {
+    fn shadows_call(&self, name: &str) -> bool {
+        let base = name.split(['.', ':']).next().unwrap_or(name);
+        self.bindings.contains(base)
+            || self.evaluated.iter().any(|prior| match prior {
+                Evaluated::Stmt(stmt) => stmt.binds_name(base),
+                Evaluated::Expr(expr) => expr.binds_name(base),
+            })
+    }
+
+    fn bind_pattern(&mut self, pattern: &'a Pattern) {
+        match pattern {
+            Pattern::Variable(name) => {
+                self.bindings.insert(name);
+            }
+            Pattern::Variant { fields, .. } => {
+                for field in fields {
+                    self.bind_pattern(field);
+                }
+            }
+            Pattern::Wildcard | Pattern::Literal(_) => {}
+        }
     }
 }
 
@@ -180,43 +210,93 @@ impl<'a> Analysis<'a> {
             stmt,
             binders,
         };
-        self.stmt(&body.stmt, &body, depth)
+        let mut scope = Scope {
+            bindings: atom
+                .params
+                .iter()
+                .map(|param| param.name.as_str())
+                .collect(),
+            evaluated: Vec::new(),
+        };
+        self.stmt(&body.stmt, &body, depth, &mut scope)
     }
 
-    fn stmt(&mut self, stmt: &Stmt, body: &Body<'_>, depth: usize) -> NoReturn {
+    fn stmt<'s>(
+        &mut self,
+        stmt: &'s Stmt,
+        body: &Body<'_>,
+        depth: usize,
+        scope: &mut Scope<'s>,
+    ) -> NoReturn {
         match stmt {
-            Stmt::Block(stmts, _) => stmts.iter().find_map(|stmt| self.stmt(stmt, body, depth)),
-            Stmt::Let { value, .. } | Stmt::Assign { value, .. } => self.expr(value, body, depth),
-            Stmt::Expr(expr, _) => self.expr(expr, body, depth),
+            Stmt::Block(stmts, _) => {
+                let mut block_scope = scope.clone();
+                let result = stmts
+                    .iter()
+                    .find_map(|stmt| self.stmt(stmt, body, depth, &mut block_scope));
+                scope.evaluated.push(Evaluated::Stmt(stmt));
+                result
+            }
+            Stmt::Let { var, value, .. } | Stmt::Assign { var, value, .. } => {
+                let result = self.expr(value, body, depth, scope);
+                scope.bindings.insert(var);
+                result
+            }
+            Stmt::Expr(expr, _) => self.expr(expr, body, depth, scope),
             Stmt::ArrayStore { index, value, .. } => self
-                .expr(value, body, depth)
-                .or_else(|| self.expr(index, body, depth)),
+                .expr(value, body, depth, scope)
+                .or_else(|| self.expr(index, body, depth, scope)),
             Stmt::While { .. }
             | Stmt::Acquire { .. }
             | Stmt::Task { .. }
             | Stmt::TaskGroup { .. }
-            | Stmt::Cancel { .. } => None,
+            | Stmt::Cancel { .. } => {
+                scope.evaluated.push(Evaluated::Stmt(stmt));
+                None
+            }
         }
     }
 
-    fn expr(&mut self, expr: &Expr, body: &Body<'_>, depth: usize) -> NoReturn {
+    fn expr<'s>(
+        &mut self,
+        expr: &'s Expr,
+        body: &Body<'_>,
+        depth: usize,
+        scope: &mut Scope<'s>,
+    ) -> NoReturn {
+        let checkpoint = scope.evaluated.len();
+        let result = self.expr_inner(expr, body, depth, scope);
+        scope.evaluated.truncate(checkpoint);
+        // The backend can retain lambda bindings from a block or branch.
+        // Treat writes in an already visited expression as possible shadows.
+        scope.evaluated.push(Evaluated::Expr(expr));
+        result
+    }
+
+    fn expr_inner<'s>(
+        &mut self,
+        expr: &'s Expr,
+        body: &Body<'_>,
+        depth: usize,
+        scope: &mut Scope<'s>,
+    ) -> NoReturn {
         match expr {
             Expr::Paren(inner)
             | Expr::ArrayAccess(_, inner)
             | Expr::FieldAccess(inner, _)
             | Expr::Await { expr: inner }
-            | Expr::ChanRecv { channel: inner } => self.expr(inner, body, depth),
-            Expr::Block(stmt) => self.stmt(stmt, body, depth),
+            | Expr::ChanRecv { channel: inner } => self.expr(inner, body, depth, scope),
+            Expr::Block(stmt) => self.stmt(stmt, body, depth, &mut scope.clone()),
             Expr::IfThenElse {
                 cond,
                 then_branch,
                 else_branch,
-            } => self.expr(cond, body, depth).or_else(|| {
-                let mut names = self.stmt(then_branch, body, depth)?;
-                names.extend(self.stmt(else_branch, body, depth)?);
+            } => self.expr(cond, body, depth, scope).or_else(|| {
+                let mut names = self.stmt(then_branch, body, depth, &mut scope.clone())?;
+                names.extend(self.stmt(else_branch, body, depth, &mut scope.clone())?);
                 Some(names)
             }),
-            Expr::Match { target, arms } => self.expr(target, body, depth).or_else(|| {
+            Expr::Match { target, arms } => self.expr(target, body, depth, scope).or_else(|| {
                 // The verifier has not checked exhaustiveness yet, and LLVM
                 // can fall through to a value when no arm matches.
                 if !body.covers_match(target, arms, self.env) {
@@ -224,15 +304,20 @@ impl<'a> Analysis<'a> {
                 }
                 let mut names = BTreeSet::new();
                 for arm in arms {
-                    names.extend(self.stmt(&arm.body, body, depth)?);
+                    let mut arm_scope = scope.clone();
+                    arm_scope.bind_pattern(&arm.pattern);
+                    if let Some(guard) = &arm.guard {
+                        arm_scope.evaluated.push(Evaluated::Expr(guard));
+                    }
+                    names.extend(self.stmt(&arm.body, body, depth, &mut arm_scope)?);
                 }
                 Some(names)
             }),
-            Expr::BinaryOp(left, op, right) => self.expr(left, body, depth).or_else(|| {
+            Expr::BinaryOp(left, op, right) => self.expr(left, body, depth, scope).or_else(|| {
                 if matches!(op, Op::And | Op::Or | Op::Implies) {
                     None
                 } else {
-                    self.expr(right, body, depth)
+                    self.expr(right, body, depth, scope)
                 }
             }),
             Expr::Call(name, args) => {
@@ -246,7 +331,9 @@ impl<'a> Analysis<'a> {
                     {
                         return None;
                     }
-                    return args.iter().find_map(|arg| self.expr(arg, body, depth));
+                    return args
+                        .iter()
+                        .find_map(|arg| self.expr(arg, body, depth, scope));
                 }
                 let callee = self.atom(name);
                 let ffi = if callee.is_none_or(|atom| atom.body_expr.trim().is_empty()) {
@@ -256,27 +343,28 @@ impl<'a> Analysis<'a> {
                 };
                 if (callee.is_none() && ffi.is_none())
                     || callee.is_some_and(|atom| atom.params.len() != args.len())
-                    || body.shadows_call(name)
+                    || scope.shadows_call(name)
                 {
                     return None;
                 }
                 args.iter()
-                    .find_map(|arg| self.expr(arg, body, depth))
+                    .find_map(|arg| self.expr(arg, body, depth, scope))
                     .or_else(|| ffi.map(|name| BTreeSet::from([name])))
                     .or_else(|| self.helper(callee?, depth + 1))
             }
-            Expr::ArrayLit(args) | Expr::Perform { args, .. } => {
-                args.iter().find_map(|arg| self.expr(arg, body, depth))
-            }
+            Expr::ArrayLit(args) | Expr::Perform { args, .. } => args
+                .iter()
+                .find_map(|arg| self.expr(arg, body, depth, scope)),
             Expr::StructInit { fields, .. } => fields
                 .iter()
-                .find_map(|(_, value)| self.expr(value, body, depth)),
+                .find_map(|(_, value)| self.expr(value, body, depth, scope)),
             Expr::ChanSend { channel, value } => self
-                .expr(channel, body, depth)
-                .or_else(|| self.expr(value, body, depth)),
-            Expr::CallRef { callee, args } => self
-                .expr(callee, body, depth)
-                .or_else(|| args.iter().find_map(|arg| self.expr(arg, body, depth))),
+                .expr(channel, body, depth, scope)
+                .or_else(|| self.expr(value, body, depth, scope)),
+            Expr::CallRef { callee, args } => self.expr(callee, body, depth, scope).or_else(|| {
+                args.iter()
+                    .find_map(|arg| self.expr(arg, body, depth, scope))
+            }),
             Expr::Lambda { .. }
             | Expr::Async { .. }
             | Expr::AtomRef { .. }
@@ -478,6 +566,37 @@ mod tests {
             assert_eq!(
                 unconditional_noreturn_ffi_call(&atom, &env).as_deref(),
                 Some(expected),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn calls_only_consider_in_scope_or_preceding_bindings() {
+        let mut env = ModuleEnv::new();
+        register_extern(&mut env, "abort");
+        register_extern(&mut env, "exit");
+        env.register_atom(&with_body("stop", "{ abort(); x }"));
+
+        for (source, expected) in [
+            ("{ abort(); let abort = 1; abort }", Some("abort")),
+            ("{ let abort = { abort(); x }; abort }", Some("abort")),
+            ("{ let abort = 1; abort(); 1 }", None),
+            ("match x { abort => { abort(); x } }", None),
+            (
+                "match x { 0 => { let abort = 1; exit(); x }, _ => { abort(); x } }",
+                Some("abort or exit"),
+            ),
+            (
+                "{ if x > 0 { let stop = |y: i64| y; x } else { x }; stop(x) }",
+                None,
+            ),
+        ] {
+            let atom = with_body("root", source);
+            assert!(parse_body_expr_checked(&atom.body_expr).is_ok(), "{source}");
+            assert_eq!(
+                unconditional_noreturn_ffi_call(&atom, &env).as_deref(),
+                expected,
                 "{source}"
             );
         }
