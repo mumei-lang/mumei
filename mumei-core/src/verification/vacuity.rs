@@ -416,6 +416,7 @@ atom reflexive_param(x: i64) -> i64
             assert_eq!(err.atom_name, name);
             assert!(!err.vacuous_mutations.is_empty());
             assert!(err.reason.contains("surviving mutants"));
+            assert!(err.reason.contains("killed 0"));
         }
     }
 
@@ -459,6 +460,9 @@ atom inc(x: i64) -> i64
         assert_eq!(one.killed_mutations, 1);
         assert_eq!(one.survived_mutations, 0);
         assert_eq!(one.mutation_results.len(), 1);
+        assert!(one.mutation_results[0]
+            .location
+            .starts_with("mir_body_inc:"));
         assert!(!one.mutation_results[0].verification_passed);
     }
 
@@ -497,6 +501,9 @@ atom sign_bit(x: i64) -> i64
         assert!(!strong.is_vacuous);
         assert!(strong.killed_mutations > 0);
         assert_eq!(strong.survived_mutations, 0);
+        assert!(strong.mutation_results.iter().any(|r| {
+            matches!(r.operator, MutationOperator::ConditionFlip(_)) && !r.verification_passed
+        }));
 
         let weak_err = run_vacuity_on_source(
             r#"
