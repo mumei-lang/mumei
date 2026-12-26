@@ -107,6 +107,14 @@ fn irrefutable(pattern: &Pattern) -> bool {
     matches!(pattern, Pattern::Wildcard | Pattern::Variable(_))
 }
 
+fn is_array_literal(expr: &Expr) -> bool {
+    match expr {
+        Expr::ArrayLit(_) => true,
+        Expr::Paren(inner) => is_array_literal(inner),
+        _ => false,
+    }
+}
+
 struct Analysis<'a> {
     env: &'a ModuleEnv,
     visiting: HashSet<&'a str>,
@@ -231,7 +239,14 @@ impl<'a> Analysis<'a> {
                 if unconditionally_primitive_call(name)
                     || matches!(name.as_str(), "alloc_raw" | "dealloc_raw")
                 {
-                    return None;
+                    // Quantifier operands are not runtime evaluations, and
+                    // LLVM obtains a literal array's length without its elements.
+                    if matches!(name.as_str(), "forall" | "exists")
+                        || (name == "len" && args.first().is_some_and(is_array_literal))
+                    {
+                        return None;
+                    }
+                    return args.iter().find_map(|arg| self.expr(arg, body, depth));
                 }
                 let callee = self.atom(name);
                 let ffi = if callee.is_none_or(|atom| atom.body_expr.trim().is_empty()) {
@@ -411,6 +426,27 @@ mod tests {
         ] {
             let atom = with_body("root", source);
             assert!(parse_atom_body_checked(&atom).is_ok(), "{source}");
+            assert_eq!(
+                unconditional_noreturn_ffi_call(&atom, &env).as_deref(),
+                expected,
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn primitive_calls_only_analyze_eager_arguments() {
+        let mut env = ModuleEnv::new();
+        register_extern(&mut env, "abort");
+        for (source, expected) in [
+            ("{ sqrt({ abort(); 1.0 }); x }", Some("abort")),
+            ("{ alloc_raw({ abort(); x }); x }", Some("abort")),
+            ("{ sqrt(1.0); x }", None),
+            ("len(([{ abort(); x }]))", None),
+            ("{ forall(i, 0, 0, { abort(); true }); x }", None),
+        ] {
+            let atom = with_body("root", source);
+            assert!(parse_body_expr_checked(&atom.body_expr).is_ok(), "{source}");
             assert_eq!(
                 unconditional_noreturn_ffi_call(&atom, &env).as_deref(),
                 expected,
