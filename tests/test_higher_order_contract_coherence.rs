@@ -305,6 +305,68 @@ fn local_lambda_calls_do_not_report_transfers_to_the_shadowed_atom() {
 }
 
 #[test]
+fn out_of_scope_lambdas_do_not_bypass_contracted_atom_calls() {
+    assert_tracked_transfer(
+        "{ { let apply = |f: i64, n: i64| n; x }; apply(0, x) }",
+        &[UNRESOLVED],
+    );
+    assert_tracked_transfer(
+        "{ let apply = |f: i64, n: i64| n; match x { apply => apply(0, x) } }",
+        &[UNRESOLVED],
+    );
+    assert_tracked_transfer(
+        "{ let apply = |f: i64, n: i64| n; match x { _ => { apply = atom_ref(publish); x } }; apply(0, x) }",
+        &[UNRESOLVED],
+    );
+}
+
+#[test]
+fn aggregate_binders_shadow_callback_aliases() {
+    assert_tracked_transfer(
+        "{ let f = atom_ref(publish); sum(f, 0, 1, apply(f, x)) }",
+        &[UNRESOLVED],
+    );
+}
+
+#[test]
+fn loop_condition_assignments_do_not_escape_the_condition() {
+    assert_tracked_transfer(
+        "{ let f = atom_ref(publish); let i = 0; while ({ f = atom_ref(publish); i < x }) invariant: i >= 0 decreases: x - i { i = i + 1; }; apply(f, x) }",
+        &[UNRESOLVED],
+    );
+}
+
+#[test]
+fn aliased_recursive_atom_refs_check_termination() {
+    let verified = run(
+        "verify",
+        "atom recur(n: i64) -> i64 ensures: result == 0;
+         body: { let f = atom_ref(recur); call(f, n) };",
+    );
+    assert!(!verified.status.success(), "{}", text(&verified));
+    assert!(
+        text(&verified).contains("members are missing `decreases`"),
+        "{}",
+        text(&verified)
+    );
+
+    for (arg, terminates) in [("n - 1", true), ("n", false)] {
+        let source = format!(
+            "atom recur(n: i64) -> i64
+                 requires: n >= 0;
+                 ensures: result == 0;
+                 decreases: n;
+                 body: if n == 0 {{ 0 }} else {{ let f = atom_ref(recur); call(f, {arg}) }};"
+        );
+        let verified = run("verify", &source);
+        assert_eq!(verified.status.success(), terminates, "{}", text(&verified));
+        if !terminates {
+            assert!(text(&verified).contains("Termination measure violation"));
+        }
+    }
+}
+
+#[test]
 fn callback_transfers_respect_shadowing() {
     for (body, status) in [
         (

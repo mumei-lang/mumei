@@ -61,6 +61,8 @@ fn loop_expr_to_z3<'a>(
     env: &mut Env<'a>,
     solver: Option<&Solver<'a>>,
 ) -> MumeiResult<Dynamic<'a>> {
+    // Loop expressions and the body each start with the same conservative
+    // callback state; do not carry condition writes into the body or exit.
     let _callback_frame = vc.isolated_callback_frame();
     expr_to_z3(vc, expr, env, solver)
 }
@@ -2551,7 +2553,10 @@ pub(crate) fn stmt_to_z3<'a>(
                     )));
                 }
             }
-            let callback_target = vc.callback_bindings.borrow().eval_expr(value);
+            let callback_target = vc
+                .callback_bindings
+                .borrow()
+                .eval_expr(value, vc.module_env);
             let val = match value.as_ref() {
                 Expr::ArrayAccess(array, index) => {
                     super::expr::bind_struct_array_element(vc, var, array, index, env, solver_opt)?
@@ -2625,7 +2630,10 @@ pub(crate) fn stmt_to_z3<'a>(
                 return Ok(val);
             }
             reject_struct_projection_slot_collisions(vc, var, value, env)?;
-            let callback_target = vc.callback_bindings.borrow().eval_expr(value);
+            let callback_target = vc
+                .callback_bindings
+                .borrow()
+                .eval_expr(value, vc.module_env);
             let val = match value.as_ref() {
                 Expr::ArrayAccess(array, index) => {
                     super::expr::bind_struct_array_element(vc, var, array, index, env, solver_opt)?
@@ -2958,7 +2966,7 @@ pub(crate) fn stmt_to_z3<'a>(
         } => {
             vc.callback_bindings
                 .borrow_mut()
-                .invalidate_assigned_in_stmt(stmt);
+                .invalidate_assigned_in_stmt(stmt, vc.module_env);
             // Loop Invariant 検証ロジック
             if let Some(solver) = solver_opt {
                 let mut loop_shared_markers = std::collections::HashMap::new();

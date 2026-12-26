@@ -6231,7 +6231,7 @@ pub(crate) fn expr_to_z3<'a>(
             let target_z3 = expr_to_z3(vc, target, env, solver_opt)?;
             let callback_before = {
                 let mut bindings = vc.callback_bindings.borrow_mut();
-                bindings.invalidate_match_guard_writes(arms);
+                bindings.invalidate_match_guard_writes(arms, vc.module_env);
                 bindings.clone()
             };
 
@@ -7190,12 +7190,7 @@ fn call_expr_to_z3<'a>(
         // これにより ensures: forall(i, 0, result - 1, arr[i] <= arr[i+1])
         // のようなソート済み不変量を事後条件として記述・検証できる。
         "forall" | "exists" => bounded_quantifier_to_z3(vc, name, args, env),
-        "sum" | "count"
-            if !vc
-                .module_env
-                .get_atom(name)
-                .is_some_and(|callee| callee.params.len() == args.len()) =>
-        {
+        "sum" | "count" if !higher_order::has_direct_atom(vc.module_env, name, args.len()) => {
             sum_count_to_z3(vc, name, args, env)
         }
         "len" => {
@@ -7538,7 +7533,14 @@ fn sum_count_to_z3<'a>(
         .borrow_mut()
         .push((var_name.clone(), bound_var.clone().into()));
     let marks = obligation_marks(vc);
-    let body_res = expr_to_z3(vc, &args[3], &mut body_env, None);
+    let body_res = {
+        let _frame = vc.isolated_callback_frame();
+        vc.callback_bindings.borrow_mut().push_scope();
+        vc.callback_bindings
+            .borrow_mut()
+            .bind_let(&var_name, CallbackTarget::Unknown);
+        expr_to_z3(vc, &args[3], &mut body_env, None)
+    };
     vc.quantifier_binders.borrow_mut().pop();
     rebind_deferred_obligations(vc, marks, &range_cond);
 
@@ -8294,7 +8296,10 @@ fn call_ref_expr_to_z3<'a>(
     // `call(|a| …, …)` — inlines the lambda body the same way a
     // direct `f(…)` does. A lambda-bound variable shadows the
     // atom_ref/param-contract resolution below.
-    let target = vc.callback_bindings.borrow().eval_expr(callee);
+    let target = vc
+        .callback_bindings
+        .borrow()
+        .eval_expr(callee, vc.module_env);
     let lambda_callee = match callee {
         Expr::Variable(var) if !matches!(target, CallbackTarget::AtomRef(_)) => {
             vc.local_lambdas.borrow().get(var).cloned()
@@ -9156,10 +9161,6 @@ fn user_defined_call_to_z3<'a>(
     // (call-by-value, a `let p_i = arg_i in body` step). A
     // local binding shadows a same-named atom, matching how
     // `Expr::Variable` shadows env entries.
-    let local_lambda = vc.local_lambdas.borrow().get(name).cloned();
-    if let Some(lambda) = local_lambda {
-        return apply_local_lambda(vc, name, &lambda, args, env, solver_opt);
-    }
     // ユーザー定義関数呼び出し: 契約による検証（Compositional Verification）
     // 呼び出し先の requires を現在のコンテキストで証明し、
     // 成功すれば ensures を事実として追加する
@@ -9173,6 +9174,26 @@ fn user_defined_call_to_z3<'a>(
         .get_atom(name)
         .cloned()
         .or_else(|| vc.module_env.get_atom(&fqn_name).cloned());
+    let contracted_atom = resolved_callee.as_ref().is_some_and(|atom| {
+        atom.params.iter().any(|param| {
+            param.fn_contract_requires.is_some() || param.fn_contract_ensures.is_some()
+        })
+    });
+    let lexical_lambda = matches!(
+        vc.callback_bindings.borrow().lookup(name),
+        CallbackTarget::LocalLambda(_)
+    );
+    if !contracted_atom || lexical_lambda {
+        let local_lambda = vc.local_lambdas.borrow().get(name).cloned();
+        if let Some(lambda) = local_lambda {
+            return apply_local_lambda(vc, name, &lambda, args, env, solver_opt);
+        }
+        if contracted_atom {
+            return Err(MumeiError::verification(format!(
+                "Cannot resolve local lambda '{name}' shadowing a contracted atom"
+            )));
+        }
+    }
     if let Some(callee) = resolved_callee {
         if callee.params.len() != args.len() {
             return Err(MumeiError::verification(format!(

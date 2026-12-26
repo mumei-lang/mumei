@@ -80,7 +80,7 @@ impl CallbackEnv {
         self.scopes[slot].insert(name.to_owned(), target);
     }
 
-    fn lookup(&self, name: &str) -> CallbackTarget {
+    pub(crate) fn lookup(&self, name: &str) -> CallbackTarget {
         self.binding_scope(name)
             .map_or(CallbackTarget::Unknown, |slot| {
                 self.scopes[slot][name].clone()
@@ -109,29 +109,29 @@ impl CallbackEnv {
         merged
     }
 
-    pub(crate) fn eval_expr(&self, expr: &Expr) -> CallbackTarget {
+    pub(crate) fn eval_expr(&self, expr: &Expr, env: &ModuleEnv) -> CallbackTarget {
         match expr {
             Expr::AtomRef { name } => CallbackTarget::AtomRef(name.clone()),
             Expr::Lambda { .. } => CallbackTarget::local_lambda(),
             Expr::Variable(name) => self.lookup(name),
-            Expr::Paren(inner) => self.eval_expr(inner),
+            Expr::Paren(inner) => self.eval_expr(inner, env),
             Expr::Block(_) | Expr::IfThenElse { .. } | Expr::Match { .. } => {
-                self.clone().walk_expr(expr, &mut Ignore)
+                self.clone().walk_expr(expr, &mut Ignore(env))
             }
             _ => CallbackTarget::Unknown,
         }
     }
 
-    pub(crate) fn invalidate_assigned_in_stmt(&mut self, stmt: &Stmt) {
-        self.invalidate_writes(|bindings, writes| {
+    pub(crate) fn invalidate_assigned_in_stmt(&mut self, stmt: &Stmt, env: &ModuleEnv) {
+        self.invalidate_writes(env, |bindings, writes| {
             bindings.walk_stmt(stmt, writes);
         });
     }
 
-    pub(crate) fn invalidate_match_guard_writes(&mut self, arms: &[MatchArm]) {
+    pub(crate) fn invalidate_match_guard_writes(&mut self, arms: &[MatchArm], env: &ModuleEnv) {
         // A guard can run even when its arm does not win. Do not carry a
         // concrete target past a possible write on such a fall-through path.
-        self.invalidate_writes(|bindings, writes| {
+        self.invalidate_writes(env, |bindings, writes| {
             for arm in arms {
                 if let Some(guard) = &arm.guard {
                     let mut scope = bindings.clone();
@@ -143,8 +143,13 @@ impl CallbackEnv {
         });
     }
 
-    fn invalidate_writes(&mut self, walk: impl FnOnce(&mut Self, &mut Writes)) {
+    fn invalidate_writes(
+        &mut self,
+        env: &ModuleEnv,
+        walk: impl FnOnce(&mut Self, &mut Writes<'_>),
+    ) {
         let mut writes = Writes {
+            env,
             outer_depth: self.scopes.len(),
             names: HashSet::new(),
         };
@@ -190,7 +195,7 @@ impl CallbackEnv {
                 // The loop may run zero or many times; no single iteration defines its exit.
                 // A write-only walk need not rescan nested loops to compute their values.
                 if !visit.writes_only() {
-                    self.invalidate_assigned_in_stmt(stmt);
+                    self.invalidate_assigned_in_stmt(stmt, visit.module_env());
                 }
                 self.clone().walk_expr(cond, visit);
                 self.clone().walk_expr(invariant, visit);
@@ -214,7 +219,9 @@ impl CallbackEnv {
 
     fn walk_expr(&mut self, expr: &Expr, visit: &mut impl Visit) -> CallbackTarget {
         match expr {
-            Expr::AtomRef { .. } | Expr::Variable(_) => return self.eval_expr(expr),
+            Expr::AtomRef { .. } | Expr::Variable(_) => {
+                return self.eval_expr(expr, visit.module_env())
+            }
             Expr::Paren(inner) => return self.walk_expr(inner, visit),
             Expr::Block(stmt) => return self.walk_stmt(stmt, visit),
             Expr::IfThenElse {
@@ -232,7 +239,7 @@ impl CallbackEnv {
             Expr::Match { target, arms } => {
                 self.walk_expr(target, visit);
                 if !visit.writes_only() {
-                    self.invalidate_match_guard_writes(arms);
+                    self.invalidate_match_guard_writes(arms, visit.module_env());
                 }
                 let mut branches = Vec::with_capacity(arms.len());
                 let mut targets = Vec::with_capacity(arms.len());
@@ -251,16 +258,19 @@ impl CallbackEnv {
                 return joined_expression_target(&targets);
             }
             Expr::Call(name, args) => {
-                if let ("forall" | "exists", [Expr::Variable(var), start, end, cond]) =
-                    (name.as_str(), args.as_slice())
+                if matches!(name.as_str(), "forall" | "exists")
+                    || (matches!(name.as_str(), "sum" | "count")
+                        && !has_direct_atom(visit.module_env(), name, args.len()))
                 {
-                    self.walk_expr(start, visit);
-                    self.walk_expr(end, visit);
-                    let mut branch = self.clone();
-                    branch.push_scope();
-                    branch.bind_let(var, CallbackTarget::Unknown);
-                    branch.walk_expr(cond, visit);
-                    return CallbackTarget::Unknown;
+                    if let [Expr::Variable(var), start, end, body] = args.as_slice() {
+                        self.walk_expr(start, visit);
+                        self.walk_expr(end, visit);
+                        let mut branch = self.clone();
+                        branch.push_scope();
+                        branch.bind_let(var, CallbackTarget::Unknown);
+                        branch.walk_expr(body, visit);
+                        return CallbackTarget::Unknown;
+                    }
                 }
                 let is_local_lambda = matches!(self.lookup(name), CallbackTarget::LocalLambda(_));
                 for (index, arg) in args.iter().enumerate() {
@@ -272,6 +282,9 @@ impl CallbackEnv {
             }
             Expr::CallRef { callee, args } => {
                 let target = self.walk_expr(callee, visit);
+                if let CallbackTarget::AtomRef(name) = &target {
+                    visit.ref_call(name);
+                }
                 for (index, arg) in args.iter().enumerate() {
                     if let CallbackTarget::AtomRef(name) = &target {
                         visit.argument(name, index, arg, self);
@@ -357,22 +370,63 @@ fn joined_expression_target(targets: &[CallbackTarget]) -> CallbackTarget {
 }
 
 trait Visit {
+    fn module_env(&self) -> &ModuleEnv;
     fn argument(&mut self, _: &str, _: usize, _: &Expr, _: &CallbackEnv) {}
+    fn ref_call(&mut self, _: &str) {}
     fn write(&mut self, _: usize, _: &str) {}
     fn writes_only(&self) -> bool {
         false
     }
 }
 
-struct Ignore;
-impl Visit for Ignore {}
+pub(crate) fn ref_call_targets(env: &ModuleEnv, atom: &Atom, body: &Stmt) -> Vec<String> {
+    let mut calls = RefCalls(env, Vec::new());
+    CallbackEnv::for_atom(atom).walk_stmt(body, &mut calls);
+    calls.1
+}
 
-struct Writes {
+pub(crate) fn ref_call_targets_in_expr(env: &ModuleEnv, atom: &Atom, expr: &Expr) -> Vec<String> {
+    let mut calls = RefCalls(env, Vec::new());
+    CallbackEnv::for_atom(atom).walk_expr(expr, &mut calls);
+    calls.1
+}
+
+struct RefCalls<'a>(&'a ModuleEnv, Vec<String>);
+
+impl Visit for RefCalls<'_> {
+    fn module_env(&self) -> &ModuleEnv {
+        self.0
+    }
+
+    fn ref_call(&mut self, name: &str) {
+        if self.0.get_atom(name).is_some() {
+            self.1.push(name.to_owned());
+        }
+    }
+}
+
+pub(crate) fn has_direct_atom(env: &ModuleEnv, name: &str, arity: usize) -> bool {
+    env.get_atom(name)
+        .is_some_and(|atom| atom.params.len() == arity)
+}
+
+struct Ignore<'a>(&'a ModuleEnv);
+impl Visit for Ignore<'_> {
+    fn module_env(&self) -> &ModuleEnv {
+        self.0
+    }
+}
+
+struct Writes<'a> {
+    env: &'a ModuleEnv,
     outer_depth: usize,
     names: HashSet<(usize, String)>,
 }
 
-impl Visit for Writes {
+impl Visit for Writes<'_> {
+    fn module_env(&self) -> &ModuleEnv {
+        self.env
+    }
     fn write(&mut self, slot: usize, name: &str) {
         if slot < self.outer_depth {
             self.names.insert((slot, name.to_owned()));
@@ -712,7 +766,7 @@ pub(crate) fn transfer_with_bindings<'a>(
     bindings: &CallbackEnv,
 ) -> Option<(Transfer, Option<&'a Atom>)> {
     let expected = expected_contract(callee, index, callee.params.get(index)?, env)?;
-    let atom = match bindings.eval_expr(argument) {
+    let atom = match bindings.eval_expr(argument, env) {
         CallbackTarget::AtomRef(name) => env.get_atom(&name),
         CallbackTarget::LocalLambda(_) | CallbackTarget::Unknown => None,
     };
@@ -753,6 +807,10 @@ pub(crate) fn inspect(env: &ModuleEnv, atom: &Atom, body: &Stmt) -> Vec<Transfer
         rows: Vec<Transfer>,
     }
     impl Visit for Transfers<'_> {
+        fn module_env(&self) -> &ModuleEnv {
+            self.env
+        }
+
         fn argument(&mut self, name: &str, index: usize, arg: &Expr, bindings: &CallbackEnv) {
             let callee = self
                 .env
