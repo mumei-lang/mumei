@@ -1025,6 +1025,10 @@ fn reconstruction_loss_human_summary(name: &str, loss: &ReconstructionLoss) -> S
         .first()
         .map(|entry| (&entry.violated_property, &entry.counter_example))
         .unwrap_or((&loss.violated_property, &loss.counter_example));
+    let violated_property = violated_property
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
     let inputs = format_counterexample_inputs(counter_example);
     if inputs.is_empty() {
         format!("reconstruction loss for '{name}': violates `{violated_property}`")
