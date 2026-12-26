@@ -1,5 +1,11 @@
 ## Unreleased
 
+- **Derived profile conformance** (#2114): the Machine-TV independent-semantics
+  report now carries `profile_conformance` per function. Nondeterminism width
+  and premise evidence are derived from the reference relation each instruction
+  was checked against, and inclusion and narrow closure are judged per
+  instruction family (finite ALU, memory access, branch, call boundary) over
+  the instructions of that function. Verdicts and acceptance are unchanged.
 - **Wake debt accounting** (#2110): compiled programs can record channel and
   `task_group:any` wait events with `MUMEI_WAIT_TRACE`, and
   `wake_debt::reconcile_trace` accounts for each invocation. The model adds

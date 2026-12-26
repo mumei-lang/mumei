@@ -1968,13 +1968,14 @@ pub mod single_writable_loan;
 
 pub use independent_semantics::{
     apply_independent_semantics, double_check_independent_semantics, evaluate_profile_conformance,
-    independent_boundary_model, independent_entry_wrapper_model, ExactSemanticsProfile,
-    ExactStepClassification, ExactStepEvidence, ExactStepObservationView, IndependentBoundaryInput,
-    IndependentSemanticsCheckedInstruction, IndependentSemanticsFamily,
-    IndependentSemanticsMismatch, IndependentSemanticsMode, IndependentSemanticsReport,
-    IndependentSemanticsUncheckedInstruction, ProfileConformanceResult, ProfileDescriptor,
-    ProfileEvidenceLevel, ProfileMonotonicitySideConditions, ProfileNondetWidth,
-    ProfileTransferClaim, INDEPENDENT_SEMANTICS_MISMATCH, INDEPENDENT_SEMANTICS_UNCHECKED,
+    independent_boundary_model, independent_entry_wrapper_model, judge_observed_profile_extension,
+    observed_profile_families, ExactSemanticsProfile, ExactStepClassification, ExactStepEvidence,
+    ExactStepObservationView, IndependentBoundaryInput, IndependentSemanticsCheckedInstruction,
+    IndependentSemanticsFamily, IndependentSemanticsMismatch, IndependentSemanticsMode,
+    IndependentSemanticsReport, IndependentSemanticsUncheckedInstruction, ObservedProfileJudgment,
+    ProfileConformanceResult, ProfileDescriptor, ProfileEvidenceLevel, ProfileInstructionFamily,
+    ProfileMonotonicitySideConditions, ProfileNondetWidth, ProfileTransferClaim, StepRelation,
+    INDEPENDENT_SEMANTICS_MISMATCH, INDEPENDENT_SEMANTICS_UNCHECKED,
 };
 
 /// Read-only hook into `lift_inner` used by the independent-semantics
