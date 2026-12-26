@@ -234,6 +234,7 @@ round-1 anchor and bumped `VERIFIER_POLICY_VERSION` where a verdict changed.
 | --- | --- | --- | --- | --- | --- |
 | R3-1 | **Lane D automatic `.mm` generation arm** | `mumei-demo` | C13 | Opt-in `--llm-generate` runs `extract-spec --generate`: 10/12 variants emit `.mm`; direct `mumei verify` 9 proven / 1 inconclusive / 0 refuted. `proven` checks an LLM-authored reimplementation, not the original code; transplanting generated contracts onto handwritten projections was 0/4 (signature mismatch), real-bug detection stays 0/6; digest-pinned. | Landed: [mumei-demo#989](https://github.com/mumei-lang/mumei-demo/pull/989) |
 | R3-2 | **`expr_to_z3` stack frame** | `mumei` | S1 (verifier robustness) | Heavy arms moved to `#[inline(never)]` helpers: debug frame 281,608 → 63,624 B, nonlinear test minimum stack 2,013,760 → 662,592 B (debug); no verdict change, no policy bump. Public `mumei-core` verification APIs document that they run on the caller's stack (CLI uses a 256 MiB worker). | Landed: [#3213](https://github.com/mumei-lang/mumei/pull/3213) |
+| R3-3 | **Lane D signature-anchored generation** | `mumei-agent` + `mumei-demo` | C13 | `extract-spec --generate --target-signature` fails closed with `signature_mismatch` when the generated atom's signature differs. In-profile projections grew from 2 to 4 pairs (`go-binomial`, `cpython-calendar` added; `go-slices-clone` and `cpython-dedent` stay out-of-profile because aliasing/lifetime and variable-length string scanning are not expressible faithfully). With `--anchor-signature`: generation, signature match and transplantation 8/8; contracts discriminate (buggy refuted / fixed proven) for 2/8 origins (0/4 extracted from buggy source, 2/4 from fixed source), 2/4 cases; 4 `vacuous_or_weak`, 2 `overstrict`; handwritten contracts discriminate 4/4. Small sample, not a statistical claim; digest-pinned. | Landed: [mumei-agent#1787](https://github.com/mumei-lang/mumei-agent/pull/1787), [mumei-demo#992](https://github.com/mumei-lang/mumei-demo/pull/992) |
 
 **Contract-clause arithmetic (design decision, not scheduled)**: In the
 default `Int` mode, contract clauses use unbounded mathematical `Int`; the
@@ -246,10 +247,10 @@ covers body arithmetic only. The claim graph keeps
 which verification flags were used.
 
 **Next candidates (not yet scheduled)**:
-- Lane D signature-anchored generation — pass the original function's
-  signature to `--generate` so generated contracts can be transplanted onto
-  handwritten projections and measured for discriminative power (buggy
-  refuted / fixed proven).
+- Lane D contract weakness — contracts extracted from buggy source describe
+  the buggy behavior (0/4 discriminate), and half of all origins are
+  `vacuous_or_weak`; measure whether vacuity/mutation feedback during
+  `--generate` raises discrimination without using the fixed variant.
 
 Already covered elsewhere: state-machine analyses that exceed their state
 bound fail closed as inconclusive rather than exiting successfully;
