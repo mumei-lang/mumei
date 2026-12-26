@@ -36,10 +36,13 @@ def test_measurement_shape_determinism_and_edge_one_totals() -> None:
         for edge in report["edges"]
         if (edge["from"], edge["to"]) == ("source_atom", "hir")
     )
-    for status in ("checked", "assumed"):
-        measurement = edge_one["statuses"][status]["mumei_code"]
-        assert measurement["rs_files"] > 0
-        assert measurement["nonblank_lines"] > 0
+    checked = edge_one["statuses"]["checked"]["mumei_code"]
+    assert checked["rs_files"] > 0
+    assert checked["nonblank_lines"] > 0
+    assumed = edge_one["statuses"]["assumed"]["mumei_code"]
+    assert assumed["components"] == []
+    assert assumed["rs_files"] == 0
+    assert assumed["nonblank_lines"] == 0
 
     for edge in report["edges"]:
         assert set(edge["statuses"]) == STATUS_KEYS

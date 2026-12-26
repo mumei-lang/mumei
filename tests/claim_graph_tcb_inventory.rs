@@ -12,17 +12,20 @@ const STATUSES: [&str; 5] = [
     "inconsistent",
 ];
 
-// Edge 1 calls the source-HIR projection in refinement_claim_graph.rs,
-// whose status set has no Assumed variant. Edges 4–8 use
-// project_chain_coverage_cell in transformation_edge.rs, which also cannot
-// produce Assumed.
-const UNREACHABLE_STATUSES: [(&str, &str, &str); 6] = [
+// Edge 1 calls check_atom_with_name from refinement_claim_graph.rs, whose
+// status vocabulary in source_hir_correspondence.rs has no Assumed variant.
+// Edge 2 only selects Assumed or Unsupported in refinement_claim_graph.rs.
+// Edges 4–8 use project_chain_coverage_cell in transformation_edge.rs, which
+// cannot produce Assumed; edge 9's runtime projection cannot produce it either.
+const UNREACHABLE_STATUSES: [(&str, &str, &str); 8] = [
     ("source_atom", "hir", "assumed"),
+    ("hir", "solver_obligation", "checked"),
     ("hir", "mir", "assumed"),
     ("source_atom", "llvm_ir", "assumed"),
     ("llvm_ir", "object_code", "assumed"),
     ("source_atom", "machine_code", "assumed"),
     ("machine_code", "instruction_observables", "assumed"),
+    ("object_code", "runtime_observation", "assumed"),
 ];
 
 fn root() -> &'static Path {
