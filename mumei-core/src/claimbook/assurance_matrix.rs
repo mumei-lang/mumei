@@ -143,6 +143,13 @@ fn source_obligation(book: &ClaimBook, claim: &Claim) -> Row {
             State::Inconsistent,
             "certificate records an unsatisfiable specification",
         )
+    } else if evidence.is_some_and(|evidence| {
+        matches!(
+            evidence.solver_result.as_deref(),
+            Some(status::Z3_UNKNOWN | status::Z3_TIMEOUT | status::Z3_RESOURCE_LIMIT)
+        )
+    }) {
+        (State::Unknown, "inconclusive solver result")
     } else if !matches!(dep, "fresh" | "not_applicable") || !claim.effective_grade_complete {
         (State::Unchecked, "dependency closure is incomplete")
     } else if let Some(evidence) = evidence {
@@ -152,8 +159,6 @@ fn source_obligation(book: &ClaimBook, claim: &Claim) -> Row {
             {
                 (State::DeductivelyEstablished, "current recorded solver discharge for the source contract only; not independent revalidation")
             }
-            (_, Some(status::Z3_UNKNOWN | status::Z3_TIMEOUT | status::Z3_RESOURCE_LIMIT)) =>
-                (State::Unknown, "inconclusive solver result"),
             (_, Some(status::Z3_SAT)) =>
                 (State::Inconsistent, "recorded solver model conflicts with an obligation; not a runtime reproduction"),
             _ => (State::Unchecked, "no supported, profile-bound discharge projected"),
@@ -264,12 +269,15 @@ pub fn project(book: &ClaimBook) -> AssuranceMatrix {
         rows.push(boundary);
         rows.push(match claim.observation.as_ref() {
             Some(observation) => {
-                let mut row = Row::new(
-                    &claim.atom,
-                    "runtime_observation",
-                    State::Observational,
-                    "tested samples only; no executable correspondence established",
-                );
+                let (state, detail) = if observation.status == "not_observed" {
+                    (State::Unchecked, "no runtime samples linked")
+                } else {
+                    (
+                        State::Observational,
+                        "tested samples only; no executable correspondence established",
+                    )
+                };
+                let mut row = Row::new(&claim.atom, "runtime_observation", state, detail);
                 row.observation = Some(observation.clone());
                 row
             }

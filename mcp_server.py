@@ -2833,6 +2833,28 @@ def get_proof_certificate(module_path: str) -> str:
     )
 
 
+def _has_complete_assurance_matrix(matrix: object) -> bool:
+    if not isinstance(matrix, dict) or matrix.get("schema") != "mumei.assurance-matrix/v1":
+        return False
+    rows, counts = matrix.get("rows"), matrix.get("by_state")
+    if (
+        not isinstance(matrix.get("trusted_base"), dict)
+        or not isinstance(rows, list)
+        or not isinstance(counts, dict)
+        or not {"unknown", "stale", "unsupported", "unchecked"} <= counts.keys()
+        or any(type(count) is not int or count < 0 for count in counts.values())
+    ):
+        return False
+    actual = dict.fromkeys(counts, 0)
+    for row in rows:
+        if not isinstance(row, dict) or not all(
+            isinstance(row.get(key), str) for key in ("subject", "claim", "state", "detail")
+        ) or row["state"] not in actual:
+            return False
+        actual[row["state"]] += 1
+    return counts == actual
+
+
 @mcp.tool()
 def get_assurance_matrix(module_path: str) -> str:
     """Project the current Claim Book assurance matrix for a repo-relative .mm file."""
@@ -2858,8 +2880,8 @@ def get_assurance_matrix(module_path: str) -> str:
                 return json.dumps({"error": "Claim Book projection failed"})
             report = json.loads((Path(directory) / "claimbook.json").read_text(encoding="utf-8"))
         matrix = report.get("assurance_matrix") if isinstance(report, dict) else None
-        if not isinstance(matrix, dict) or matrix.get("schema") != "mumei.assurance-matrix/v1":
-            return json.dumps({"error": "CLI did not return a supported assurance matrix"})
+        if not _has_complete_assurance_matrix(matrix):
+            return json.dumps({"error": "CLI did not return a complete, supported assurance matrix"})
         return json.dumps({"assurance_matrix": matrix}, ensure_ascii=False)
     except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired):
         return json.dumps({"error": "Could not read the source or generate its assurance matrix"})

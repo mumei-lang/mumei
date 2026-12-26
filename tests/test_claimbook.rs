@@ -158,7 +158,8 @@ fn assurance_matrix_reports_current_stale_unknown_and_missing_evidence() {
 
     std::fs::write(
         &source,
-        "atom limited(x: i64) -> i64 ensures: result == x + 1; body: x + 1;",
+        "atom increment(x: i64) -> i64 ensures: result == x + 1; body: x + 1;
+         atom limited(x: i64) -> i64 ensures: result == x + 1; body: increment(x);",
     )
     .unwrap();
     let output = run_in(
@@ -177,6 +178,30 @@ fn assurance_matrix_reports_current_stale_unknown_and_missing_evidence() {
         matrix_row(&matrix, "limited", proof_row)["state"],
         "unknown"
     );
+    assert_eq!(
+        matrix_row(&matrix, "increment", proof_row)["state"],
+        "unknown"
+    );
+}
+
+#[test]
+fn assurance_matrix_only_reports_linked_samples_as_observational() {
+    let dir = fresh_dir("matrix_observations");
+    let source = copy_fixture(&dir, "claimbook_atoms.mm", "main.mm");
+    write_harvest(&dir, "harvest.json", "verified_value", 3);
+    let output = claims(
+        &dir,
+        &source,
+        &["--observations", "harvest.json", "--out-dir", "report"],
+    );
+    assert!(output.status.success(), "{output:?}");
+    let matrix = &json_report(&dir.join("report/claimbook.json"))["assurance_matrix"];
+    let observed = matrix_row(matrix, "verified_value", "runtime_observation");
+    assert_eq!(observed["state"], "observational");
+    assert_eq!(observed["observation"]["supporting"], 1);
+    let missing = matrix_row(matrix, "failing_value", "runtime_observation");
+    assert_eq!(missing["state"], "unchecked");
+    assert_eq!(missing["observation"]["status"], "not_observed");
 }
 
 fn dual_checker_pin(path: &Path) -> String {

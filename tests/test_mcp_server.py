@@ -894,8 +894,12 @@ def test_assurance_matrix_returns_cli_projection_verbatim(tmp_path, monkeypatch)
     (tmp_path / "example.mm").touch()
     matrix = {
         "schema": "mumei.assurance-matrix/v1",
-        "rows": [{"state": state} for state in ("unknown", "stale", "unsupported", "unchecked")],
+        "rows": [
+            {"subject": "atom", "claim": state, "state": state, "detail": "fixture"}
+            for state in ("unknown", "stale", "unsupported", "unchecked")
+        ],
         "by_state": {state: 1 for state in ("unknown", "stale", "unsupported", "unchecked")},
+        "trusted_base": {},
     }
 
     def claims(args, **kwargs):
@@ -910,6 +914,40 @@ def test_assurance_matrix_returns_cli_projection_verbatim(tmp_path, monkeypatch)
 
     matrix["schema"] = "future/v2"
     assert "error" in json.loads(mcp_server.get_assurance_matrix("example.mm"))
+    matrix["schema"] = "mumei.assurance-matrix/v1"
+    matrix["by_state"]["unknown"] = 0
+    assert "error" in json.loads(mcp_server.get_assurance_matrix("example.mm"))
+    del matrix["by_state"]["stale"]
+    assert "error" in json.loads(mcp_server.get_assurance_matrix("example.mm"))
+
+
+def test_assurance_matrix_does_not_echo_cli_error_or_external_path(tmp_path, monkeypatch) -> None:
+    import mcp_server
+
+    root = tmp_path / "checkout"
+    root.mkdir()
+    (root / "example.mm").touch()
+    external = tmp_path / "external.mm"
+    external.touch()
+    (root / "link.mm").symlink_to(external)
+    monkeypatch.setattr(mcp_server, "REPO_ROOT", root)
+    monkeypatch.setattr(mcp_server, "_resolve_mumei_invocation", lambda: ["mumei"])
+    calls = []
+
+    def failure(args, **kwargs):
+        calls.append(args)
+        return subprocess.CompletedProcess(
+            args, 1, stdout=b"fake-secret-sentinel", stderr=b"fake-secret-sentinel"
+        )
+
+    monkeypatch.setattr(mcp_server.subprocess, "run", failure)
+    assert "error" in json.loads(mcp_server.get_assurance_matrix("link.mm"))
+    assert "error" in json.loads(mcp_server.get_assurance_matrix(str(external)))
+    assert not calls
+    assert json.loads(mcp_server.get_assurance_matrix("example.mm")) == {
+        "error": "Claim Book projection failed"
+    }
+    assert len(calls) == 1
 
 
 class TestMcpHarnessMetadata:

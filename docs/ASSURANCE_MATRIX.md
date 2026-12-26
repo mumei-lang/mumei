@@ -28,7 +28,7 @@ includes zero entries, and is not a score or verdict.
 | `unknown` | Inconclusive result, including timeout and resource exhaustion. |
 | `unsupported` | Source profile or correspondence not supported. |
 | `stale` | Recorded evidence no longer matches current inputs, including source changes, orphaned entries and stale external checks. |
-| `unchecked` | Missing or incomplete evidence, or a correspondence that was not evaluated. |
+| `unchecked` | Missing or incomplete evidence, including atoms with no samples in an attached harvest, or a correspondence that was not evaluated. |
 
 Optional row fields carry the underlying evidence scope: `semantic_profile`
 uses Proof Certificate evidence-generation metadata; `correspondence` carries
