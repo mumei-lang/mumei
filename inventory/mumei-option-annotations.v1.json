@@ -4570,7 +4570,26 @@
       ],
       "applicability": {
         "state": "applicable",
-        "condition": "opt-in bounded link closure on a pinned multifile bundle with no external effects",
+        "condition": "opt-in bounded link closure on a pinned multifile bundle with optional trusted provider contract",
+        "applicable_capabilities": [
+          "native_bundle_recheck"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.native_bundle.accept_link.provider_contract": {
+      "capabilities": [
+        "native_bundle_recheck"
+      ],
+      "effect_facets": [
+        "trust_admission.native_evidence_acceptance"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "explicit caller trust in host and runtime providers with optional static region isolation policy",
         "applicable_capabilities": [
           "native_bundle_recheck"
         ],

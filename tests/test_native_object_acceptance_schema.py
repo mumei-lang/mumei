@@ -95,6 +95,117 @@ def test_link_closure_mismatch_has_consistent_outcome(
 
 
 @pytest.mark.parametrize(
+    ("profile", "isolation"),
+    [
+        ("no-external-effects", "unchecked"),
+        ("provided-effects", "unchecked"),
+        ("provided-effects", "checked"),
+        ("provided-effects", "inconsistent"),
+    ],
+)
+def test_link_closure_region_isolation(profile: str, isolation: str) -> None:
+    schema = json.loads((ROOT / "schema/native-link-closure.schema.json").read_text())
+    validator = jsonschema.Draft202012Validator(schema)
+    violation = isolation == "inconsistent"
+    report = {
+        "schema_version": "mumei.native-link-closure/v1",
+        "profile": f"mumei.native-multifile-{profile}/v1",
+        "build_id": "a" * 64,
+        "outcome": "rejected" if violation else "accepted",
+        "module_verified": True,
+        "linked_verified": not violation,
+        "dependency_freshness": "checked",
+        "effect_closure": "checked",
+        "contract_coherence": "unchecked",
+        "runtime_region_isolation": isolation,
+        "reason": "region_isolation_violation" if violation else None,
+    }
+    validator.validate(report)
+    if violation:
+        assert not validator.is_valid(dict(report, outcome="inconclusive"))
+        assert not validator.is_valid(dict(report, effect_closure="unchecked"))
+        assert not validator.is_valid(dict(report, dependency_freshness="unchecked"))
+        assert not validator.is_valid(dict(report, reason="other"))
+        assert not validator.is_valid(dict(report, runtime_region_isolation="unchecked"))
+    if isolation != "unchecked":
+        assert not validator.is_valid(
+            dict(report, profile="mumei.native-multifile-no-external-effects/v1")
+        )
+
+
+PROVIDER_SCHEMA = json.loads(
+    (ROOT / "schema/native-link-provider-contract.schema.json").read_text()
+)
+PROVIDER_VALIDATOR = jsonschema.Draft202012Validator(PROVIDER_SCHEMA)
+PROVIDER_CONTRACT = {
+    "schema_version": "mumei.native-link-provider-contract/v1",
+    "provided_effects": [],
+}
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {},
+        {
+            "provided_effects": [
+                {"effect": "Vault", "provider_kind": "host", "symbols": ["host_vault"]},
+                {"effect": "Runtime", "provider_kind": "embedded_runtime", "symbols": []},
+            ],
+            "provided_symbols": ["__divti3"],
+            "provided_resources": ["VaultHandle"],
+            "runtime_source_sha256": "ab" * 32,
+            "region_isolation": {
+                "runtime_owned_sections": [".runtime"],
+                "runtime_owned_symbols": ["runtime_state"],
+                "forbidden_symbol_prefixes": ["__runtime_"],
+                "allow_module_writable_data": True,
+            },
+        },
+        {"region_isolation": {}},
+    ],
+)
+def test_provider_contract_valid(fields: dict) -> None:
+    PROVIDER_VALIDATOR.check_schema(PROVIDER_SCHEMA)
+    PROVIDER_VALIDATOR.validate(dict(PROVIDER_CONTRACT, **fields))
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"schema_version": "mumei.native-link-provider-contract/v2"},
+        {"provided_effects": [{"effect": "Vault", "provider_kind": "host", "symbols": []}]},
+        {"provided_effects": [{"effect": "", "provider_kind": "host", "symbols": ["host"]}]},
+        {"provided_effects": [{"effect": "Vault", "provider_kind": "other", "symbols": ["host"]}]},
+        {"provided_effects": [{"effect": "Vault", "provider_kind": "embedded_runtime", "symbols": []}]},
+        {"provided_effects": [{"effect": "Vault", "provider_kind": "host", "symbols": [""]}]},
+        {"provided_effects": [{"effect": "Vault", "provider_kind": "host", "symbols": ["host"], "extra": True}]},
+        {"provided_effects": [{"effect": "Vault", "provider_kind": "host", "symbols": ["host"]}] * 2},
+        {"provided_effects": [["Vault", "host", ["host_vault"]]]},
+        {"provided_symbols": [""]},
+        {"provided_resources": [""]},
+        {"runtime_source_sha256": "A" * 64},
+        {"runtime_source_sha256": "a" * 64 + "\n"},
+        {"runtime_source_sha256": None},
+        {"region_isolation": None},
+        {"region_isolation": []},
+        {"region_isolation": {"forbidden_symbol_prefixes": [""]}},
+        {"region_isolation": {"runtime_owned_symbols": [""]}},
+        {"region_isolation": {"runtime_owned_sections": [""]}},
+        {"region_isolation": {"allow_module_writable_data": 1}},
+        {"region_isolation": {"extra": True}},
+        {"extra": True},
+    ],
+)
+def test_provider_contract_invalid(fields: dict) -> None:
+    assert not PROVIDER_VALIDATOR.is_valid(dict(PROVIDER_CONTRACT, **fields))
+
+
+def test_provider_contract_requires_a_top_level_object() -> None:
+    assert not PROVIDER_VALIDATOR.is_valid([PROVIDER_CONTRACT["schema_version"], [], [], []])
+
+
+@pytest.mark.parametrize(
     ("mutator",),
     [
         (lambda d: d.__setitem__("schema_version", "mumei.native-evidence-acceptance/v1"),),

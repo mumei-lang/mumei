@@ -1919,8 +1919,13 @@ pub(crate) fn run(command: NativeBundleCommand) {
                 independent_semantics_mode(&independent_semantics),
             ),
         },
-        NativeBundleCommand::AcceptLink { bundle, source, expected_build_id } =>
-            link_closure::run(Path::new(&bundle), Path::new(&source), &expected_build_id),
+        NativeBundleCommand::AcceptLink { bundle, source, expected_build_id, provider_contract } =>
+            link_closure::run(
+                Path::new(&bundle),
+                Path::new(&source),
+                &expected_build_id,
+                provider_contract.as_deref().map(Path::new),
+            ),
         NativeBundleCommand::AcceptObject {
             bundle, source, expected_build_id, output, caller_memory_store_lift: true,
         } => loan_acceptance::accept(
@@ -5082,6 +5087,14 @@ fn object_link_corresponds(
     object_bytes: &[u8],
     executable_bytes: &[u8],
 ) -> Result<Option<(bool, usize, ObjectTranslationRecord)>, ()> {
+    object_link_corresponds_with_providers(object_bytes, executable_bytes, None)
+}
+
+fn object_link_corresponds_with_providers(
+    object_bytes: &[u8],
+    executable_bytes: &[u8],
+    provided_undefined: Option<&BTreeSet<String>>,
+) -> Result<Option<(bool, usize, ObjectTranslationRecord)>, ()> {
     let object_file = object::File::parse(object_bytes).map_err(|_| ())?;
     let executable_file = object::File::parse(executable_bytes).map_err(|_| ())?;
     if object_file.format() != BinaryFormat::Elf
@@ -5097,8 +5110,18 @@ fn object_link_corresponds(
     let mut executable_symbols =
         BTreeMap::<String, Vec<(u64, u64, Option<object::SectionIndex>)>>::new();
     for symbol in executable_file.symbols() {
-        if symbol.is_global() && symbol.is_definition() && symbol.kind() == SymbolKind::Text {
+        if symbol.is_definition() && symbol.kind() == SymbolKind::Text {
             if let Ok(name) = symbol.name() {
+                // A static toolchain can localize its wide-arithmetic helper.
+                // In the provided-effects profile, admit only a named,
+                // modeled helper actually required by the object; its call
+                // relocation must still resolve to the unique linked target.
+                if !(symbol.is_global()
+                    || (machine_tv::is_ti3_libcall(name)
+                        && provided_undefined.is_some_and(|provided| provided.contains(name))))
+                {
+                    continue;
+                }
                 executable_symbols
                     .entry(name.to_owned())
                     .or_default()
@@ -5679,12 +5702,13 @@ fn recheck_object_pipeline(
     allow_uncheckable_object_link: bool,
 ) -> Result<ObjectRecheckPipeline, BundleError> {
     let recheck = recheck_artifact(bundle, source, expected_id)?;
-    recheck_object_artifacts(recheck, allow_uncheckable_object_link)
+    recheck_object_artifacts(recheck, allow_uncheckable_object_link, None)
 }
 
 fn recheck_object_artifacts(
     recheck: ArtifactRecheckResult,
     allow_uncheckable_object_link: bool,
+    provided_undefined: Option<&BTreeSet<String>>,
 ) -> Result<ObjectRecheckPipeline, BundleError> {
     let ArtifactRecheckResult {
         result,
@@ -5756,7 +5780,8 @@ fn recheck_object_artifacts(
         }
     };
     let (object_link_correspondence, link_corresponds, resolved_call_sites, object_translation) =
-        match object_link_corresponds(&object_bytes, &executable) {
+        match object_link_corresponds_with_providers(&object_bytes, &executable, provided_undefined)
+        {
             Ok(Some((corresponds, resolved, record))) => {
                 (true, corresponds, resolved, Some(record))
             }

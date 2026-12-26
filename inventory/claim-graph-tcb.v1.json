@@ -395,11 +395,15 @@
     }
   ],
   "schema_budget": {
-    "max_active": 34,
+    "max_active": 35,
     "budget_history": [
       {
         "max_active": 34,
         "reason": "initial baseline (R5)"
+      },
+      {
+        "max_active": 35,
+        "reason": "#2123 adds a separately versioned caller input for provider assumptions and the optional static region policy; the link-closure report remains an output schema"
       }
     ],
     "schemas": [
@@ -476,6 +480,11 @@
       {
         "file": "schema/native-link-closure.schema.json",
         "family": "native-link-closure",
+        "status": "active"
+      },
+      {
+        "file": "schema/native-link-provider-contract.schema.json",
+        "family": "native-link-provider-contract",
         "status": "active"
       },
       {

@@ -37,7 +37,7 @@ description: "Generated exhaustive reference for visible Mumei commands, argumen
 | `mumei native-bundle accept-evidence` | 2 | Evaluate a saved native consumer Evidence report against fresh pinned source/LLVM checks into a bounded acceptance descriptor |
 | `mumei native-bundle accept-artifact` | 2 | Evaluate pinned artifact reproduction under the recorded toolchain into a bounded acceptance descriptor |
 | `mumei native-bundle accept-object` | 7 | Evaluate reproduced object machine code against the verified source within the machine-code TV profile into a bounded acceptance descriptor |
-| `mumei native-bundle accept-link` | 1 | Report bounded semantic closure for a pinned multifile native link |
+| `mumei native-bundle accept-link` | 2 | Report bounded semantic closure for a pinned multifile native link |
 | `mumei native-bundle recheck-evidence` | 2 | Replay a saved native consumer Evidence report against fresh pinned source/LLVM checks, without proof acceptance |
 | `mumei native-bundle recheck-object-acceptance` | 15 | Replay a saved accept-object descriptor against a fresh object acceptance, optionally pinning its detached producer signature |
 | `mumei native-bundle recheck-abi` | 4 | Recheck a pinned pure-i64 main bundle's static ABI prerequisites, not machine or runtime semantics |
@@ -764,7 +764,7 @@ Report bounded semantic closure for a pinned multifile native link
 Usage:
 
 ```text
-Usage: mumei native-bundle accept-link --expected-build-id <EXPECTED_BUILD_ID> <BUNDLE> <SOURCE>
+Usage: mumei native-bundle accept-link [OPTIONS] --expected-build-id <EXPECTED_BUILD_ID> <BUNDLE> <SOURCE>
 ```
 
 ### Positional arguments
@@ -779,6 +779,7 @@ Usage: mumei native-bundle accept-link --expected-build-id <EXPECTED_BUILD_ID> <
 | Option | Default | Possible values | Description |
 |---|---|---|---|
 | `--expected-build-id <EXPECTED_BUILD_ID>` | — | — | SHA-256 of native-bundle.json obtained through a separately trusted channel |
+| `--provider-contract <PATH>` | — | — | Trusted JSON contract for host/runtime providers and optional region isolation |
 
 ## `mumei native-bundle recheck-evidence`
 
