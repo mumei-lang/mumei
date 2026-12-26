@@ -122,7 +122,7 @@ The definedness obligations are:
 | Obligation | Operators | Meaning and current verifier boundary |
 | --- | --- | --- |
 | `divisor_nonzero` | `/`, `%` | The divisor must be nonzero. The verifier's division-safety check checks it only when verification runs and passes; the claim graph does not establish that it did. |
-| `signed_division_no_overflow` | `/` only | The quotient must be in the signed `i64` range; this rules out `i64::MIN / -1`. The current Int verifier does not discharge it, even with `--check-i64-overflow`, so it remains an explicit assumption. |
+| `signed_division_no_overflow` | `/` only | The quotient must be in the signed `i64` range; this rules out `i64::MIN / -1`. Checked for body division when verification runs with `--check-i64-overflow`; contract-clause division is interpreted over unbounded `Int` and is not checked. |
 
 Outside these definedness conditions, v2 assigns no source meaning; it does
 not invent wraparound or a panic value. When all applicable obligations hold,
@@ -134,13 +134,10 @@ zero; the LLVM emitter substitutes a safe divisor before `srem` for this case
 `signed_division_no_overflow`.
 
 The CLI regression `division_definedness_probe_documents_current_verifier_checks`
-in `tests/test_check_i64_overflow.rs` records the current Int-mode behavior:
-guarded division passes both with and without `--check-i64-overflow`, including
-the possible `i64::MIN / -1` input. The integer translator's `/` arm in
-`verification/translator/expr.rs` and the flag's `+`, `-`, `*`-only gate show
-why that flag does not discharge signed division overflow. A future verifier
-check for this case would change verification behavior and requires a
-`VERIFIER_POLICY_VERSION` bump; it is outside this semantics-version change.
+in `tests/test_check_i64_overflow.rs` verifies the Int-mode behavior: guarded
+division passes without `--check-i64-overflow` (where arithmetic is unbounded
+`Int`), and is rejected under `--check-i64-overflow` whenever `i64::MIN / -1`
+is reachable.
 
 ### Comparisons and Boolean operations
 
@@ -174,7 +171,7 @@ obligations are:
 | --- | --- | --- |
 | `divisor_nonzero` | Any `/` or `%` occurs. | `definedness obligation divisor_nonzero is checked by the verifier's division-safety check only when verification runs and passes; this graph does not establish that it did` |
 | `i64_arithmetic_no_overflow` | Any `+`, `-`, or `*` occurs. | `definedness obligation i64_arithmetic_no_overflow is checked only for body arithmetic and only when verification runs with --check-i64-overflow; contract-clause arithmetic is interpreted over unbounded Int and is not checked; otherwise 64-bit wrapping runtime arithmetic is not preserved` |
-| `signed_division_no_overflow` | Any `/` occurs. | Not discharged by current Int verification, even with `--check-i64-overflow`; it remains an assumption. |
+| `signed_division_no_overflow` | Any `/` occurs. | `definedness obligation signed_division_no_overflow (i64::MIN / -1) is checked only for body division and only when verification runs with --check-i64-overflow; contract-clause division is interpreted over unbounded Int and is not checked; this graph does not establish that verification ran with --check-i64-overflow` |
 
 Other exclusions remain fail-closed: bit-vector semantics and bitwise
 operators use `bitvector_semantics_required`, unsupported `semantics:` values

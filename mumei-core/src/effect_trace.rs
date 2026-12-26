@@ -631,14 +631,12 @@ fn request_response_failures(
             &mut failures,
         )
     });
-    let terminal_evaluation_complete = world.as_ref().map_or_else(
-        || {
-            trace.capture.capture_complete
-                && matches!(
-                    trace.termination.kind,
-                    TerminationKind::Normal | TerminationKind::Abnormal
-                )
-        },
+    let terminal_evaluation_complete = world.as_ref().map_or(
+        trace.capture.capture_complete
+            && matches!(
+                trace.termination.kind,
+                TerminationKind::Normal | TerminationKind::Abnormal
+            ),
         |observation| observation.terminal_postconditions_evaluated,
     );
     if terminal_evaluation_complete

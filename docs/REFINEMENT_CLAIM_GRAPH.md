@@ -68,7 +68,7 @@ It also discloses an assumption for each reported definedness obligation:
 
 - `definedness obligation divisor_nonzero is checked by the verifier's division-safety check only when verification runs and passes; this graph does not establish that it did`;
 - `definedness obligation i64_arithmetic_no_overflow is checked only for body arithmetic and only when verification runs with --check-i64-overflow; contract-clause arithmetic is interpreted over unbounded Int and is not checked; otherwise 64-bit wrapping runtime arithmetic is not preserved`;
-- `definedness obligation signed_division_no_overflow (i64::MIN / -1) is not discharged by the Int verifier encoding, even with --check-i64-overflow; it remains an assumption`.
+- `definedness obligation signed_division_no_overflow (i64::MIN / -1) is checked only for body division and only when verification runs with --check-i64-overflow; contract-clause division is interpreted over unbounded Int and is not checked; this graph does not establish that verification ran with --check-i64-overflow`.
 
 When no definedness obligations are present, the encoding-soundness
 assumption is the only assumption on edge 2. Edge 2 remains `assumed`; the

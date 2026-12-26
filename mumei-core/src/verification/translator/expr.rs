@@ -2406,8 +2406,16 @@ fn i64_overflow_condition<'a>(
     ty: &str,
 ) -> Bool<'a> {
     let (_, lo, hi) = fixed_width_int(ty).unwrap_or(("i64", i64::MIN.into(), i64::MAX.into()));
+    i64_overflow_condition_with_predicate(vc, env, outside_int_range(vc, result, lo, hi))
+}
+
+fn i64_overflow_condition_with_predicate<'a>(
+    vc: &VCtx<'a>,
+    env: &Env<'a>,
+    predicate: Bool<'a>,
+) -> Bool<'a> {
     let locals = vc.local_int_types.borrow();
-    let mut facts = vec![outside_int_range(vc, result, lo, hi)];
+    let mut facts = vec![predicate];
     for param in vc.current_atom.into_iter().flat_map(|atom| &atom.params) {
         if locals.contains_key(&param.name) {
             continue;
@@ -8050,6 +8058,35 @@ pub(crate) fn expr_to_z3<'a>(
                                 vc.div_zero_obligations
                                     .borrow_mut()
                                     .push((vc.path_cond_conj(), ri._eq(&Int::from_i64(ctx, 0))));
+                            }
+                        }
+                        if matches!(op, Op::Div)
+                            && vc.check_i64_overflow.get()
+                            && vc.recursion.lambda_bind_depth.get() == 0
+                            && vc.contracts_in_instantiation.borrow().is_empty()
+                        {
+                            // Emitted signed division runs at 64-bit `sdiv i64`, where
+                            // `i64::MIN / -1` is the sole overflowing quotient. Narrow
+                            // signed and unsigned parameters carry their domain bounds
+                            // via `i64_overflow_condition_with_predicate`, so their
+                            // divisions never reach `i64::MIN / -1`.
+                            let min = Int::from_i64(ctx, i64::MIN);
+                            let minus_one = Int::from_i64(ctx, -1);
+                            let div_overflows =
+                                Bool::and(ctx, &[&li._eq(&min), &ri._eq(&minus_one)]);
+                            let overflows =
+                                i64_overflow_condition_with_predicate(vc, env, div_overflows);
+                            match solver_opt {
+                                Some(solver) => check_i64_range(vc, solver, &overflows, "i64")?,
+                                None => {
+                                    if !vc.in_match_guard_coverage.get() {
+                                        vc.i64_overflow_obligations.borrow_mut().push((
+                                            vc.path_cond_conj(),
+                                            overflows,
+                                            "i64",
+                                        ));
+                                    }
+                                }
                             }
                         }
                         if matches!(op, Op::Rem) {
