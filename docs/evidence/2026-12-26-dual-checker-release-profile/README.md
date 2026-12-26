@@ -9,9 +9,12 @@ full contents. Timing and generated artifact hashes can vary between runs.
 
 ## Reproduction
 
-- Mumei compiler source: `c9b4549983a920408721c8a9b85fa151504b4aba` (build this
-  base commit with the accompanying measurement script present; the script's
-  SHA-256 is in the measurement metadata).
+- Mumei compiler source: `c9b4549983a920408721c8a9b85fa151504b4aba`.
+- Recorded runner: `scripts/measure_dual_checker_release_profile.py` at
+  [`261e34440ccdb108a4256179aa65ebbf6a5a24dd`](https://github.com/mumei-lang/mumei/pull/3214/commits/261e34440ccdb108a4256179aa65ebbf6a5a24dd).
+  Use those script bytes with the compiler source for a historical replay:
+  their SHA-256 is in the measurement metadata. The current runner adds
+  stricter file and bridge-state validation; the recorded JSON is unchanged.
 - Mumei Lean bridge: `dfcc9ff338480ece27aadb6184dab5328ae05e55` with its
   pinned Lake packages already installed and built under `.lake/packages`.
 - Tools: Mumei 0.7.7; Z3 4.14.1 (64 bit); Lean 4.15.0

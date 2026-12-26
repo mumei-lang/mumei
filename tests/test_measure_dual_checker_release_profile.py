@@ -1,4 +1,5 @@
 import hashlib
+import os
 import re
 from pathlib import Path
 
@@ -140,16 +141,32 @@ def test_phase_failures_cannot_pass(phase_name, code, status, book_state, expect
     phases = {name: phase(0) for name in measure.PHASES}
     phases[phase_name] = phase(code, status=status)
     inputs = dict.fromkeys(("original", "bridge", "bridge_summary"), "ok")
-    assert measure.classify(phases, book_state, {"accepted": True}, inputs) == expected
+    assert measure.classify(phases, book_state, {"accepted": True}, inputs, True) == expected
 
 
 def test_gate_rejection_is_valid_only_with_expected_exit():
     phases = {name: phase(0) for name in measure.PHASES}
     phases["claims"] = phase(1)
     inputs = dict.fromkeys(("original", "bridge", "bridge_summary"), "ok")
-    assert measure.classify(phases, "ok", {"accepted": False}, inputs) == "rejected"
+    assert measure.classify(phases, "ok", {"accepted": False}, inputs, True) == "rejected"
     inputs["bridge"] = "malformed"
-    assert measure.classify(phases, "ok", {"accepted": False}, inputs) == "bridge_malformed"
+    assert measure.classify(phases, "ok", {"accepted": False}, inputs, True) == "bridge_malformed"
+
+
+@pytest.mark.parametrize(("execution", "expected"), [
+    ({"operational_state": "completed", "build_state": "success",
+      "certificate_output_state": "written"}, "accepted"),
+    ({"operational_state": "completed", "build_state": "success",
+      "certificate_output_state": "pending"}, "bridge_incomplete"),
+    ({"operational_state": "degraded", "build_state": "failed",
+      "certificate_output_state": "written"}, "bridge_incomplete"),
+    (None, "bridge_incomplete"),
+])
+def test_bridge_exit_zero_cannot_replace_completed_build_evidence(execution, expected):
+    phases = {name: phase(0) for name in measure.PHASES}
+    inputs = dict.fromkeys(("original", "bridge", "bridge_summary"), "ok")
+    completed = measure.bridge_completed({"execution": execution})
+    assert measure.classify(phases, "ok", {"accepted": True}, inputs, completed) == expected
 
 
 def test_containment_and_sorted_discovery(tmp_path):
@@ -167,22 +184,57 @@ def test_containment_and_sorted_discovery(tmp_path):
         measure.source_files(root, "std")
 
 
+def test_artifact_io_rejects_fifo_and_symlinks(tmp_path):
+    clean = tmp_path / "clean"
+    clean.mkdir()
+    measure.copy_regular(Path(__file__), clean / "copy")
+    assert measure.digest(clean / "copy") == measure.digest(Path(__file__))
+    (tmp_path / "symlink").symlink_to(clean, target_is_directory=True)
+    (tmp_path / "alias").symlink_to(clean / "copy")
+    os.mkfifo(tmp_path / "fifo")
+    for path in ("symlink/copy", "alias", "fifo", "clean"):
+        assert measure.read_json(tmp_path / path) == ("malformed", None)
+        with pytest.raises((OSError, ValueError)):
+            measure.digest(tmp_path / path)
+    for path in ("symlink/target", "alias", "fifo", "clean/../target"):
+        with pytest.raises((OSError, ValueError)):
+            measure.open_new(tmp_path / path, "wb")
+    assert not (clean / "target").exists()
+
+
+def test_nonregular_original_never_reaches_bridge_or_claims(tmp_path, monkeypatch):
+    path = "source.mm"
+    (tmp_path / path).write_text("atom sample", encoding="utf-8")
+
+    def verify(command, cwd, _env):
+        assert command[1] == "verify"
+        os.mkfifo(cwd / "source.proof.json")
+        return phase(0)
+
+    monkeypatch.setattr(measure, "command", verify)
+    trial = measure.run_module(tmp_path, tmp_path, tmp_path, tmp_path / "mumei", {}, [path], path)
+    assert trial["outcome"] == "original_malformed"
+    assert trial["atom_count"] == 1
+    assert trial["phases"]["bridge"]["status"] == "skipped"
+    assert trial["phases"]["claims"]["status"] == "skipped"
+
+
 def test_evidence_sha256_bytes_and_complete_cohorts():
     files = {path.name for path in EVIDENCE.iterdir() if path.is_file()}
     assert files == {path.name for path in EVIDENCE.iterdir()}
-    lines = (EVIDENCE / "SHA256SUMS").read_text().splitlines()
+    lines = measure.read_regular(EVIDENCE / "SHA256SUMS").decode("ascii").splitlines()
     manifest = {name: pin for pin, name in (line.split("  ") for line in lines)}
     assert len(lines) == len(manifest)
     assert manifest.keys() == files - {"SHA256SUMS"}
     entries = re.findall(
         r"^\| `([^\x60]+)` \| `([0-9a-f]{64})` \| ([0-9]+) \|$",
-        ANALYSIS.read_text(encoding="utf-8"), re.M,
+        measure.read_regular(ANALYSIS).decode("utf-8"), re.M,
     )
     report_pins = {name: (pin, int(size)) for name, pin, size in entries}
     assert len(entries) == len(report_pins)
     assert report_pins.keys() == files
     for name, (pin, size) in report_pins.items():
-        data = measure.contained(EVIDENCE, name).read_bytes()
+        data = measure.read_regular(measure.contained(EVIDENCE, name))
         assert (hashlib.sha256(data).hexdigest(), len(data)) == (pin, size)
         if name in manifest:
             assert manifest[name] == pin

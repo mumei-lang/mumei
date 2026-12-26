@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -22,6 +23,7 @@ import platform
 import re
 import shutil
 import signal
+import stat
 import statistics
 import subprocess
 import sys
@@ -90,8 +92,54 @@ def source_files(root: Path, tree: str) -> list[str]:
     return sorted(files)
 
 
+@contextmanager
+def parent_directory(path: Path):
+    absolute = path.absolute()
+    if ".." in absolute.parts:
+        raise ValueError("path must be relative and contained")
+    directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    directory = os.open(absolute.anchor, directory_flags)
+    try:
+        for component in absolute.parts[1:-1]:
+            child = os.open(component, directory_flags, dir_fd=directory)
+            os.close(directory)
+            directory = child
+        yield directory
+    finally:
+        os.close(directory)
+
+
+def open_regular(path: Path):
+    with parent_directory(path) as directory:
+        if not stat.S_ISREG(os.stat(path.name, dir_fd=directory, follow_symlinks=False).st_mode):
+            raise ValueError("not a regular file")
+        fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+    stream = os.fdopen(fd, "rb")
+    if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+        stream.close()
+        raise ValueError("not a regular file")
+    return stream
+
+
+def read_regular(path: Path) -> bytes:
+    with open_regular(path) as source:
+        return source.read()
+
+
+def open_new(path: Path, mode: str, **options):
+    with parent_directory(path) as directory:
+        fd = os.open(path.name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                     0o666, dir_fd=directory)
+    return os.fdopen(fd, mode, **options)
+
+
+def copy_regular(source: Path, target: Path) -> None:
+    with open_regular(source) as input_file, open_new(target, "wb") as output_file:
+        shutil.copyfileobj(input_file, output_file)
+
+
 def digest(path: Path) -> str:
-    with path.open("rb") as source:
+    with open_regular(path) as source:
         return hashlib.file_digest(source, "sha256").hexdigest()
 
 
@@ -106,10 +154,10 @@ def read_json(path: Path) -> tuple[str, dict | None]:
         raise ValueError("nonstandard JSON constant")
 
     try:
-        data = json.loads(path.read_bytes(), object_pairs_hook=unique_object, parse_constant=invalid_constant)
+        data = json.loads(read_regular(path), object_pairs_hook=unique_object, parse_constant=invalid_constant)
     except FileNotFoundError:
         return "missing", None
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return "malformed", None
     return ("ok", data) if isinstance(data, dict) else ("malformed", None)
 
@@ -190,7 +238,17 @@ def valid_report(book: dict) -> dict:
     }
 
 
-def classify(phases: dict, book_state: str, report: dict | None, inputs: dict) -> str:
+def bridge_completed(summary: dict | None) -> bool:
+    execution = (summary or {}).get("execution")
+    return isinstance(execution, dict) and (
+        execution.get("operational_state"),
+        execution.get("build_state"),
+        execution.get("certificate_output_state"),
+    ) == ("completed", "success", "written")
+
+
+def classify(phases: dict, book_state: str, report: dict | None, inputs: dict,
+             completed_bridge: bool) -> str:
     for phase in PHASES:
         if phases[phase]["status"] in {"timeout", "spawn_error"}:
             return f"{phase}_{phases[phase]['status']}"
@@ -203,6 +261,8 @@ def classify(phases: dict, book_state: str, report: dict | None, inputs: dict) -
     for key in ("bridge", "bridge_summary"):
         if inputs[key] != "ok":
             return f"{key}_{inputs[key]}"
+    if not completed_bridge:
+        return "bridge_incomplete"
     if book_state != "ok":
         return f"claimbook_{book_state}"
     if not matches_exit(phases["claims"], int(not report["accepted"])):
@@ -216,13 +276,22 @@ def classify(phases: dict, book_state: str, report: dict | None, inputs: dict) -
 
 def isolate_lean(source: Path, target: Path) -> None:
     target.mkdir()
-    shutil.copytree(contained(source, "MumeiLean"), target / "MumeiLean")
+    lean_modules = contained(source, "MumeiLean")
+    if not lean_modules.is_dir():
+        raise ValueError("Lean support modules unavailable")
+    for current, dirs, files in os.walk(lean_modules):
+        relative = Path(current).relative_to(source)
+        (target / relative).mkdir()
+        for name in dirs:
+            contained(source, relative / name)
+        for name in files:
+            copy_regular(contained(source, relative / name), target / relative / name)
     for name in ("MumeiLean.lean", "lakefile.lean", "lake-manifest.json", "lean-toolchain"):
-        shutil.copyfile(contained(source, name), target / name)
+        copy_regular(contained(source, name), target / name)
     (target / ".lake").mkdir()
     (target / ".lake/packages").symlink_to(contained(source, ".lake/packages"), target_is_directory=True)
     (target / "generated").mkdir()
-    shutil.copyfile(contained(source, "generated/Generated.lean"), target / "generated/Generated.lean")
+    copy_regular(contained(source, "generated/Generated.lean"), target / "generated/Generated.lean")
 
 
 def run_module(root: Path, lean: Path, lean_seed: Path, binary: Path, env: dict[str, str],
@@ -233,13 +302,13 @@ def run_module(root: Path, lean: Path, lean_seed: Path, binary: Path, env: dict[
         for name in sources:
             dest = contained(cwd, name)
             dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(contained(root, name), dest)
+            copy_regular(contained(root, name), dest)
         lean_work = cwd / "lean"
         skipped = {"status": "skipped", "exit_code": None, "elapsed_ms": None}
         phases = {phase: dict(skipped) for phase in PHASES}
         inputs = dict.fromkeys(("original", "bridge", "bridge_summary"), "missing")
         phases["verify"] = command([str(binary), "verify", "--proof-cert", relative], cwd, env)
-        original = contained(cwd, Path(relative).with_suffix(".proof.json"))
+        original = cwd / Path(relative).with_suffix(".proof.json")
         inputs["original"], _ = read_json(original)
         bridge = cwd / "bridge.json"
         bridge_summary = None
@@ -251,15 +320,16 @@ def run_module(root: Path, lean: Path, lean_seed: Path, binary: Path, env: dict[
                 "--repo-dir", str(lean_work), "--out-dir", str(lean_work / "generated"),
                 "--lean-cert-out", str(bridge), "--summary-json", str(cwd / "bridge-summary.json"),
             ], lean_work, env)
-            inputs["bridge"], _ = read_json(contained(cwd, bridge.name))
-            inputs["bridge_summary"], bridge_summary = read_json(contained(cwd, "bridge-summary.json"))
+            inputs["bridge"], _ = read_json(bridge)
+            inputs["bridge_summary"], bridge_summary = read_json(cwd / "bridge-summary.json")
         bridge_pin = digest(bridge) if inputs["bridge"] == "ok" else None
         claims_args = [str(binary), "claims", relative, "--format", "json"]
         if inputs["original"] == "ok":
             claims_args.extend(("--cert", str(original)))
         claims_args.extend(("--require-dual-checker", str(bridge), bridge_pin or "0" * 64))
-        phases["claims"] = command(claims_args, cwd, env)
-        artifact = contained(cwd, "claimbook.json")
+        if inputs["original"] != "malformed":
+            phases["claims"] = command(claims_args, cwd, env)
+        artifact = cwd / "claimbook.json"
         book_state, book = read_json(artifact)
         report = None
         if book_state == "ok":
@@ -273,25 +343,27 @@ def run_module(root: Path, lean: Path, lean_seed: Path, binary: Path, env: dict[
             # No parser result: retain declared atoms as an explicitly labelled
             # fallback, not as measured comparison outcomes.
             count = len(re.findall(r"(?m)^\s*(?:pub\s+)?atom\s+\w+",
-                                   contained(cwd, relative).read_text(encoding="utf-8")))
+                                   read_regular(contained(cwd, relative)).decode("utf-8")))
             count_source = "declaration_scan"
         execution = (bridge_summary or {}).get("execution")
         generated = (bridge_summary or {}).get("total_generated")
         build = execution.get("build_state") if isinstance(execution, dict) else None
-        if bridge_summary is not None and (type(generated) is not int or generated < 0
-                                           or not isinstance(build, str)):
+        valid_generated = type(generated) is int and generated >= 0
+        valid_build = isinstance(build, str)
+        if bridge_summary is not None and not (valid_generated and valid_build):
             inputs["bridge_summary"] = "malformed"
-        live = (type(generated) is int and generated > 0 and
+        live = (valid_generated and generated > 0 and valid_build and
                 build in {"success", "failed", "pending"} and
                 phases["bridge"]["status"] in {"exited", "timeout"})
+        produced = stat.S_ISREG(artifact.lstat().st_mode) if book_state != "missing" else False
         return {
-            "phases": phases, "inputs": inputs, "claimbook_produced": artifact.is_file(),
+            "phases": phases, "inputs": inputs, "claimbook_produced": produced,
             "claimbook_status": book_state, "dual_checker_release": report,
-            "bridge_sha256": bridge_pin, "claimbook_sha256": digest(artifact) if artifact.is_file() else None,
+            "bridge_sha256": bridge_pin, "claimbook_sha256": digest(artifact) if produced else None,
             "atom_count": count, "atom_count_source": count_source,
-            "lean_generated": generated if type(generated) is int else None,
-            "lean_build_state": build, "live_lean_reached": live,
-            "outcome": classify(phases, book_state, report, inputs),
+            "lean_generated": generated if valid_generated else None,
+            "lean_build_state": build if valid_build else None, "live_lean_reached": live,
+            "outcome": classify(phases, book_state, report, inputs, bridge_completed(bridge_summary)),
             "total_elapsed_ms": (time.monotonic_ns() - start) // 1_000_000,
         }
 
@@ -387,7 +459,7 @@ def main() -> int:
         lean = args.lean_repo.resolve(strict=True)
         output_arg = args.output.absolute()
         output = contained(Path(output_arg.anchor), output_arg.relative_to(output_arg.anchor))
-        if output.exists():
+        if output.exists() or output.is_symlink():
             raise ValueError("output must not exist")
         binary = contained(ROOT, "target/release/mumei")
         if not binary.is_file() or not contained(lean, ".lake/packages").is_dir():
@@ -435,7 +507,7 @@ def main() -> int:
                   "criteria": {"coverage_floor": COVERAGE_FLOOR, "max_median_total_ms": COST_MS,
                                "max_median_verify_ratio": COST_RATIO},
                   **groups, "criteria_met": checks, "recommend_review": all(checks.values())}
-        with output.open("x", encoding="utf-8", newline="\n") as destination:
+        with open_new(output, "w", encoding="utf-8", newline="\n") as destination:
             json.dump(result, destination, indent=2, sort_keys=True, allow_nan=False)
             destination.write("\n")
         return 0

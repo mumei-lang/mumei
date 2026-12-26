@@ -158,9 +158,9 @@ pins the manifest itself.
 | File | SHA-256 | Bytes |
 |---|---|---:|
 | `.gitattributes` | `705fd4d6451a31d36b3df7de96f83f30ac976c9b4a6d1e51671d8e2f33e2d0da` | 8 |
-| `README.md` | `f44f236e6320398ab763482c30cc1ff165daa09e8a15dce3ed54580f563edd29` | 1804 |
+| `README.md` | `414678f0747a1009e4b4b84e5d65297bc991cafa91d4669ffd4d6ef0204f18cc` | 2113 |
 | `measurement.json` | `18aaa8994e23561cb4974430454cb80f00ef789df70b0fb8e08562b7bf99eea2` | 1386554 |
-| `SHA256SUMS` | `66dc85ae2c2eee91b6b5e52ee6600f9395c1c2c0909800bbdabd93db5c01d7f9` | 240 |
+| `SHA256SUMS` | `28ffae25683cfdfd71996b0cd0a257b380bf9defcaa7606837f0a577460413cf` | 240 |
 
 ## Recommended follow-ups
 
