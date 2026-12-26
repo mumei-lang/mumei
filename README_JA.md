@@ -88,26 +88,33 @@ counter_example: {"amount": Number(1), "balance": Number(0)}
 
 `ensures: false;` は証明を試みる前に `ensures_unsat` として拒否されます。
 
-**既存コードからmumei-agentで試す:** `mumei` と [`uv`](https://docs.astral.sh/uv/) があれば、次を `nth.go` として保存して監査できます。[全体の流れ](https://github.com/mumei-lang/mumei-agent/blob/develop/README.md)も参照してください。
+**既存コードのクラッシュを mumei-agent で見つける**（テスト・仕様・LLM キー不要。`mumei` と [`uv`](https://docs.astral.sh/uv/) が必要）。この Go 関数は最後の要素を返しますが、`values` が空だと `index out of range` で落ちます。
 
 ```go
-// nth.go
+// last.go
 package lists
 
-func nth(values []int, idx int) int {
-	return values[idx]
+func last(values []int) int {
+	return values[len(values)-1]
 }
 ```
 
 ```bash
 uv tool install git+https://github.com/mumei-lang/mumei-agent   # once
-mumei-agent audit --code-file nth.go --format text
+mumei-agent audit --code-file last.go --format text
 ```
 
 ```text
 verification_status: refuted
-verification_violations: ['Go function `nth` can index `values[idx]` without a bounds contract (Z3 counterexample: idx=-1, len_values=0)']
+verification_violations: ['Go function `last` can index `values[len(values)-1]` without a bounds contract (Z3 counterexample: len_values=0)']
 ```
+
+- `refuted`: `last` が落ちる入力があります。
+- `len_values=0`: その入力は空のスライス（`last([]int{})`）です。
+- テストは書いた入力しか確かめませんが、audit はすべての入力を調べます。
+- `if len(values) == 0 { return 0 }` を追加して再実行すると `verification_status: verified` になります。
+
+[全体の流れ](https://github.com/mumei-lang/mumei-agent/blob/develop/README.md)も参照してください。
 
 ## インストール
 
