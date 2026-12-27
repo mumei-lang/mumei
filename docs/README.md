@@ -82,6 +82,7 @@ Short, progressive walkthroughs. CI runs their Mumei examples.
 - [CLI](https://github.com/mumei-lang/mumei/blob/develop/docs/CLI.md) — Common commands and CLI workflows.
 - [Examples](https://github.com/mumei-lang/mumei/blob/develop/docs/EXAMPLES.md) — `.mm` examples and verification test-suite reference.
 - [Scalar Beachhead Examples](https://mumei-lang.github.io/mumei/docs/scalar-examples/) — Shareable browser examples ([source files](https://github.com/mumei-lang/mumei/tree/develop/examples/scalar_beachhead)) showing refuted → repaired → verified within scope.
+- [Browser Playground](https://mumei-lang.github.io/mumei/docs/playground/) — Preset and shareable `.mm` examples with static snapshots, plus live verification through an optional [local runner](https://github.com/mumei-lang/mumei/blob/develop/scripts/playground_local_server.py).
 - [Editors](https://github.com/mumei-lang/mumei/blob/develop/docs/EDITORS.md) — Editor setup for Mumei language-server support.
 - [LSP Diagnostic Data](https://github.com/mumei-lang/mumei/blob/develop/docs/LSP_DIAGNOSTIC_DATA.md) — Diagnostic and CodeLens data contract shared by editors.
 - [LSP Integration](https://github.com/mumei-lang/mumei/blob/develop/docs/LSP_INTEGRATION.md) — Language-server features and integration details.

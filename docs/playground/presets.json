@@ -1,0 +1,456 @@
+{
+  "schema": "mumei.playground-presets/v1",
+  "presets": [
+    {
+      "id": "withdraw",
+      "title": "Balance guard (withdraw)",
+      "summary": "A missing overdraft precondition lets balance - amount drop below zero.",
+      "variants": {
+        "refuted": {
+          "label": "Refuted",
+          "source_path": "examples/scalar_beachhead/withdraw_refuted.mm",
+          "source": "atom withdraw(balance: i64, amount: i64) -> i64\n    requires: balance >= 0 && amount >= 0;\n    ensures: result >= 0;\n    effects: [];\n    body: balance - amount;\n",
+          "established": "Within the model, concrete inputs violate the pinned contract.",
+          "not_established": "That the runtime reproduces the failure, or that the suggested precondition matches your intent.",
+          "result": {
+            "outcome_class": "refuted",
+            "exit_code": 1,
+            "message": null,
+            "scope_profile": [
+              "scope: i64=int/unbounded, f64=exact-rational, effects=none"
+            ],
+            "counterexamples": [
+              {
+                "atom": "withdraw",
+                "inputs": "amount = 1, balance = 0 (violates `result >= 0`)",
+                "fidelity": "exact; validation: validated; provenance: complete"
+              }
+            ],
+            "findings": [
+              {
+                "atom": "withdraw",
+                "outcome_class": "refuted",
+                "failure_type": "postcondition_violated",
+                "failed_clause": "result >= 0",
+                "category": "contract_violation",
+                "requires_human_review": false,
+                "weakening_warning": false,
+                "repair_candidates": [
+                  {
+                    "clause": "amount <= balance",
+                    "kind": "add_precondition",
+                    "validation": "validated",
+                    "review_only": false,
+                    "weakens_contract": false
+                  }
+                ]
+              }
+            ],
+            "established_scope": "no unqualified success claim; any partial evidence covers only checked contract obligations under the recorded solver semantics and declared effect boundaries",
+            "not_established": "runtime behavior outside the solver model, host-language equivalence, and trusted/skipped/inconclusive boundaries",
+            "run_boundaries": null,
+            "transcript": "🗡️  Mumei verify: verifying 'playground.mm'...\n  ✓ Counterexample validated for atom 'withdraw'\n  🧭 failure triage for 'withdraw' [scope: i64=int/unbounded, f64=exact-rational, effects=none]\n    outcome: refuted — solver evidence refutes the pinned contract within this model\n    violated clause: ensures `result >= 0`\n    counterexample inputs for 'withdraw': amount = 1, balance = 0 (violates `result >= 0`)\n    counterexample fidelity: exact; validation: validated; provenance: complete\n    likely cause: implementation, missing precondition, or overstrong postcondition\n    next actions:\n      1. inspect the counterexample inputs against the body and failed clause\n      2. fix the body, strengthen requires, or correct the ensures clause\n      3. rerun `mumei verify` after the edit\n    repair candidates:\n      - `amount <= balance` [validated for this atom; review caller impact]\nmumei::verification\n\n  × Verification Error: Postcondition (ensures) is not satisfied.\n   ╭─[playground.mm:1:1]\n 1 │ atom withdraw(balance: i64, amount: i64) -> i64\n   · ──┬─\n   ·   ╰── verification failed here\n 2 │     requires: balance >= 0 && amount >= 0;\n   ╰────\n  help: ensures の条件を確認してください。body の返り値が事後条件を満たすか検討してください\n        The postcondition holds for some inputs but not all.\n\n\n❌ Verification: 0 passed, 1 failed, 0 unverifiable, 0 skipped (cached), 0 Lean escalation candidate(s)\n  scope: no unqualified success claim; any partial evidence covers only checked contract obligations under the recorded solver semantics and declared effect boundaries\n  not established: runtime behavior outside the solver model, host-language equivalence, and trusted/skipped/inconclusive boundaries"
+          }
+        },
+        "repaired": {
+          "label": "Repaired",
+          "source_path": "examples/scalar_beachhead/withdraw_verified.mm",
+          "source": "atom withdraw(balance: i64, amount: i64) -> i64\n    requires: balance >= 0 && amount >= 0 && amount <= balance;\n    ensures: result >= 0;\n    effects: [];\n    body: balance - amount;\n",
+          "established": "With amount <= balance required, the result is never negative.",
+          "not_established": "Caller compliance with amount <= balance, and fixed-width overflow behavior.",
+          "result": {
+            "outcome_class": "passed",
+            "exit_code": 0,
+            "message": null,
+            "scope_profile": [
+              "scope: i64=int/unbounded, f64=exact-rational, effects=none"
+            ],
+            "counterexamples": [],
+            "findings": [],
+            "established_scope": "deductively established claims cover only checked contract obligations under the recorded solver semantics and declared effect boundaries",
+            "not_established": "runtime behavior outside the solver model, host-language equivalence, and trusted/skipped/inconclusive boundaries",
+            "run_boundaries": null,
+            "transcript": "🗡️  Mumei verify: verifying 'playground.mm'...\n  ⚖️  'withdraw': verified ✅ [scope: i64=int/unbounded, f64=exact-rational, effects=none]\n\n✅ Verification passed: 1 item(s) verified within the declared scope, 0 Lean escalation candidate(s)\n  scope: deductively established claims cover only checked contract obligations under the recorded solver semantics and declared effect boundaries\n  not established: runtime behavior outside the solver model, host-language equivalence, and trusted/skipped/inconclusive boundaries"
+          }
+        }
+      }
+    },
+    {
+      "id": "safe_div",
+      "title": "Nonzero divisor (safe_div)",
+      "summary": "The divisor may be zero until the contract excludes it.",
+      "variants": {
+        "refuted": {
+          "label": "Refuted",
+          "source_path": "examples/scalar_beachhead/safe_div_refuted.mm",
+          "source": "atom safe_div(numer: i64, denom: i64) -> i64\n    requires: numer >= 0 && denom >= 0;\n    ensures: result >= 0;\n    effects: [];\n    body: numer / denom;\n",
+          "established": "Within the model, the written requires admits a zero divisor.",
+          "not_established": "That any caller actually passes zero.",
+          "result": {
+            "outcome_class": "refuted",
+            "exit_code": 1,
+            "message": null,
+            "scope_profile": [
+              "scope: i64=int/unbounded, f64=exact-rational, effects=none"
+            ],
+            "counterexamples": [
+              {
+                "atom": "safe_div",
+                "inputs": "dividend = 0, divisor = 0",
+                "fidelity": "unrecorded; validation: unvalidated; provenance: complete"
+              }
+            ],
+            "findings": [
+              {
+                "atom": "safe_div",
+                "outcome_class": "refuted",
+                "failure_type": "division_by_zero",
+                "failed_clause": null,
+                "category": "missing_precondition_or_guard",
+                "requires_human_review": false,
+                "weakening_warning": false,
+                "repair_candidates": [
+                  {
+                    "clause": "denom != 0",
+                    "kind": "add_domain_guard",
+                    "validation": "validated",
+                    "review_only": false,
+                    "weakens_contract": false
+                  }
+                ]
+              }
+            ],
+            "established_scope": "no unqualified success claim; any partial evidence covers only checked contract obligations under the recorded solver semantics and declared effect boundaries",
+            "not_established": "runtime behavior outside the solver model, host-language equivalence, and trusted/skipped/inconclusive boundaries",
+            "run_boundaries": null,
+            "transcript": "🗡️  Mumei verify: verifying 'playground.mm'...\n  ? Counterexample unvalidated for atom 'safe_div'\n  🧭 failure triage for 'safe_div' [scope: i64=int/unbounded, f64=exact-rational, effects=none]\n    outcome: refuted — solver evidence refutes the pinned contract within this model\n    counterexample inputs for 'safe_div': dividend = 0, divisor = 0\n    counterexample fidelity: unrecorded; validation: unvalidated; provenance: complete\n    likely cause: division by zero\n    next actions:\n      1. inspect the counterexample inputs against the body and failed clause\n      2. fix the body, strengthen requires, or correct the ensures clause\n      3. rerun `mumei verify` after the edit\n    repair candidates:\n      - `denom != 0` [validated for this atom; review caller impact]\nmumei::verification\n\n  × Verification Error: Potential division by zero. Counter-example: dividend = 0, divisor = 0 [semantic_feedback: {\"counter_example\":{\"dividend\":\"0\",\"divisor\":\"0\"},\"explanation\":\"Division by zero:\n  │ dividend = 0, divisor = 0 (ゼロ除算: 被除数 = 0, 除数 = 0)\",\"failure_type\":\"division_by_zero\",\"suggestion\":\"Add a guard condition `divisor != 0` in the requires clause / requires 句に `divisor !\n  │ = 0` ガード条件を追加してください\"}]\n   ╭─[playground.mm:1:1]\n 1 │ atom safe_div(numer: i64, denom: i64) -> i64\n   · ──┬─\n   ·   ╰── verification failed here\n 2 │     requires: numer >= 0 && denom >= 0;\n   ╰────\n  help: Add a condition divisor != 0 to requires\n\n\n❌ Verification: 0 passed, 1 failed, 0 unverifiable, 0 skipped (cached), 0 Lean escalation candidate(s)\n  scope: no unqualified success claim; any partial evidence covers only checked contract obligations under the recorded solver semantics and declared effect boundaries\n  not established: runtime behavior outside the solver model, host-language equivalence, and trusted/skipped/inconclusive boundaries"
+          }
+        },
+        "repaired": {
+          "label": "Repaired",
+          "source_path": "examples/scalar_beachhead/safe_div_verified.mm",
+          "source": "atom safe_div(numer: i64, denom: i64) -> i64\n    requires: numer >= 0 && denom >= 0 && denom != 0;\n    ensures: result >= 0;\n    effects: [];\n    body: numer / denom;\n",
+          "established": "With denom != 0 required, there is no division by zero and result >= 0.",
+          "not_established": "Caller compliance with denom != 0, and fixed-width overflow behavior.",
+          "result": {
+            "outcome_class": "passed",
+            "exit_code": 0,
+            "message": null,
+            "scope_profile": [
+              "scope: i64=int/unbounded, f64=exact-rational, effects=none"
+            ],
+            "counterexamples": [],
+            "findings": [],
+            "established_scope": "deductively established claims cover only checked contract obligations under the recorded solver semantics and declared effect boundaries",
+            "not_established": "runtime behavior outside the solver model, host-language equivalence, and trusted/skipped/inconclusive boundaries",
+            "run_boundaries": null,
+            "transcript": "🗡️  Mumei verify: verifying 'playground.mm'...\n  ⚖️  'safe_div': verified ✅ [scope: i64=int/unbounded, f64=exact-rational, effects=none]\n\n✅ Verification passed: 1 item(s) verified within the declared scope, 0 Lean escalation candidate(s)\n  scope: deductively established claims cover only checked contract obligations under the recorded solver semantics and declared effect boundaries\n  not established: runtime behavior outside the solver model, host-language equivalence, and trusted/skipped/inconclusive boundaries"
+          }
+        }
+      }
+    },
+    {
+      "id": "clamp",
+      "title": "Interval bounds (clamp)",
+      "summary": "An inverted interval (lo > hi) cannot be clamped into.",
+      "variants": {
+        "refuted": {
+          "label": "Refuted",
+          "source_path": "examples/scalar_beachhead/clamp_refuted.mm",
+          "source": "atom clamp(x: i64, lo: i64, hi: i64) -> i64\n    requires: true;\n    ensures: result >= lo && result <= hi;\n    effects: [];\n    body: {\n        if x < lo { lo } else { if x > hi { hi } else { x } }\n    };\n",
+          "established": "Within the model, an inverted interval violates the bounds guarantee.",
+          "not_established": "Whether callers should reject inverted intervals or the body should handle them.",
+          "result": {
+            "outcome_class": "refuted",
+            "exit_code": 1,
+            "message": null,
+            "scope_profile": [
+              "scope: i64=int/unbounded, f64=exact-rational, effects=none"
+            ],
+            "counterexamples": [
+              {
+                "atom": "clamp",
+                "inputs": "hi = -1, lo = 0, x = -1 (violates `result >= lo && result <= hi`)",
+                "fidelity": "exact; validation: validated; provenance: complete"
+              }
+            ],
+            "findings": [
+              {
+                "atom": "clamp",
+                "outcome_class": "refuted",
+                "failure_type": "postcondition_violated",
+                "failed_clause": "result <= hi",
+                "category": "contract_violation",
+                "requires_human_review": false,
+                "weakening_warning": false,
+                "repair_candidates": [
+                  {
+                    "clause": "lo <= x",
+                    "kind": "add_precondition",
+                    "validation": "rejected",
+                    "review_only": false,
+                    "weakens_contract": false
+                  },
+                  {
+                    "clause": "lo <= hi",
+                    "kind": "add_precondition",
+                    "validation": "validated",
+                    "review_only": false,
+                    "weakens_contract": false
+                  },
+                  {
+                    "clause": "x >= 0",
+                    "kind": "add_precondition",
+                    "validation": "rejected",
+                    "review_only": false,
+                    "weakens_contract": false
+                  },
+                  {
+                    "clause": "hi >= 0",
+                    "kind": "add_precondition",
+                    "validation": "rejected",
+                    "review_only": false,
+                    "weakens_contract": false
+                  }
+                ]
+              }
+            ],
+            "established_scope": "no unqualified success claim; any partial evidence covers only checked contract obligations under the recorded solver semantics and declared effect boundaries",
+            "not_established": "runtime behavior outside the solver model, host-language equivalence, and trusted/skipped/inconclusive boundaries",
+            "run_boundaries": null,
+            "transcript": "🗡️  Mumei verify: verifying 'playground.mm'...\n  ✓ Counterexample validated for atom 'clamp'\n  🧭 failure triage for 'clamp' [scope: i64=int/unbounded, f64=exact-rational, effects=none]\n    outcome: refuted — solver evidence refutes the pinned contract within this model\n    violated clause: ensures `result <= hi`\n    counterexample inputs for 'clamp': hi = -1, lo = 0, x = -1 (violates `result >= lo && result <= hi`)\n    counterexample fidelity: exact; validation: validated; provenance: complete\n    likely cause: implementation, missing precondition, or overstrong postcondition\n    next actions:\n      1. inspect the counterexample inputs against the body and failed clause\n      2. fix the body, strengthen requires, or correct the ensures clause\n      3. rerun `mumei verify` after the edit\n    repair candidates:\n      - `lo <= hi` [validated for this atom; review caller impact]\nmumei::verification\n\n  × Verification Error: Postcondition (ensures) is not satisfied.\n   ╭─[playground.mm:1:1]\n 1 │ atom clamp(x: i64, lo: i64, hi: i64) -> i64\n   · ──┬─\n   ·   ╰── verification failed here\n 2 │     requires: true;\n   ╰────\n  help: ensures の条件を確認してください。body の返り値が事後条件を満たすか検討してください\n        The postcondition holds for some inputs but not all.\n\n\n❌ Verification: 0 passed, 1 failed, 0 unverifiable, 0 skipped (cached), 0 Lean escalation candidate(s)\n  scope: no unqualified success claim; any partial evidence covers only checked contract obligations under the recorded solver semantics and declared effect boundaries\n  not established: runtime behavior outside the solver model, host-language equivalence, and trusted/skipped/inconclusive boundaries"
+          }
+        },
+        "repaired": {
+          "label": "Repaired",
+          "source_path": "examples/scalar_beachhead/clamp_verified.mm",
+          "source": "atom clamp(x: i64, lo: i64, hi: i64) -> i64\n    requires: lo <= hi;\n    ensures: result >= lo && result <= hi;\n    effects: [];\n    body: {\n        if x < lo { lo } else { if x > hi { hi } else { x } }\n    };\n",
+          "established": "With lo <= hi required, the result lies in [lo, hi] on every branch.",
+          "not_established": "Caller compliance with lo <= hi.",
+          "result": {
+            "outcome_class": "passed",
+            "exit_code": 0,
+            "message": null,
+            "scope_profile": [
+              "scope: i64=int/unbounded, f64=exact-rational, effects=none"
+            ],
+            "counterexamples": [],
+            "findings": [],
+            "established_scope": "deductively established claims cover only checked contract obligations under the recorded solver semantics and declared effect boundaries",
+            "not_established": "runtime behavior outside the solver model, host-language equivalence, and trusted/skipped/inconclusive boundaries",
+            "run_boundaries": null,
+            "transcript": "🗡️  Mumei verify: verifying 'playground.mm'...\n  ⚖️  'clamp': verified ✅ [scope: i64=int/unbounded, f64=exact-rational, effects=none]\n\n✅ Verification passed: 1 item(s) verified within the declared scope, 0 Lean escalation candidate(s)\n  scope: deductively established claims cover only checked contract obligations under the recorded solver semantics and declared effect boundaries\n  not established: runtime behavior outside the solver model, host-language equivalence, and trusted/skipped/inconclusive boundaries"
+          }
+        }
+      }
+    },
+    {
+      "id": "contradictory_spec",
+      "title": "Contradictory spec (discount_price)",
+      "summary": "An unsatisfiable requires would make any guarantee vacuous, so it is rejected before proof.",
+      "variants": {
+        "refuted": {
+          "label": "Contradictory spec",
+          "source_path": "examples/scalar_beachhead/contradictory_spec_refuted.mm",
+          "source": "atom discount_price(price: i64) -> i64\n    requires: price > 100 && price < 50;\n    ensures: result >= 0;\n    effects: [];\n    body: price - 10;\n",
+          "established": "The requires clause cannot be satisfied.",
+          "not_established": "Any implementation defect or implementation correctness: no proof was attempted.",
+          "result": {
+            "outcome_class": "contradictory_spec",
+            "exit_code": 1,
+            "message": null,
+            "scope_profile": [
+              "scope: i64=int/unbounded, f64=exact-rational, effects=none"
+            ],
+            "counterexamples": [],
+            "findings": [
+              {
+                "atom": "discount_price",
+                "outcome_class": "contradictory_spec",
+                "failure_type": "requires_unsat",
+                "failed_clause": null,
+                "category": "contradictory_spec",
+                "requires_human_review": true,
+                "weakening_warning": false,
+                "repair_candidates": []
+              }
+            ],
+            "established_scope": "no unqualified success claim; any partial evidence covers only checked contract obligations under the recorded solver semantics and declared effect boundaries",
+            "not_established": "runtime behavior outside the solver model, host-language equivalence, and trusted/skipped/inconclusive boundaries",
+            "run_boundaries": null,
+            "transcript": "🗡️  Mumei verify: verifying 'playground.mm'...\n  ? Counterexample unvalidated for atom 'discount_price'\n  🧭 failure triage for 'discount_price' [scope: i64=int/unbounded, f64=exact-rational, effects=none]\n    outcome: contradictory spec — the written constraints cannot be satisfied together\n    evidence: specification-quality finding; no implementation counterexample is claimed\n    likely cause: contradictory requires/ensures constraints\n    next actions:\n      1. remove or weaken the contradictory constraints\n      2. rerun verification before changing the implementation\nmumei::verification\n\n  × Verification Error: Spec contradiction in atom 'discount_price': requires clause is unsatisfiable before proof attempt\n   ╭─[playground.mm:1:1]\n 1 │ atom discount_price(price: i64) -> i64\n   · ──┬─\n   ·   ╰── verification failed here\n 2 │     requires: price > 100 && price < 50;\n   ╰────\n  help: SpecValidation failed before proof attempt (kind: requires_unsat, constraints: [\"price > 100 && price < 50\"]). The preconditions for atom 'discount_price' cannot all be true at the same\n        time: price > 100 && price < 50. requires clause is unsatisfiable before proof attempt. Suggested fix: Relax or remove one of the preconditions so the input domain is non-empty. Review:\n        price > 100 && price < 50\n\n\n❌ Verification: 0 passed, 1 failed, 0 unverifiable, 0 skipped (cached), 0 Lean escalation candidate(s)\n  scope: no unqualified success claim; any partial evidence covers only checked contract obligations under the recorded solver semantics and declared effect boundaries\n  not established: runtime behavior outside the solver model, host-language equivalence, and trusted/skipped/inconclusive boundaries"
+          }
+        },
+        "repaired": {
+          "label": "Repaired",
+          "source_path": "examples/scalar_beachhead/contradictory_spec_verified.mm",
+          "source": "atom discount_price(price: i64) -> i64\n    requires: price >= 50 && price <= 100;\n    ensures: result >= 0;\n    effects: [];\n    body: price - 10;\n",
+          "established": "The precondition is satisfiable and every input in [50, 100] gives result >= 0.",
+          "not_established": "That [50, 100] is the intended business domain.",
+          "result": {
+            "outcome_class": "passed",
+            "exit_code": 0,
+            "message": null,
+            "scope_profile": [
+              "scope: i64=int/unbounded, f64=exact-rational, effects=none"
+            ],
+            "counterexamples": [],
+            "findings": [],
+            "established_scope": "deductively established claims cover only checked contract obligations under the recorded solver semantics and declared effect boundaries",
+            "not_established": "runtime behavior outside the solver model, host-language equivalence, and trusted/skipped/inconclusive boundaries",
+            "run_boundaries": null,
+            "transcript": "🗡️  Mumei verify: verifying 'playground.mm'...\n  ⚖️  'discount_price': verified ✅ [scope: i64=int/unbounded, f64=exact-rational, effects=none]\n\n✅ Verification passed: 1 item(s) verified within the declared scope, 0 Lean escalation candidate(s)\n  scope: deductively established claims cover only checked contract obligations under the recorded solver semantics and declared effect boundaries\n  not established: runtime behavior outside the solver model, host-language equivalence, and trusted/skipped/inconclusive boundaries"
+          }
+        }
+      }
+    },
+    {
+      "id": "bounded_counter",
+      "title": "State transition: bounded counter",
+      "summary": "A transition with a guard that is too wide leaves the invariant 0..3.",
+      "variants": {
+        "refuted": {
+          "label": "Refuted",
+          "source_path": "examples/model_interop/bounded_counter_refuted.mm",
+          "source": "atom increment(n: i64) -> i64\n    requires: n >= 0 && n <= 3;\n    ensures: result == n + 1;\n    ensures: result >= 0;\n    ensures: result <= 3;\n    effects: [];\n    body: n + 1;\n",
+          "established": "Within the model, one step from an admitted state leaves the invariant.",
+          "not_established": "That the atom matches an external TLA+/Quint model.",
+          "result": {
+            "outcome_class": "refuted",
+            "exit_code": 1,
+            "message": null,
+            "scope_profile": [
+              "scope: i64=int/unbounded, f64=exact-rational, effects=none"
+            ],
+            "counterexamples": [
+              {
+                "atom": "increment",
+                "inputs": "n = 3 (violates `((result == n + 1) && (result >= 0)) && (result <= 3)`)",
+                "fidelity": "exact; validation: validated; provenance: complete"
+              }
+            ],
+            "findings": [
+              {
+                "atom": "increment",
+                "outcome_class": "refuted",
+                "failure_type": "postcondition_violated",
+                "failed_clause": "result <= 3",
+                "category": "contract_violation",
+                "requires_human_review": true,
+                "weakening_warning": true,
+                "repair_candidates": [
+                  {
+                    "clause": "(result <= 3) || (n == 3)",
+                    "kind": "postcondition_weakening_review",
+                    "validation": "not_validated",
+                    "review_only": true,
+                    "weakens_contract": true
+                  }
+                ]
+              }
+            ],
+            "established_scope": "no unqualified success claim; any partial evidence covers only checked contract obligations under the recorded solver semantics and declared effect boundaries",
+            "not_established": "runtime behavior outside the solver model, host-language equivalence, and trusted/skipped/inconclusive boundaries",
+            "run_boundaries": null,
+            "transcript": "🗡️  Mumei verify: verifying 'playground.mm'...\n  ✓ Counterexample validated for atom 'increment'\n  🧭 failure triage for 'increment' [scope: i64=int/unbounded, f64=exact-rational, effects=none]\n    outcome: refuted — solver evidence refutes the pinned contract within this model\n    violated clause: ensures `result <= 3`\n    counterexample inputs for 'increment': n = 3 (violates `((result == n + 1) && (result >= 0)) && (result <= 3)`)\n    counterexample fidelity: exact; validation: validated; provenance: complete\n    likely cause: implementation, missing precondition, or overstrong postcondition\n    next actions:\n      1. inspect the counterexample inputs against the body and failed clause\n      2. fix the body, strengthen requires, or correct the ensures clause\n      3. rerun `mumei verify` after the edit\n    repair candidates:\n      - `(result <= 3) || (n == 3)` [review-only, weakens contract]\nmumei::verification\n\n  × Verification Error: Postcondition (ensures) is not satisfied.\n   ╭─[playground.mm:1:1]\n 1 │ atom increment(n: i64) -> i64\n   · ──┬─\n   ·   ╰── verification failed here\n 2 │     requires: n >= 0 && n <= 3;\n   ╰────\n  help: ensures の条件を確認してください。body の返り値が事後条件を満たすか検討してください\n        The postcondition holds for some inputs but not all.\n\n\n❌ Verification: 0 passed, 1 failed, 0 unverifiable, 0 skipped (cached), 0 Lean escalation candidate(s)\n  scope: no unqualified success claim; any partial evidence covers only checked contract obligations under the recorded solver semantics and declared effect boundaries\n  not established: runtime behavior outside the solver model, host-language equivalence, and trusted/skipped/inconclusive boundaries"
+          }
+        },
+        "repaired": {
+          "label": "Repaired",
+          "source_path": "examples/model_interop/bounded_counter_verified.mm",
+          "source": "atom init_counter() -> i64\n    requires: true;\n    ensures: result == 0 && result >= 0 && result <= 3;\n    effects: [];\n    body: 0;\n\natom increment(n: i64) -> i64\n    requires: n >= 0 && n <= 3 && n < 3;\n    ensures: result == n + 1;\n    ensures: result >= 0;\n    ensures: result <= 3;\n    effects: [];\n    body: n + 1;\n",
+          "established": "The initial value satisfies the invariant and one guarded step preserves it.",
+          "not_established": "Model correspondence, interleavings, liveness, fairness and deadlock freedom.",
+          "result": {
+            "outcome_class": "passed",
+            "exit_code": 0,
+            "message": null,
+            "scope_profile": [
+              "scope: i64=int/unbounded, f64=exact-rational, effects=none"
+            ],
+            "counterexamples": [],
+            "findings": [],
+            "established_scope": "deductively established claims cover only checked contract obligations under the recorded solver semantics and declared effect boundaries",
+            "not_established": "runtime behavior outside the solver model, host-language equivalence, and trusted/skipped/inconclusive boundaries",
+            "run_boundaries": null,
+            "transcript": "🗡️  Mumei verify: verifying 'playground.mm'...\n  ⚖️  'init_counter': verified ✅ [scope: i64=int/unbounded, f64=exact-rational, effects=none]\n  ⚖️  'increment': verified ✅ [scope: i64=int/unbounded, f64=exact-rational, effects=none]\n\n✅ Verification passed: 2 item(s) verified within the declared scope, 0 Lean escalation candidate(s)\n  scope: deductively established claims cover only checked contract obligations under the recorded solver semantics and declared effect boundaries\n  not established: runtime behavior outside the solver model, host-language equivalence, and trusted/skipped/inconclusive boundaries"
+          }
+        }
+      }
+    },
+    {
+      "id": "semaphore",
+      "title": "State transition: semaphore",
+      "summary": "Releasing without a held permit breaks the invariant 0..2.",
+      "variants": {
+        "refuted": {
+          "label": "Refuted",
+          "source_path": "docs/tutorials/03-state-transition-mapping.md#release_unguarded.mm",
+          "source": "atom release(held: i64) -> i64\n    requires: held >= 0 && held <= 2;\n    ensures: result == held - 1;\n    ensures: result >= 0 && result <= 2;\n    effects: [];\n    body: held - 1;\n",
+          "established": "Within the model, release from held = 0 leaves the invariant.",
+          "not_established": "That the suggested exception is acceptable: it gives up the invariant.",
+          "result": {
+            "outcome_class": "refuted",
+            "exit_code": 1,
+            "message": null,
+            "scope_profile": [
+              "scope: i64=int/unbounded, f64=exact-rational, effects=none"
+            ],
+            "counterexamples": [
+              {
+                "atom": "release",
+                "inputs": "held = 0 (violates `(result == held - 1) && (result >= 0 && result <= 2)`)",
+                "fidelity": "exact; validation: validated; provenance: complete"
+              }
+            ],
+            "findings": [
+              {
+                "atom": "release",
+                "outcome_class": "refuted",
+                "failure_type": "postcondition_violated",
+                "failed_clause": "result >= 0 && result <= 2",
+                "category": "contract_violation",
+                "requires_human_review": true,
+                "weakening_warning": true,
+                "repair_candidates": [
+                  {
+                    "clause": "(result >= 0 && result <= 2) || (held == 0)",
+                    "kind": "postcondition_weakening_review",
+                    "validation": "not_validated",
+                    "review_only": true,
+                    "weakens_contract": true
+                  }
+                ]
+              }
+            ],
+            "established_scope": "no unqualified success claim; any partial evidence covers only checked contract obligations under the recorded solver semantics and declared effect boundaries",
+            "not_established": "runtime behavior outside the solver model, host-language equivalence, and trusted/skipped/inconclusive boundaries",
+            "run_boundaries": null,
+            "transcript": "🗡️  Mumei verify: verifying 'playground.mm'...\n  ✓ Counterexample validated for atom 'release'\n  🧭 failure triage for 'release' [scope: i64=int/unbounded, f64=exact-rational, effects=none]\n    outcome: refuted — solver evidence refutes the pinned contract within this model\n    violated clause: ensures `result >= 0 && result <= 2`\n    counterexample inputs for 'release': held = 0 (violates `(result == held - 1) && (result >= 0 && result <= 2)`)\n    counterexample fidelity: exact; validation: validated; provenance: complete\n    likely cause: implementation, missing precondition, or overstrong postcondition\n    next actions:\n      1. inspect the counterexample inputs against the body and failed clause\n      2. fix the body, strengthen requires, or correct the ensures clause\n      3. rerun `mumei verify` after the edit\n    repair candidates:\n      - `(result >= 0 && result <= 2) || (held == 0)` [review-only, weakens contract]\nmumei::verification\n\n  × Verification Error: Postcondition (ensures) is not satisfied.\n   ╭─[playground.mm:1:1]\n 1 │ atom release(held: i64) -> i64\n   · ──┬─\n   ·   ╰── verification failed here\n 2 │     requires: held >= 0 && held <= 2;\n   ╰────\n  help: ensures の条件を確認してください。body の返り値が事後条件を満たすか検討してください\n        The postcondition holds for some inputs but not all.\n\n\n❌ Verification: 0 passed, 1 failed, 0 unverifiable, 0 skipped (cached), 0 Lean escalation candidate(s)\n  scope: no unqualified success claim; any partial evidence covers only checked contract obligations under the recorded solver semantics and declared effect boundaries\n  not established: runtime behavior outside the solver model, host-language equivalence, and trusted/skipped/inconclusive boundaries"
+          }
+        },
+        "repaired": {
+          "label": "Repaired",
+          "source_path": "docs/tutorials/03-state-transition-mapping.md#semaphore.mm",
+          "source": "atom init_held() -> i64\n    requires: true;\n    ensures: result == 0;\n    ensures: result >= 0 && result <= 2;\n    effects: [];\n    body: 0;\n\natom acquire(held: i64) -> i64\n    requires: held >= 0 && held <= 2 && held < 2;\n    ensures: result == held + 1;\n    ensures: result >= 0 && result <= 2;\n    effects: [];\n    body: held + 1;\n\natom release(held: i64) -> i64\n    requires: held >= 0 && held <= 2 && held > 0;\n    ensures: result == held - 1;\n    ensures: result >= 0 && result <= 2;\n    effects: [];\n    body: held - 1;\n",
+          "established": "The initial value satisfies the invariant and each guarded action preserves it for one step.",
+          "not_established": "Model correspondence, atomicity and interleavings, liveness, fairness and deadlock freedom.",
+          "result": {
+            "outcome_class": "passed",
+            "exit_code": 0,
+            "message": null,
+            "scope_profile": [
+              "scope: i64=int/unbounded, f64=exact-rational, effects=none"
+            ],
+            "counterexamples": [],
+            "findings": [],
+            "established_scope": "deductively established claims cover only checked contract obligations under the recorded solver semantics and declared effect boundaries",
+            "not_established": "runtime behavior outside the solver model, host-language equivalence, and trusted/skipped/inconclusive boundaries",
+            "run_boundaries": null,
+            "transcript": "🗡️  Mumei verify: verifying 'playground.mm'...\n  ⚖️  'init_held': verified ✅ [scope: i64=int/unbounded, f64=exact-rational, effects=none]\n  ⚖️  'acquire': verified ✅ [scope: i64=int/unbounded, f64=exact-rational, effects=none]\n  ⚖️  'release': verified ✅ [scope: i64=int/unbounded, f64=exact-rational, effects=none]\n\n✅ Verification passed: 3 item(s) verified within the declared scope, 0 Lean escalation candidate(s)\n  scope: deductively established claims cover only checked contract obligations under the recorded solver semantics and declared effect boundaries\n  not established: runtime behavior outside the solver model, host-language equivalence, and trusted/skipped/inconclusive boundaries"
+          }
+        }
+      }
+    }
+  ]
+}
