@@ -34,4 +34,5 @@ jobs:
             tests/test_measure_dual_checker_release_profile.py \
             tests/test_measure_ux_baseline.py \
             tests/test_assurance_rendering_schema.py \
-            tests/test_observe_hardware_steps.py -q
+            tests/test_observe_hardware_steps.py \
+            tests/test_playground.py -q

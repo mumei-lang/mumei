@@ -14,12 +14,14 @@ on:
       - 'src/**'
       - 'scripts/install.sh'
       - 'scripts/observe_hardware_steps.py'
+      - 'scripts/playground_local_server.py'
       - 'scripts/setup*'
       - 'tests/**'
       - 'docs/CLI_REFERENCE.md'
       - 'docs/ENV_REFERENCE.md'
       - 'docs/README.md'
       - 'docs/tutorials/**'
+      - 'docs/playground/**'
       - 'std/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
@@ -104,6 +106,20 @@ jobs:
             --skip nlsat_first_fixture_outside_window_keeps_lean_escalation
           # rust-cache recurses into target/tmp and would keep these FFI intermediates.
           rm -rf -- target/tmp/mumei-run-ffi-build
+
+      - name: Set up Python for playground tests
+        if: matrix.suite == 'main'
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Playground snapshots and runner against the built verifier
+        if: matrix.suite == 'main'
+        env:
+          PLAYGROUND_REQUIRE_VERIFIER: '1'
+        run: |
+          python -m pip install pytest
+          python -m pytest tests/test_playground.py -q
 
       - name: Slow Machine TV integration tests
         if: matrix.suite == 'machine-tv'
