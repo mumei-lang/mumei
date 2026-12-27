@@ -1077,16 +1077,23 @@ fn settled_without_lean(atom: &parser::Atom, module_env: &verification::ModuleEn
         .should_escalate
 }
 
+fn is_lsp_input_error(atom: &parser::Atom, error: &verification::MumeiError) -> bool {
+    verification::unsupported_semantics_value(atom).is_some()
+        || error.is_encoding_error()
+        || !matches!(error, verification::MumeiError::VerificationError { .. })
+}
+
 fn classify_lsp_failure(
     atom: &parser::Atom,
     module_env: &verification::ModuleEnv,
     error: &verification::MumeiError,
 ) -> (String, Option<verification::LeanEscalationClassification>) {
+    if is_lsp_input_error(atom, error) {
+        return ("skipped".to_string(), None);
+    }
     let error_text = error.to_detail().message;
-    let is_encoding_error = error.is_encoding_error();
-    let is_unverifiable =
-        !is_encoding_error && verification::is_unverifiable_error_message(&error_text);
-    let z3_result = if is_unverifiable || is_encoding_error {
+    let is_unverifiable = verification::is_unverifiable_error_message(&error_text);
+    let z3_result = if is_unverifiable {
         "skipped".to_string()
     } else {
         verification::z3_result_from_error_message(&error_text)
@@ -1119,6 +1126,7 @@ fn lsp_failure_feedback(
         error,
     );
     let outcome = match z3_result {
+        _ if is_lsp_input_error(atom, error) => OutcomeClass::EncodingError,
         "timeout" => OutcomeClass::Timeout,
         "resource_limit"
         | verification::TEMPORAL_MERGE_BUDGET_EXCEEDED
@@ -1132,6 +1140,12 @@ fn lsp_failure_feedback(
             ) =>
         {
             OutcomeClass::Unknown
+        }
+        _ if feedback.outcome_class == OutcomeClass::Unknown
+            && error.verdict() != Some(verification::VerdictKind::Inconclusive)
+            && error.solver_unknown_reason().is_none() =>
+        {
+            OutcomeClass::EncodingError
         }
         _ => feedback.outcome_class,
     };
@@ -2489,6 +2503,36 @@ mod tests {
             .collect();
         assert_eq!(statuses.len(), 1);
         assert_eq!(statuses[0]["data"]["atom"], "concrete");
+    }
+
+    #[test]
+    fn lsp_reports_pre_verification_errors_as_errors() {
+        for (source, message) in [
+            (
+                "atom f(x: i64) -> i64 semantics: bitvector; body: x;",
+                "unknown semantics mode",
+            ),
+            (
+                "atom f(x: [[i64]]) -> i64 body: 0;",
+                "uses a nested array type",
+            ),
+        ] {
+            let diagnostics = diagnose("file:///test.mm", source);
+            let diagnostic = diagnostics
+                .iter()
+                .find(|diag| diag["message"].as_str().unwrap().contains(message))
+                .unwrap_or_else(|| panic!("missing {message:?} diagnostic: {diagnostics:?}"));
+            assert_eq!(diagnostic["severity"], 1);
+            assert_eq!(
+                diagnostic["data"]["verification_status"]["inconclusive"],
+                false
+            );
+            assert_eq!(
+                diagnostic["data"]["failure_triage"]["outcome_class"],
+                "encoding_error"
+            );
+            assert!(diagnostic["data"].get("lean_escalation").is_none());
+        }
     }
 
     #[test]
