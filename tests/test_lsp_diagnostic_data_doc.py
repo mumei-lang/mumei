@@ -13,11 +13,16 @@ MECHANICAL_DATA_KEY_ALLOWLIST = {"escalation_reason"}
 
 
 def _emitted_sources_and_data_keys() -> tuple[set[str], set[str]]:
-    """Scan literal source fields, data.insert calls, and literal data objects."""
+    """Scan literal source fields, data writes, and literal data objects."""
     source = LSP_SOURCE.read_text(encoding="utf-8")
     sources = set(re.findall(r'"source"\s*:\s*"([^"]+)"', source))
     keys = set(re.findall(r'data\.insert\("([^"]+)"\.to_string\(\)', source))
-    for data_object in re.findall(r'"data"\s*:\s*\{(.*?)\}', source, re.DOTALL):
+    keys.update(re.findall(r'\bdata\s*\[\s*"([^"]+)"\s*\]\s*=(?!=)', source))
+    for data_object in re.findall(
+        r'(?:"data"\s*:\s*|\blet\s+mut\s+data\s*=\s*json!\(\s*)\{(.*?)\}',
+        source,
+        re.DOTALL,
+    ):
         keys.update(re.findall(r'"([^"]+)"\s*:', data_object))
     for key in MECHANICAL_DATA_KEY_ALLOWLIST:
         assert f'"{key}"' in source, f"allowlisted key is no longer emitted: {key}"
@@ -44,6 +49,16 @@ def _documented_sources_and_data_keys() -> tuple[set[str], set[str]]:
             "kind",
             "score",
             "clause",
+            "verification_status",
+            "scope",
+            "label",
+            "inconclusive",
+            "failure_triage",
+            "violated_clause",
+            "violated_clause_label",
+            "counterexample_inputs",
+            "likely_cause",
+            "next_actions",
         )
         if (
             re.search(rf"`{re.escape(key)}`", doc)
