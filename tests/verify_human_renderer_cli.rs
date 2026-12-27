@@ -13,18 +13,21 @@ fn mumei_command(current_dir: &Path) -> Command {
     command
 }
 
-fn run_verify(dir: &Path, source: &str, extra_args: &[&str]) -> Output {
-    let input = dir.join("input.mm");
-    fs::write(&input, source).expect("write input");
-    let mut args = vec![
+fn verify_command(dir: &Path, input: &str) -> Command {
+    let mut command = mumei_command(dir);
+    command.args([
         "verify",
-        input.to_str().expect("utf8 input path"),
+        input,
         "--report-dir",
         dir.to_str().expect("utf8 report path"),
-    ];
-    args.extend_from_slice(extra_args);
-    mumei_command(dir)
-        .args(args)
+    ]);
+    command
+}
+
+fn run_verify(dir: &Path, source: &str, extra_args: &[&str]) -> Output {
+    fs::write(dir.join("input.mm"), source).expect("write input");
+    verify_command(dir, "input.mm")
+        .args(extra_args)
         .output()
         .expect("run mumei verify")
 }
@@ -202,6 +205,11 @@ fn success_output_is_scope_qualified() {
         "{stdout}"
     );
     assert!(stdout.contains("artifacts: report directory"), "{stdout}");
+    assert!(
+        stdout.contains("Verification passed: 1 item(s) verified within the declared scope"),
+        "{stdout}"
+    );
+    assert!(output.stderr.is_empty(), "{}", stderr(&output));
 }
 
 #[test]
@@ -253,6 +261,83 @@ fn cached_reuse_is_not_rendered_as_fresh_solver_evidence() {
     assert!(
         stdout.contains("0 item(s) verified within the declared scope, 1 skipped (unchanged)"),
         "{stdout}"
+    );
+}
+
+#[test]
+fn certified_import_reuse_is_not_rendered_as_fresh_solver_evidence() {
+    let dir = temp_case("import-reuse");
+    fs::write(dir.path().join("library.mm"), SUCCESS_SOURCE).expect("write library");
+    let seed = verify_command(dir.path(), "library.mm")
+        .arg("--proof-cert")
+        .output()
+        .expect("certify library");
+    assert!(seed.status.success(), "{}", stderr(&seed));
+
+    let output = run_verify(
+        dir.path(),
+        r#"import "./library.mm" as lib;
+
+atom checked_step(x: i64) -> i64
+requires: x >= 0;
+ensures: result > x;
+body: lib::increment(x);
+"#,
+        &["--strict-imports", "--cross-spec-files", "library.mm"],
+    );
+    let stdout = stdout(&output);
+    assert!(output.status.success(), "{stdout}\n{}", stderr(&output));
+    assert!(
+        stdout.contains("'increment': skipped (imported, contract-trusted) [scope: contract boundary reused; no fresh solver evidence in this run]"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("'checked_step': verified ✅ [scope:"),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("'increment': verified"), "{stdout}");
+    assert!(
+        stdout.contains("boundaries in this run: 1 imported-contract reuse"),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn proof_store_reuse_is_distinct_from_project_cache_and_fresh_verification() {
+    let store = temp_case("proof-store");
+    let seed = temp_case("store-seed");
+    let consumer = temp_case("store-consumer");
+    let verify = |dir: &Path| {
+        fs::write(dir.join("input.mm"), SUCCESS_SOURCE).expect("write input");
+        let output = verify_command(dir, "input.mm")
+            .arg("--proof-store")
+            .env("MUMEI_PROOF_STORE", store.path())
+            .output()
+            .expect("run mumei verify with proof store");
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            stdout(&output),
+            stderr(&output)
+        );
+        stdout(&output)
+    };
+
+    let fresh = verify(seed.path());
+    assert!(
+        fresh.contains("'increment': verified ✅ [scope:"),
+        "{fresh}"
+    );
+    let reused = verify(consumer.path());
+    assert!(
+        reused.contains("'increment': skipped (reused from proof store) ⏩ [scope: cached prior evidence; no fresh solver invocation]"),
+        "{reused}"
+    );
+    assert!(!reused.contains("'increment': verified"), "{reused}");
+    assert!(!reused.contains("skipped (unchanged, cached)"), "{reused}");
+    assert!(
+        reused.contains("boundaries in this run: 1 cached/no fresh solver"),
+        "{reused}"
     );
 }
 
@@ -380,6 +465,45 @@ fn checked_ensures_failure_is_an_obligation_not_a_proof_claim() {
 }
 
 #[test]
+fn mixed_clause_modes_render_only_the_four_caller_body_boundaries() {
+    let dir = temp_case("mixed-clause-modes");
+    let output = run_verify(
+        dir.path(),
+        r#"atom bounded(x: i64) -> i64
+requires assume: x >= 0;
+requires check: x < 100;
+requires: x != 50;
+ensures assume: result < 100;
+ensures check: result >= 0;
+ensures: result == x;
+body: x;
+"#,
+        &[],
+    );
+    let stdout = stdout(&output);
+    assert!(output.status.success(), "{stdout}\n{}", stderr(&output));
+    let boundaries: Vec<_> = stdout
+        .lines()
+        .map(str::trim_start)
+        .filter(|line| line.starts_with("clause boundary:"))
+        .collect();
+    assert_eq!(
+        boundaries,
+        [
+            "clause boundary: requires `x >= 0` is a body assumption and not a caller obligation",
+            "clause boundary: requires `x < 100` is a caller obligation and not a body assumption",
+            "clause boundary: ensures `result < 100` is a caller assumption and not a body proof obligation",
+            "clause boundary: ensures `result >= 0` is a body proof obligation and not a caller assumption",
+        ],
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("boundaries in this run: 4 clause-mode override(s)"),
+        "{stdout}"
+    );
+}
+
+#[test]
 fn duplicate_ordinary_and_assumed_requires_do_not_create_a_net_override() {
     let dir = temp_case("duplicate-clause-mode");
     let output = run_verify(dir.path(), DUPLICATE_REQUIREMENT_MODE_SOURCE, &[]);
@@ -421,12 +545,12 @@ fn refutation_output_has_counterexample_scope_fidelity_and_next_actions() {
     let dir = temp_case("refuted");
     let output = run_verify(dir.path(), REFUTED_SOURCE, &[]);
     let stdout = stdout(&output);
+    let stderr = stderr(&output);
 
     assert_eq!(
         output.status.code(),
         Some(1),
-        "stdout:\n{stdout}\nstderr:\n{}",
-        stderr(&output)
+        "stdout:\n{stdout}\nstderr:\n{stderr}"
     );
     for expected in [
         "failure triage for 'withdraw' [scope:",
@@ -443,6 +567,16 @@ fn refutation_output_has_counterexample_scope_fidelity_and_next_actions() {
     ] {
         assert!(stdout.contains(expected), "missing {expected:?}:\n{stdout}");
     }
+    assert!(
+        stderr.contains("Verification: 0 passed, 1 failed"),
+        "{stderr}"
+    );
+    assert!(
+        !stdout.contains("Verification: 0 passed, 1 failed"),
+        "{stdout}"
+    );
+    assert!(!stderr.contains("failure triage for"), "{stderr}");
+    assert!(!stderr.contains("counterexample inputs for"), "{stderr}");
 }
 
 #[test]
@@ -566,6 +700,8 @@ fn parse_error_output_is_scoped_input_error_without_verify_header() {
         "stdout:\n{stdout}\nstderr:\n{stderr}"
     );
     assert!(!stdout.contains("Mumei verify: verifying"), "{stdout}");
+    assert!(stdout.is_empty(), "{stdout}");
+    assert!(stderr.contains("Syntax error(s) in"), "{stderr}");
     assert!(
         stderr.contains(
             "scope: input error before contract obligations; no atoms established or refuted"
@@ -574,6 +710,25 @@ fn parse_error_output_is_scoped_input_error_without_verify_header() {
     );
     assert!(
         stderr.contains("next action: fix the syntax/import/resolution error"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn unreadable_input_is_scoped_on_stderr_without_starting_verification() {
+    let dir = temp_case("missing-input");
+    let output = verify_command(dir.path(), "missing.mm")
+        .output()
+        .expect("run mumei verify");
+    let stderr = stderr(&output);
+
+    assert_eq!(output.status.code(), Some(4), "{stderr}");
+    assert!(output.stdout.is_empty(), "{}", stdout(&output));
+    assert!(stderr.contains("Could not read 'missing.mm'"), "{stderr}");
+    assert!(
+        stderr.contains(
+            "scope: input error before contract obligations; no atoms established or refuted"
+        ),
         "{stderr}"
     );
 }
@@ -671,6 +826,8 @@ fn machine_refutation_json_adds_triage_without_replacing_legacy_feedback() {
     let stdout = stdout(&output);
     let payload: serde_json::Value = serde_json::from_str(&stdout).expect("one JSON document");
     assert_eq!(output.status.code(), Some(1), "{stdout}");
+    assert!(output.stderr.is_empty(), "{}", stderr(&output));
+    assert_eq!(payload["status"], "failed");
     assert_eq!(payload["exit_code"], 1);
     assert_eq!(payload["atom"], "withdraw");
     assert_eq!(payload["failure_type"], "postcondition_violated");
@@ -695,6 +852,77 @@ fn machine_refutation_json_adds_triage_without_replacing_legacy_feedback() {
     assert!(candidates.iter().any(|candidate| {
         candidate["clause"] == "amount <= balance" && candidate["validation"] == "validated"
     }));
+}
+
+#[test]
+fn machine_solver_unknown_is_inconclusive_without_counterexample_evidence() {
+    let dir = temp_case("json-unknown");
+    let output = run_verify(
+        dir.path(),
+        UNKNOWN_SOURCE,
+        &["--json", "--solver-timeout", "50"],
+    );
+    let stdout = stdout(&output);
+    let stderr = stderr(&output);
+    assert_eq!(output.status.code(), Some(3), "{stdout}\n{stderr}");
+    assert!(stderr.is_empty(), "{stderr}");
+    let payload: serde_json::Value = serde_json::from_str(&stdout).expect("one JSON document");
+    assert_eq!(payload["exit_code"], 3);
+    assert_eq!(payload["status"], "inconclusive");
+    assert_eq!(payload["verified"], 0);
+    assert_eq!(payload["failed"], 1);
+    assert!(
+        matches!(
+            payload["outcome_class"].as_str(),
+            Some("timeout" | "unknown")
+        ),
+        "{stdout}"
+    );
+    let diagnostic = &payload["diagnostics"][0];
+    assert_eq!(diagnostic["atom"], "fermat3");
+    assert!(diagnostic["tags"]
+        .as_array()
+        .expect("diagnostic tags")
+        .iter()
+        .any(|tag| tag == "z3_unknown"));
+    let feedback = &payload["structured_feedback"][0];
+    assert_eq!(feedback["outcome_class"], payload["outcome_class"]);
+    assert!(payload.get("counterexample").is_none(), "{stdout}");
+    assert_eq!(
+        feedback.get("reconstruction_loss"),
+        Some(&serde_json::Value::Null)
+    );
+}
+
+#[test]
+fn machine_parse_error_is_input_error_without_atom_evidence() {
+    let dir = temp_case("json-parse-error");
+    let output = run_verify(dir.path(), PARSE_ERROR_SOURCE, &["--json"]);
+    let stdout = stdout(&output);
+    let stderr = stderr(&output);
+    assert_eq!(output.status.code(), Some(4), "{stdout}\n{stderr}");
+    let payload: serde_json::Value = serde_json::from_str(&stdout).expect("one JSON document");
+    assert_eq!(payload["exit_code"], 4);
+    assert_eq!(payload["status"], "input_error");
+    assert_eq!(payload["outcome_class"], "encoding_error");
+    for key in ["verified", "failed", "unverifiable", "skipped"] {
+        assert_eq!(payload[key], 0, "{stdout}");
+    }
+    let diagnostics = payload["diagnostics"]
+        .as_array()
+        .expect("input diagnostics");
+    assert_eq!(diagnostics.len(), 1, "{stdout}");
+    let diagnostic = &diagnostics[0];
+    assert_eq!(diagnostic["code"], "input_error");
+    assert_eq!(diagnostic["severity"], "error");
+    assert_eq!(diagnostic["atom"], "");
+    assert_eq!(diagnostic["message"], payload["raw_reason"]);
+    assert!(payload.get("counterexample").is_none(), "{stdout}");
+    assert!(stderr.contains("Syntax error(s) in"), "{stderr}");
+    assert!(
+        !stderr.contains("scope: input error before contract obligations"),
+        "{stderr}"
+    );
 }
 
 #[test]
