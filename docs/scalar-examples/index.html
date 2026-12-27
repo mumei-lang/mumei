@@ -465,14 +465,16 @@
 
       function parseHash() {
         const raw = (window.location.hash || "").replace(/^#/, "");
-        if (!raw) return;
+        if (!raw) {
+          activeId = examples[0].id;
+          activeMode = "refuted";
+          return;
+        }
         const [idPart, modePart] = raw.split(":");
         if (examples.some((e) => e.id === idPart)) {
           activeId = idPart;
         }
-        if (modePart === "verified" || modePart === "refuted") {
-          activeMode = modePart;
-        }
+        activeMode = modePart === "verified" ? "verified" : "refuted";
       }
 
       function updateHash() {
