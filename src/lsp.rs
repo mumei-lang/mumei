@@ -10,12 +10,20 @@
 //! - `textDocument/completion` — キーワード・atom・effect・type 名補完
 //! - `textDocument/definition` — 定義ジャンプ
 //! - `textDocument/codeLens` — intent drift と spec-code mapping のインライン表示
+//! - `textDocument/codeAction` — 検証済みの修正候補
 //! - `textDocument/publishDiagnostics` — Z3 検証エラーのリアルタイム表示
 //! - `shutdown` / `exit`
 use crate::agent;
+use crate::commands::verify_human;
+use crate::feedback::{infer_failure_type_from_error_text, structured_feedback_for_error};
 use mumei_core::parser;
+use mumei_core::parser::{lexer::Lexer, token::Token};
 use mumei_core::proof_cert;
+use mumei_core::structured_feedback::{
+    OutcomeClass, RepairCandidateKind, RepairValidationStatus, StructuredFeedback,
+};
 use mumei_core::verification;
+use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashMap};
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -34,6 +42,8 @@ pub fn run() {
     let mut documents: HashMap<String, String> = HashMap::new();
     // ファイル URI → パース済みアイテム のキャッシュ（completion/definition 用）
     let mut parsed_items: HashMap<String, Vec<parser::Item>> = HashMap::new();
+    let mut verification_cache = HashMap::<String, DocumentVerification>::new();
+    let mut versioned_workspace_edits = false;
     loop {
         // LSP メッセージを読み取り
         let message = match read_message(&mut reader) {
@@ -55,6 +65,10 @@ pub fn run() {
         let id = json.get("id").cloned();
         match method {
             "initialize" => {
+                versioned_workspace_edits = json
+                    .pointer("/params/capabilities/workspace/workspaceEdit/documentChanges")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
                 let result = serde_json::json!({
                     "capabilities": {
                         "textDocumentSync": 1,
@@ -63,6 +77,7 @@ pub fn run() {
                             "triggerCharacters": [".", ":"]
                         },
                         "definitionProvider": true,
+                        "codeActionProvider": true,
                         "codeLensProvider": {
                             "resolveProvider": true
                         }
@@ -87,7 +102,9 @@ pub fn run() {
                         documents.insert(uri.to_string(), text.to_string());
                         let items = parser::parse_module(text);
                         parsed_items.insert(uri.to_string(), items);
-                        let diagnostics = diagnose(uri, text);
+                        let mut live = DocumentVerification::new(td);
+                        let diagnostics = diagnose(uri, text, &mut live);
+                        verification_cache.insert(uri.to_string(), live);
                         send_diagnostics(&mut writer, uri, &diagnostics);
                     }
                 }
@@ -105,7 +122,9 @@ pub fn run() {
                                     documents.insert(uri.to_string(), text.to_string());
                                     let items = parser::parse_module(text);
                                     parsed_items.insert(uri.to_string(), items);
-                                    let diagnostics = diagnose(uri, text);
+                                    let mut live = DocumentVerification::new(td);
+                                    let diagnostics = diagnose(uri, text, &mut live);
+                                    verification_cache.insert(uri.to_string(), live);
                                     send_diagnostics(&mut writer, uri, &diagnostics);
                                 }
                             }
@@ -119,6 +138,7 @@ pub fn run() {
                         let uri = td.get("uri").and_then(|u| u.as_str()).unwrap_or("");
                         documents.remove(uri);
                         parsed_items.remove(uri);
+                        verification_cache.remove(uri);
                         // diagnostics をクリア
                         send_diagnostics(&mut writer, uri, &[]);
                     }
@@ -138,7 +158,7 @@ pub fn run() {
                         .and_then(|l| l.as_u64())
                         .unwrap_or(0) as usize;
                     if let Some(text) = documents.get(uri) {
-                        build_hover(text, line)
+                        build_hover(text, line, verification_cache.get(uri))
                     } else {
                         None
                     }
@@ -218,7 +238,7 @@ pub fn run() {
                         .and_then(|u| u.as_str())
                         .unwrap_or("");
                     if let Some(text) = documents.get(uri) {
-                        build_code_lenses(text, uri)
+                        build_code_lenses(text, uri, verification_cache.get(uri))
                     } else {
                         serde_json::json!([])
                     }
@@ -234,6 +254,19 @@ pub fn run() {
                     .get("params")
                     .cloned()
                     .unwrap_or_else(|| serde_json::json!({}));
+                if let Some(id) = id {
+                    send_response(&mut writer, id, result);
+                }
+            }
+            "textDocument/codeAction" => {
+                let params = &json["params"];
+                let uri = params["textDocument"]["uri"].as_str().unwrap_or("");
+                let result = match (documents.get(uri), verification_cache.get(uri)) {
+                    (Some(source), Some(cache)) => {
+                        build_code_actions(source, uri, cache, params, versioned_workspace_edits)
+                    }
+                    _ => json!([]),
+                };
                 if let Some(id) = id {
                     send_response(&mut writer, id, result);
                 }
@@ -307,7 +340,7 @@ fn top_level_failure_position(failure: &str) -> Option<(usize, usize)> {
 }
 
 /// ソースコードをパースして diagnostics を生成
-fn diagnose(uri: &str, source: &str) -> Vec<serde_json::Value> {
+fn diagnose(uri: &str, source: &str, cache: &mut DocumentVerification) -> Vec<serde_json::Value> {
     let path = uri_to_path(uri);
     if let Some(path) = path.as_deref() {
         if let Ok(language) = agent::infer_code_language(path) {
@@ -357,14 +390,20 @@ fn diagnose(uri: &str, source: &str) -> Vec<serde_json::Value> {
         let LspLiveVerification {
             settled: live_settled,
             failure: live_failure,
+            atoms,
         } = verify_source_for_lsp(path, source);
+        cache.atoms = atoms;
         if let Some(failure) = live_failure {
             let LspVerifyFailure {
                 error: e,
                 atom: failed_atom,
                 escalation,
-                inconclusive,
+                atom_key,
+                counterexample,
+                counterexample_provenance,
             } = failure;
+            let status = &cache.atoms[&atom_key];
+            let inconclusive = status.inconclusive();
             let detail = e.to_detail();
             // ErrorDetail の Span から直接位置を取得（substring マッチ不要）
             let (line, col) = if detail.span.line > 0 {
@@ -372,29 +411,20 @@ fn diagnose(uri: &str, source: &str) -> Vec<serde_json::Value> {
                     detail.span.line.saturating_sub(1),
                     detail.span.col.saturating_sub(1),
                 )
+            } else if atom_key.0 > 0 {
+                (atom_key.0 - 1, atom_key.1.saturating_sub(1))
             } else {
-                // Span が不明な場合、atom の Span にフォールバック
                 find_error_position(&items, &detail.message)
             };
+            let col = source.lines().nth(line).map_or(col, |text| {
+                text.chars().take(col).map(char::len_utf16).sum()
+            });
             // Feature 3f: Build relatedInformation from MumeiError's #[related] field
             let related_info = build_related_information(uri, &e);
             // Plan 10 (Task 5C): Surface Z3 counter-example in the diagnostic.
             //   - Append "Counter-example: a = 1, b = 2" to the message.
             //   - Stash the structured CE under `data.counterexample` so the
             //     editor extension can render inline ghost-text decorations.
-            let counterexample = match &e {
-                verification::MumeiError::VerificationError { counterexample, .. } => {
-                    counterexample.clone()
-                }
-                _ => None,
-            };
-            let counterexample_provenance = match &e {
-                verification::MumeiError::VerificationError {
-                    counterexample_provenance,
-                    ..
-                } => counterexample_provenance.as_deref().cloned(),
-                _ => None,
-            };
             let mut message = format!("{}", detail);
             // The editor previously reported the Z3 verdict without saying
             // whether the atom is routed to mumei-lean. Escalation state is
@@ -444,11 +474,14 @@ fn diagnose(uri: &str, source: &str) -> Vec<serde_json::Value> {
                     }
                 }
             }
+            message.push_str(&format!("\n\nVerification: {}", status.label()));
+            if let Some(explanation) = &status.explanation {
+                message.push_str(&format!("\n\nFailure explainer\n{explanation}"));
+            }
+            let range = lsp_range(line, col, line, col + 1);
+            cache.failure_range = Some((atom_key, range.clone()));
             let mut diag = serde_json::json!({
-                "range": {
-                    "start": { "line": line, "character": col },
-                    "end": { "line": line, "character": col + 1 }
-                },
+                "range": range,
                 "severity": if inconclusive { 2 } else { 1 },
                 "source": "mumei-z3",
                 "message": message
@@ -456,22 +489,17 @@ fn diagnose(uri: &str, source: &str) -> Vec<serde_json::Value> {
             if !related_info.is_empty() {
                 diag["relatedInformation"] = serde_json::json!(related_info);
             }
-            if counterexample.is_some()
-                || counterexample_provenance.is_some()
-                || escalation_data.is_some()
-            {
-                let mut data = serde_json::Map::new();
-                if let Some(ce) = counterexample {
-                    data.insert("counterexample".to_string(), ce);
-                }
-                if let Some(provenance) = counterexample_provenance {
-                    data.insert("counterexample_provenance".to_string(), provenance);
-                }
-                if let Some(lean) = escalation_data {
-                    data.insert("lean_escalation".to_string(), lean);
-                }
-                diag["data"] = serde_json::Value::Object(data);
+            let mut data = status.data();
+            if let Some(ce) = counterexample {
+                data["counterexample"] = ce;
             }
+            if let Some(provenance) = counterexample_provenance {
+                data["counterexample_provenance"] = provenance;
+            }
+            if let Some(lean) = escalation_data {
+                data["lean_escalation"] = lean;
+            }
+            diag["data"] = data;
             diagnostics.push(diag);
         }
         append_certificate_lean_escalation_diagnostics(
@@ -947,15 +975,85 @@ fn uri_to_path(uri: &str) -> Option<std::path::PathBuf> {
     uri.strip_prefix("file://").map(std::path::PathBuf::from)
 }
 
+type AtomKey = (usize, usize);
+
+fn atom_key(atom: &parser::Atom) -> AtomKey {
+    (atom.span.line, atom.span.col)
+}
+
+#[derive(Default)]
+struct DocumentVerification {
+    version: Option<i64>,
+    atoms: HashMap<AtomKey, AtomVerification>,
+    failure_range: Option<(AtomKey, Value)>,
+}
+
+impl DocumentVerification {
+    fn new(text_document: &Value) -> Self {
+        Self {
+            version: text_document["version"].as_i64(),
+            ..Self::default()
+        }
+    }
+}
+
+struct AtomVerification {
+    scope: String,
+    status: &'static str,
+    feedback: Option<StructuredFeedback>,
+    failure_triage: Option<Value>,
+    explanation: Option<String>,
+}
+
+impl AtomVerification {
+    fn inconclusive(&self) -> bool {
+        matches!(
+            self.feedback
+                .as_ref()
+                .map(|feedback| feedback.outcome_class),
+            Some(
+                OutcomeClass::Timeout
+                    | OutcomeClass::ResourceLimit
+                    | OutcomeClass::UnsupportedFragment
+                    | OutcomeClass::Unknown
+            )
+        )
+    }
+
+    fn label(&self) -> String {
+        let status = if self.inconclusive() {
+            format!("inconclusive ({})", self.status)
+        } else {
+            self.status.to_string()
+        };
+        format!("{status} [scope: {}]", self.scope)
+    }
+
+    fn data(&self) -> Value {
+        let mut data = json!({
+            "verification_status": {
+                "status": self.status,
+                "scope": self.scope,
+                "label": self.label(),
+                "inconclusive": self.inconclusive(),
+            }
+        });
+        if let Some(triage) = &self.failure_triage {
+            data["failure_triage"] = triage.clone();
+        }
+        data
+    }
+}
+
 /// A failed LSP verification, together with the Lean escalation routing that
 /// `mumei verify` would apply to the same atom.
 struct LspVerifyFailure {
     error: verification::MumeiError,
     atom: Option<String>,
+    atom_key: AtomKey,
     escalation: Option<verification::LeanEscalationClassification>,
-    /// Z3 neither proved nor refuted the atom (`mumei verify` exit 3), so the
-    /// diagnostic is a warning rather than an error.
-    inconclusive: bool,
+    counterexample: Option<Value>,
+    counterexample_provenance: Option<Value>,
 }
 
 /// Outcome of the in-process verification pass over a buffer.
@@ -965,6 +1063,7 @@ struct LspLiveVerification {
     /// certificate recorded. An atom Z3 proved but that still escalates
     /// (outside the decidable fragment, `trusted`) is deliberately absent.
     settled: BTreeSet<String>,
+    atoms: HashMap<AtomKey, AtomVerification>,
     /// The first failing atom, if any; verification stops there.
     failure: Option<LspVerifyFailure>,
 }
@@ -977,8 +1076,8 @@ fn settled_without_lean(atom: &parser::Atom, module_env: &verification::ModuleEn
 fn classify_lsp_failure(
     atom: &parser::Atom,
     module_env: &verification::ModuleEnv,
-    error: verification::MumeiError,
-) -> LspVerifyFailure {
+    error: &verification::MumeiError,
+) -> (String, Option<verification::LeanEscalationClassification>) {
     let error_text = error.to_detail().message;
     let is_encoding_error = error.is_encoding_error();
     let is_unverifiable =
@@ -997,13 +1096,189 @@ fn classify_lsp_failure(
     };
     let classification =
         verification::classify_atom_for_lean_escalation(atom, module_env, &z3_result, status);
-    LspVerifyFailure {
+    (
+        z3_result,
+        classification.should_escalate.then_some(classification),
+    )
+}
+
+fn lsp_failure_feedback(
+    atom: &parser::Atom,
+    error: &verification::MumeiError,
+    report: Option<&Value>,
+    z3_result: &str,
+) -> StructuredFeedback {
+    let mut feedback = structured_feedback_for_error(
+        report,
+        &atom.span,
+        infer_failure_type_from_error_text(&error.to_detail().message),
         error,
-        atom: Some(atom.name.clone()),
-        escalation: classification.should_escalate.then_some(classification),
-        inconclusive: is_unverifiable
-            || crate::commands::verify::is_solver_inconclusive(&z3_result),
+    );
+    let outcome = match z3_result {
+        "timeout" => OutcomeClass::Timeout,
+        "resource_limit"
+        | verification::TEMPORAL_MERGE_BUDGET_EXCEEDED
+        | verification::TEMPORAL_STATE_LIMIT_EXCEEDED => OutcomeClass::ResourceLimit,
+        _ if crate::commands::verify::is_solver_inconclusive(z3_result)
+            && !matches!(
+                feedback.outcome_class,
+                OutcomeClass::Timeout
+                    | OutcomeClass::ResourceLimit
+                    | OutcomeClass::UnsupportedFragment
+            ) =>
+        {
+            OutcomeClass::Unknown
+        }
+        _ => feedback.outcome_class,
+    };
+    if outcome != feedback.outcome_class {
+        feedback.set_outcome_class(outcome);
     }
+    feedback
+}
+
+fn record_lsp_atom(
+    live: &mut LspLiveVerification,
+    atom: &parser::Atom,
+    module_env: &mut verification::ModuleEnv,
+    output_dir: &Path,
+) -> bool {
+    if module_env.is_verified(&atom.name) {
+        return true;
+    }
+    let config = verification::VerificationConfig {
+        timeout_ms: 5000,
+        ..Default::default()
+    };
+    let scope = verify_human::atom_scope(
+        atom,
+        verification::atom_requires_bitvector_semantics_in_module(atom, module_env),
+        config.ieee754_f64,
+    );
+    let hir_atom = mumei_core::hir::lower_atom_to_hir(atom);
+    let (result, report) = verification::with_visualizer_report_capture(true, || {
+        verification::verify_with_verification_config(&hir_atom, output_dir, module_env, &config)
+    });
+    let _ = verification::take_solver_runtime(&atom.name);
+    let key = atom_key(atom);
+    let mut verification = AtomVerification {
+        scope,
+        status: "not checked",
+        feedback: None,
+        failure_triage: None,
+        explanation: None,
+    };
+    if let Err(error) = result {
+        let (z3_result, escalation) = classify_lsp_failure(atom, module_env, &error);
+        let mut report = report.filter(|report| report["atom"] == atom.name);
+        let mut feedback = lsp_failure_feedback(atom, &error, report.as_ref(), &z3_result);
+        verification.status = match feedback.outcome_class {
+            OutcomeClass::Passed => "verification error",
+            OutcomeClass::Refuted => "refuted",
+            OutcomeClass::ContradictorySpec => "contradictory spec",
+            OutcomeClass::Vacuous => "vacuous spec",
+            OutcomeClass::Timeout => "timeout",
+            OutcomeClass::ResourceLimit => "resource_limit",
+            OutcomeClass::UnsupportedFragment => "unsupported",
+            OutcomeClass::EncodingError => "encoding error",
+            OutcomeClass::Unknown => "unknown",
+        };
+        let (counterexample, counterexample_provenance) = match &error {
+            verification::MumeiError::VerificationError {
+                counterexample,
+                counterexample_provenance,
+                ..
+            } if feedback.outcome_class == OutcomeClass::Refuted => (
+                counterexample.clone(),
+                counterexample_provenance.as_deref().cloned(),
+            ),
+            _ => (None, None),
+        };
+        if let Some(counterexample) = &counterexample {
+            report.get_or_insert_with(|| json!({}))["counterexample"] = counterexample.clone();
+        }
+        if let Some(provenance) = &counterexample_provenance {
+            report.get_or_insert_with(|| json!({}))["counterexample_provenance"] =
+                provenance.clone();
+        }
+        let report = report.as_ref();
+        let inputs = report.and_then(|report| report["counterexample"].as_object());
+        mumei_core::repair_candidates::search(&mut feedback, atom, inputs, module_env, &config);
+        if let Some(triage) = &feedback.failure_triage {
+            let mut data = json!(triage);
+            data["violated_clause"] = json!(feedback.failed_clause);
+            data["violated_clause_label"] = json!(feedback.failed_clause_label);
+            if feedback.outcome_class == OutcomeClass::Refuted {
+                data["counterexample_inputs"] = feedback
+                    .reconstruction_loss
+                    .as_ref()
+                    .filter(|loss| !loss.counter_example.is_empty())
+                    .map(|loss| json!(loss.counter_example))
+                    .or_else(|| inputs.map(|inputs| json!(inputs)))
+                    .unwrap_or(Value::Null);
+            }
+            data["likely_cause"] = json!(verify_human::likely_cause(&feedback, report));
+            data["next_actions"] = json!(verify_human::next_actions(
+                &feedback,
+                feedback.error_type.as_deref() == Some("cover_unreachable"),
+            ));
+            let lines = verify_human::failure_triage_lines(
+                &atom.name,
+                &verification.scope,
+                &feedback,
+                report,
+                &z3_result,
+            );
+            verification.explanation = Some(
+                std::iter::once(format!(
+                    "Category: {}",
+                    data["category"].as_str().unwrap_or("")
+                ))
+                .chain(
+                    lines
+                        .iter()
+                        .skip(1)
+                        .map(|line| line.trim_start().to_string()),
+                )
+                .collect::<Vec<_>>()
+                .join("\n"),
+            );
+            verification.failure_triage = Some(data);
+        }
+        verification.feedback = Some(feedback);
+        live.atoms.insert(key, verification);
+        live.failure = Some(LspVerifyFailure {
+            error,
+            atom: Some(atom.name.clone()),
+            atom_key: key,
+            escalation,
+            counterexample,
+            counterexample_provenance,
+        });
+        return false;
+    }
+
+    module_env.mark_verified(&atom.name);
+    let settled = settled_without_lean(atom, module_env);
+    if settled {
+        live.settled.insert(atom.name.clone());
+    }
+    verification.status = match atom.trust_level {
+        parser::TrustLevel::Trusted => "trusted (body not checked)",
+        parser::TrustLevel::Unverified => "declared unverified",
+        parser::TrustLevel::Verified if !settled => "Z3 checks passed; Lean escalation candidate",
+        parser::TrustLevel::Verified
+            if atom
+                .clause_modes
+                .iter()
+                .any(|mode| mode.mode == parser::ClauseTrustMode::Assume) =>
+        {
+            "checked with assumed clauses"
+        }
+        parser::TrustLevel::Verified => "verified",
+    };
+    live.atoms.insert(key, verification);
+    true
 }
 
 /// ソースコードを in-process でパース → Z3 検証し、最初のエラーを返す。
@@ -1011,6 +1286,7 @@ fn classify_lsp_failure(
 fn verify_source_for_lsp(path: &std::path::Path, source: &str) -> LspLiveVerification {
     let mut live = LspLiveVerification {
         settled: BTreeSet::new(),
+        atoms: HashMap::new(),
         failure: None,
     };
     let items = parser::parse_module(source);
@@ -1060,48 +1336,23 @@ fn verify_source_for_lsp(path: &std::path::Path, source: &str) -> LspLiveVerific
         }
     }
 
-    let output_dir = std::path::Path::new(".");
+    let output = tempfile::tempdir();
+    let output_dir = output
+        .as_ref()
+        .map_or_else(|_| Path::new("."), |dir| dir.path());
     for item in &items {
         match item {
             parser::Item::Atom(atom) => {
-                if module_env.is_verified(&atom.name) {
-                    continue;
-                }
-                let hir_atom = mumei_core::hir::lower_atom_to_hir(atom);
-                if let Err(e) =
-                    verification::verify_with_config(&hir_atom, output_dir, &module_env, 5000, 3)
-                {
-                    live.failure = Some(classify_lsp_failure(atom, &module_env, e));
+                if !record_lsp_atom(&mut live, atom, &mut module_env, output_dir) {
                     return live;
-                }
-                module_env.mark_verified(&atom.name);
-                if settled_without_lean(atom, &module_env) {
-                    live.settled.insert(atom.name.clone());
                 }
             }
             parser::Item::ImplBlock(ib) => {
                 for method in &ib.methods {
-                    let qualified_name = format!("{}::{}", ib.struct_name, method.name);
-                    if module_env.is_verified(&qualified_name) {
-                        continue;
-                    }
                     let mut qualified_method = method.clone();
-                    qualified_method.name = qualified_name.clone();
-                    let hir_atom = mumei_core::hir::lower_atom_to_hir(&qualified_method);
-                    if let Err(e) = verification::verify_with_config(
-                        &hir_atom,
-                        output_dir,
-                        &module_env,
-                        5000,
-                        3,
-                    ) {
-                        live.failure =
-                            Some(classify_lsp_failure(&qualified_method, &module_env, e));
+                    qualified_method.name = format!("{}::{}", ib.struct_name, method.name);
+                    if !record_lsp_atom(&mut live, &qualified_method, &mut module_env, output_dir) {
                         return live;
-                    }
-                    module_env.mark_verified(&qualified_name);
-                    if settled_without_lean(&qualified_method, &module_env) {
-                        live.settled.insert(qualified_name);
                     }
                 }
             }
@@ -1217,52 +1468,53 @@ fn utf16_col_to_char_idx(line: &str, character: usize) -> Option<usize> {
 }
 
 /// Hover 用: 指定行付近の atom を探し、requires/ensures を markdown で返す
-fn build_hover(source: &str, line: usize) -> Option<String> {
+fn document_atoms(items: &[parser::Item]) -> impl Iterator<Item = &parser::Atom> {
+    items.iter().flat_map(|item| match item {
+        parser::Item::Atom(atom) => std::slice::from_ref(atom),
+        parser::Item::ImplBlock(imp) => &imp.methods,
+        _ => &[],
+    })
+}
+
+fn build_hover(source: &str, line: usize, cache: Option<&DocumentVerification>) -> Option<String> {
     let items = parser::parse_module(source);
-    let lines: Vec<&str> = source.lines().collect();
-    let target_line = lines.get(line).copied().unwrap_or("");
-
-    // 1) その行に atom 名が書かれているケース: `atom name(`
-    let atom_name = if let Some(idx) = target_line.find("atom ") {
-        let rest = &target_line[idx + 5..];
-        rest.split(|c: char| c == '(' || c.is_whitespace())
-            .next()
-            .map(|s| s.trim().to_string())
-    } else {
-        None
-    };
-
-    // 2) パース済み items から契約を拾う
-    if let Some(name) = atom_name {
-        for it in &items {
-            if let parser::Item::Atom(a) = it {
-                if a.name == name {
-                    let mut md = format!(
-                        "### atom {}\n\n**requires**:\n```\n{}\n```\n\n**ensures**:\n```\n{}\n```",
-                        a.name,
-                        a.requires.trim(),
-                        a.ensures.trim()
-                    );
-                    let clause_labels = format_clause_labels(a);
-                    if !clause_labels.is_empty() {
-                        md.push_str(&format!(
-                            "\n\n**labeled clauses**:\n```\n{}\n```",
-                            clause_labels
-                        ));
-                    }
-                    // エフェクト情報を表示
-                    if !a.effects.is_empty() {
-                        let effects_str: Vec<String> =
-                            a.effects.iter().map(|e| e.name.clone()).collect();
-                        md.push_str(&format!("\n\n**effects**: `[{}]`", effects_str.join(", ")));
-                    }
-                    return Some(md);
-                }
+    let diagnostic_atom = cache.and_then(|cache| {
+        let (key, range) = cache.failure_range.as_ref()?;
+        (range["start"]["line"].as_u64()? == line as u64).then_some(*key)
+    });
+    let a = document_atoms(&items)
+        .find(|atom| atom.span.line == line + 1)
+        .or_else(|| document_atoms(&items).find(|atom| Some(atom_key(atom)) == diagnostic_atom))?;
+    let mut md = format!(
+        "### atom {}\n\n**requires**:\n```\n{}\n```\n\n**ensures**:\n```\n{}\n```",
+        a.name,
+        a.requires.trim(),
+        a.ensures.trim()
+    );
+    let clause_labels = format_clause_labels(a);
+    if !clause_labels.is_empty() {
+        md.push_str(&format!(
+            "\n\n**labeled clauses**:\n```\n{clause_labels}\n```"
+        ));
+    }
+    if !a.effects.is_empty() {
+        let effects = a
+            .effects
+            .iter()
+            .map(|e| e.name.as_str())
+            .collect::<Vec<_>>();
+        md.push_str(&format!("\n\n**effects**: `[{}]`", effects.join(", ")));
+    }
+    if let Some(status) = cache.and_then(|cache| cache.atoms.get(&atom_key(a))) {
+        md.push_str(&format!("\n\n**Verification:** {}", status.label()));
+        if let Some(explanation) = &status.explanation {
+            md.push_str("\n\n#### Failure explainer\n");
+            for line in explanation.lines() {
+                md.push_str(&format!("\n    {line}"));
             }
         }
     }
-
-    None
+    Some(md)
 }
 
 fn format_clause_labels(atom: &parser::Atom) -> String {
@@ -1288,23 +1540,139 @@ fn format_clause_labels(atom: &parser::Atom) -> String {
 // CodeLens (textDocument/codeLens)
 // =============================================================================
 
-fn build_code_lenses(source: &str, uri: &str) -> serde_json::Value {
+fn build_code_lenses(
+    source: &str,
+    uri: &str,
+    cache: Option<&DocumentVerification>,
+) -> serde_json::Value {
     let items = parser::parse_module(source);
     let mut lenses: Vec<serde_json::Value> = Vec::new();
 
-    for item in &items {
-        match item {
-            parser::Item::Atom(atom) => push_atom_code_lenses(source, uri, atom, &mut lenses),
-            parser::Item::ImplBlock(impl_block) => {
-                for method in &impl_block.methods {
-                    push_atom_code_lenses(source, uri, method, &mut lenses);
-                }
-            }
-            _ => {}
+    for atom in document_atoms(&items) {
+        push_atom_code_lenses(source, uri, atom, &mut lenses);
+        if let Some(status) = cache.and_then(|cache| cache.atoms.get(&atom_key(atom))) {
+            let mut data = status.data();
+            data["kind"] = json!("verificationStatus");
+            data["atom"] = json!(atom.name);
+            lenses.push(json!({
+                "range": atom_name_range(source, atom),
+                "command": {
+                    "title": format!("Verification: {}", status.label()),
+                    "command": "mumei.showFailureExplainer",
+                    "arguments": [uri, atom.name, data]
+                },
+                "data": data,
+            }));
         }
     }
 
     serde_json::json!(lenses)
+}
+
+fn build_code_actions(
+    source: &str,
+    uri: &str,
+    cache: &DocumentVerification,
+    params: &Value,
+    versioned_workspace_edits: bool,
+) -> Value {
+    if !uri_to_path(uri).is_some_and(|path| path.extension().is_some_and(|ext| ext == "mm"))
+        || params
+            .pointer("/context/only")
+            .and_then(Value::as_array)
+            .is_some_and(|kinds| !kinds.iter().any(|kind| kind == "quickfix" || kind == ""))
+    {
+        return json!([]);
+    }
+    let Some((atom_key, failure_range)) = &cache.failure_range else {
+        return json!([]);
+    };
+    let Some(triage) = cache
+        .atoms
+        .get(atom_key)
+        .and_then(|status| status.feedback.as_ref())
+        .and_then(|feedback| feedback.failure_triage.as_ref())
+    else {
+        return json!([]);
+    };
+    let items = parser::parse_module(source);
+    let Some(atom) = document_atoms(&items).find(|atom| self::atom_key(atom) == *atom_key) else {
+        return json!([]);
+    };
+    let range = &params["range"];
+    if !lsp_ranges_intersect(range, failure_range)
+        && !lsp_ranges_intersect(range, &atom_name_range(source, atom))
+    {
+        return json!([]);
+    }
+    let actions: Vec<Value> = triage.repair_candidates.iter().filter_map(|candidate| {
+        if candidate.weakens_contract || candidate.review_only {
+            return Some(json!({
+                "title": format!("Review repair: {} [review-only, weakens contract]", candidate.clause),
+                "kind": "quickfix",
+                "disabled": { "reason": candidate.rationale },
+            }));
+        }
+        if candidate.validation != RepairValidationStatus::Validated
+            || !matches!(candidate.kind, RepairCandidateKind::AddPrecondition | RepairCandidateKind::AddDomainGuard)
+        {
+            return None;
+        }
+        let text_edit = requires_insertion(source, atom, &candidate.clause)?;
+        let edit = if versioned_workspace_edits {
+            json!({
+                "documentChanges": [{
+                    "textDocument": { "uri": uri, "version": cache.version },
+                    "edits": [text_edit],
+                }]
+            })
+        } else {
+            json!({ "changes": { uri: [text_edit] } })
+        };
+        Some(json!({
+            "title": format!("Add requires: {} (validated for this atom; review caller impact)", candidate.clause),
+            "kind": "quickfix",
+            "edit": edit,
+        }))
+    }).collect();
+    json!(actions)
+}
+
+fn lsp_ranges_intersect(left: &Value, right: &Value) -> bool {
+    let point = |value: &Value| Some((value["line"].as_u64()?, value["character"].as_u64()?));
+    match (
+        point(&left["start"]),
+        point(&left["end"]),
+        point(&right["start"]),
+        point(&right["end"]),
+    ) {
+        (Some(ls), Some(le), Some(rs), Some(re)) => ls <= re && rs <= le,
+        _ => false,
+    }
+}
+
+fn requires_insertion(source: &str, atom: &parser::Atom, clause: &str) -> Option<Value> {
+    let tokens = Lexer::new(source).tokenize();
+    let body = tokens
+        .windows(2)
+        .skip_while(|pair| (pair[0].line, pair[0].col) < atom_key(atom))
+        .find(|pair| pair[0].token == Token::Body && pair[1].token == Token::Colon)?
+        .first()?;
+    let line_index = body.line.checked_sub(1)?;
+    let line = source.lines().nth(line_index)?;
+    let prefix: String = line.chars().take(body.col.checked_sub(1)?).collect();
+    let col = prefix.encode_utf16().count();
+    let new_text = if prefix.trim().is_empty() {
+        let newline = if source.contains("\r\n") {
+            "\r\n"
+        } else {
+            "\n"
+        };
+        format!("requires: {clause};{newline}{prefix}")
+    } else {
+        format!("requires: {clause}; ")
+    };
+    Some(json!({ "range": lsp_range(line_index, col, line_index, col), "newText": new_text }))
 }
 
 fn push_atom_code_lenses(
@@ -2032,6 +2400,74 @@ fn send_message(writer: &mut impl Write, message: &serde_json::Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn diagnose(uri: &str, source: &str) -> Vec<Value> {
+        super::diagnose(uri, source, &mut DocumentVerification::default())
+    }
+
+    fn build_hover(source: &str, line: usize) -> Option<String> {
+        super::build_hover(source, line, None)
+    }
+
+    fn build_code_lenses(source: &str, uri: &str) -> Value {
+        super::build_code_lenses(source, uri, None)
+    }
+
+    #[test]
+    fn lsp_solver_failures_are_classified_as_inconclusive_even_with_reported_models() {
+        let atom = parser::parse_atom("atom f(x: i64) body: x;");
+        let error =
+            verification::MumeiError::verification_at("solver had no verdict", atom.span.clone());
+        for (solver_result, outcome) in [
+            ("unknown", OutcomeClass::Unknown),
+            ("timeout", OutcomeClass::Timeout),
+            ("resource_limit", OutcomeClass::ResourceLimit),
+        ] {
+            let report = json!({
+                "status": "failed",
+                "failure_type": "postcondition_violated",
+                "counterexample": { "x": 0 },
+            });
+            let feedback = lsp_failure_feedback(&atom, &error, Some(&report), solver_result);
+            assert_eq!(feedback.outcome_class, outcome);
+            assert!(feedback
+                .failure_triage
+                .unwrap()
+                .repair_candidates
+                .is_empty());
+        }
+        let unsupported = verification::MumeiError::verification_at(
+            verification::UNVERIFIABLE_ERROR_PREFIX,
+            atom.span.clone(),
+        );
+        let feedback = lsp_failure_feedback(&atom, &unsupported, None, "skipped");
+        assert_eq!(feedback.outcome_class, OutcomeClass::UnsupportedFragment);
+    }
+
+    #[test]
+    fn lsp_requires_edit_preserves_existing_clauses_and_uses_utf16() {
+        let source =
+            "atom f(x: i64) requires \"😀 body:\": x >= 0; ensures: true; body: x; // comment";
+        let items = parser::parse_module_checked(source).unwrap();
+        let atom = document_atoms(&items).next().unwrap();
+        let edit = requires_insertion(source, atom, "x != 0").unwrap();
+        let offset = source.rfind("body:").unwrap();
+        assert_eq!(
+            edit["range"]["start"]["character"],
+            source[..offset].encode_utf16().count()
+        );
+        let edited = format!(
+            "{}{}{}",
+            &source[..offset],
+            edit["newText"].as_str().unwrap(),
+            &source[offset..]
+        );
+        let items = parser::parse_module_checked(&edited).unwrap();
+        let updated = document_atoms(&items).next().unwrap();
+        assert_eq!(updated.requires, "(x >= 0) && (x != 0)");
+        assert_eq!(updated.clause_labels, atom.clause_labels);
+        assert_eq!(updated.body_expr, atom.body_expr);
+    }
 
     #[test]
     fn test_build_code_lenses_for_atom_and_contract_clauses() {

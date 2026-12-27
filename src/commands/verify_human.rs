@@ -133,7 +133,7 @@ fn outcome_line(outcome: OutcomeClass) -> &'static str {
     }
 }
 
-fn likely_cause(feedback: &StructuredFeedback, report: Option<&Value>) -> String {
+pub(crate) fn likely_cause(feedback: &StructuredFeedback, report: Option<&Value>) -> String {
     let failure_type = report_str(report, "failure_type").or(feedback.error_type.as_deref());
     match (feedback.outcome_class, failure_type) {
         (OutcomeClass::ContradictorySpec, _) => {
@@ -161,7 +161,10 @@ fn likely_cause(feedback: &StructuredFeedback, report: Option<&Value>) -> String
     }
 }
 
-fn next_actions(feedback: &StructuredFeedback, cover_unreachable: bool) -> Vec<&'static str> {
+pub(crate) fn next_actions(
+    feedback: &StructuredFeedback,
+    cover_unreachable: bool,
+) -> Vec<&'static str> {
     if cover_unreachable {
         return vec![
             "compare the cover predicate with states reachable under requires and the body",
