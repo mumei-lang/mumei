@@ -193,6 +193,28 @@ artifact to stdout as a second JSON document ahead of the summary. A directory
 run with `--json` prints one payload per file followed by the text summary;
 parse it line-oriented or verify files individually.
 
+### Replay a scalar counterexample
+
+```sh
+mumei verify withdraw.mm --emit repro --report-dir reports
+mumei verify reports/withdraw.repro.mm
+```
+
+For a scalar refutation with concrete inputs and a recorded violated clause,
+`--emit repro` writes `<stem>.repro.json` and, when the expression can be
+reproduced without dependencies, `<stem>.repro.mm`. They go in
+`--report-dir` or, if omitted, the current directory. Multiple files or
+refutations get numbered suffixes. Verification without `--emit repro` does
+not create replay files; ordinary reports are unchanged. Passed, inconclusive,
+and unsupported checks produce no replay files.
+
+The fixture pins the recorded inputs; use the semantic flags shown in its
+header when replaying it. The JSON labels fidelity as exact, bounded,
+approximate, or partial, and does not invent missing path or branch data.
+Finite replay is **not deductive proof**: it checks only the recorded input
+under the recorded model profile. Passing replay does not prove absence of
+bugs, and bounded or approximate evidence retains those limitations.
+
 ## `mumei publish`
 
 Publication aborts (exit `1`) if an atom or implementation method would

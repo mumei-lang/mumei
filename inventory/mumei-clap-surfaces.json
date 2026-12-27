@@ -5287,7 +5287,7 @@
         {
           "action": "Set",
           "default_values": [],
-          "help": "Emit format: \"sarif\" writes report.sarif; \"loss-vector\" prints P9-E Loss Vector JSON; \"escalation-bundle\" writes .escalation-bundle.json; \"proof-graph\" writes proof_graph.json for the interactive visualizer",
+          "help": "Emit format: \"sarif\" writes report.sarif; \"loss-vector\" prints P9-E Loss Vector JSON; \"escalation-bundle\" writes .escalation-bundle.json; \"proof-graph\" writes proof_graph.json; \"repro\" writes counterexample replay artifacts",
           "help_heading": "Output and artifacts",
           "id": "emit",
           "kind": "option",

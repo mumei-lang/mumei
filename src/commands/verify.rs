@@ -5,6 +5,7 @@ use crate::pipeline::*;
 use mumei_core::hir::lower_atom_to_hir_with_env;
 use mumei_core::parser::Item;
 use mumei_core::{
+    counterexample_repro::{CounterexampleRepro, ReplayModelProfile},
     cross_spec, manifest, mir, mir_analysis, parser, proof_cert, proof_graph,
     reconstruction_loss::ReconstructionLoss,
     resolver,
@@ -15,12 +16,49 @@ use mumei_core::{
 };
 use serde_json::json;
 use std::cell::RefCell;
+use std::io::Write;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::process::Command as ProcessCommand;
 use std::sync::Once;
 
 static LINKED_Z3_WARNING: Once = Once::new();
+
+fn repro_stem(input: &Path, position: Option<usize>) -> String {
+    let stem = input.file_stem().unwrap_or_default().to_string_lossy();
+    match position {
+        Some(position) => format!("{stem}.file-{position}"),
+        None => stem.into_owned(),
+    }
+}
+
+fn write_counterexample_repros(
+    directory: &Path,
+    stem: &str,
+    repros: &[(CounterexampleRepro, Option<String>)],
+) -> std::io::Result<()> {
+    if repros.is_empty() {
+        return Ok(());
+    }
+    std::fs::create_dir_all(directory)?;
+    for (index, (repro, fixture)) in repros.iter().enumerate() {
+        let prefix = if repros.len() == 1 {
+            stem.to_string()
+        } else {
+            format!("{stem}.atom-{}", index + 1)
+        };
+        let mut json_file = tempfile::NamedTempFile::new_in(directory)?;
+        serde_json::to_writer_pretty(&mut json_file, repro).map_err(std::io::Error::other)?;
+        json_file.write_all(b"\n")?;
+        if let Some(fixture) = fixture {
+            let mut source_file = tempfile::NamedTempFile::new_in(directory)?;
+            source_file.write_all(fixture.as_bytes())?;
+            source_file.persist(directory.join(format!("{prefix}.repro.mm")))?;
+        }
+        json_file.persist(directory.join(format!("{prefix}.repro.json")))?;
+    }
+    Ok(())
+}
 
 /// Process exit codes of `mumei verify` (see docs/CLI.md "Exit codes").
 ///
@@ -549,6 +587,7 @@ pub(crate) fn cmd_verify_command(
     let emit_human_review_queue = matches!(emit.as_deref(), Some("human-review-queue"));
     let emit_proof_graph = matches!(emit.as_deref(), Some("proof-graph"));
     let emit_sarif = matches!(emit.as_deref(), Some("sarif"));
+    let emit_repro = matches!(emit.as_deref(), Some("repro"));
     if let Some(other) = emit.as_deref() {
         if !emit_escalation_bundle
             && !matches!(other, "escalation-metrics")
@@ -559,9 +598,10 @@ pub(crate) fn cmd_verify_command(
             && !emit_human_review_queue
             && !emit_proof_graph
             && !emit_sarif
+            && !emit_repro
         {
             eprintln!(
-                    "Unsupported verify --emit target '{}'. Supported values: escalation-bundle, escalation-metrics, decidable-metrics, reconstruction-loss, loss-vector, structured-feedback, human-review-queue, proof-graph, sarif",
+                    "Unsupported verify --emit target '{}'. Supported values: escalation-bundle, escalation-metrics, decidable-metrics, reconstruction-loss, loss-vector, structured-feedback, human-review-queue, proof-graph, sarif, repro",
                     other
                 );
             std::process::exit(EXIT_USAGE_ERROR);
@@ -625,6 +665,8 @@ pub(crate) fn cmd_verify_command(
         let mut worst = VerifyOutcome::Verified;
         for (position, file) in files.iter().enumerate() {
             let file_str = file.to_string_lossy().to_string();
+            let repro_stem =
+                emit_repro.then(|| repro_stem(file, (files.len() > 1).then_some(position + 1)));
             // One graph describes the whole directory, so it is written once,
             // on the last file, with the other files supplied as cross-spec
             // inputs. Writing it per file would leave only the last file's atoms.
@@ -662,6 +704,7 @@ pub(crate) fn cmd_verify_command(
                     emit_structured_feedback,
                     emit_human_review_queue,
                     emit_proof_graph: emit_proof_graph_here,
+                    repro_stem: repro_stem.as_deref(),
                     sarif: sarif.as_ref(),
                     write_sarif: emit_sarif && position + 1 == files.len(),
                     cert_output: output.as_deref(),
@@ -727,6 +770,7 @@ pub(crate) fn cmd_verify_command(
             std::process::exit(worst.exit_code());
         }
     } else {
+        let repro_stem = emit_repro.then(|| repro_stem(input_path, None));
         let outcome = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             cmd_verify(VerifyOptions {
                 input: &input,
@@ -748,6 +792,7 @@ pub(crate) fn cmd_verify_command(
                 emit_structured_feedback,
                 emit_human_review_queue,
                 emit_proof_graph,
+                repro_stem: repro_stem.as_deref(),
                 sarif: sarif.as_ref(),
                 write_sarif: emit_sarif,
                 cert_output: output.as_deref(),
@@ -899,6 +944,7 @@ pub(crate) struct VerifyOptions<'a> {
     pub(crate) emit_structured_feedback: bool,
     pub(crate) emit_human_review_queue: bool,
     pub(crate) emit_proof_graph: bool,
+    pub(crate) repro_stem: Option<&'a str>,
     pub(crate) sarif: Option<&'a RefCell<super::verify_sarif::SarifCollector>>,
     pub(crate) write_sarif: bool,
     pub(crate) cert_output: Option<&'a str>,
@@ -1028,6 +1074,7 @@ struct VerifyContext<'a> {
     json_output: bool,
     quiet_output: bool,
     emit_structured_feedback: bool,
+    repros: Option<&'a mut Vec<(CounterexampleRepro, Option<String>)>>,
     emit_lean_artifacts: bool,
     enable_spurious_detection: bool,
     warn_fragment: bool,
@@ -2100,6 +2147,21 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
                     }
                 }
                 triage_report = Some(synthesized);
+            }
+            if let (Some(repros), Some(report)) =
+                (ctx.repros.as_deref_mut(), triage_report.as_ref())
+            {
+                if let Some(repro) = CounterexampleRepro::from_refutation(
+                    atom,
+                    feedback.outcome_class,
+                    report,
+                    ReplayModelProfile {
+                        bitvec_i64: atom_effective_bitvec,
+                        ieee754_f64: atom_verification_config.ieee754_f64,
+                    },
+                ) {
+                    repros.push(repro);
+                }
             }
             let triage_lines = verify_human::failure_triage_lines(
                 name,
@@ -3998,6 +4060,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
         emit_structured_feedback,
         emit_human_review_queue,
         emit_proof_graph,
+        repro_stem,
         sarif,
         write_sarif,
         cert_output,
@@ -4209,6 +4272,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
     > = std::collections::HashMap::new();
     let mut loss_vectors: Vec<serde_json::Value> = Vec::new();
     let mut structured_feedbacks = Vec::new();
+    let mut repros = repro_stem.map(|_| Vec::new());
     let mut diagnostics: Vec<verification::Diagnostic> = Vec::new();
     let mut failure_diagnostics: Vec<verification::Diagnostic> = Vec::new();
     let emit_lean_artifacts = escalate_lean || emit_escalation_bundle || emit_escalation_metrics;
@@ -4441,6 +4505,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                     json_output,
                     quiet_output,
                     emit_structured_feedback,
+                    repros: repros.as_mut(),
                     emit_lean_artifacts,
                     enable_spurious_detection,
                     warn_fragment,
@@ -4486,6 +4551,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                         json_output,
                         quiet_output,
                         emit_structured_feedback,
+                        repros: repros.as_mut(),
                         emit_lean_artifacts,
                         enable_spurious_detection,
                         warn_fragment,
@@ -4522,6 +4588,16 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
     // and be re-verified automatically.
     if verifier_resource_limit.is_none() {
         resolver::save_verification_cache(cache_base_dir, &verification_cache);
+    }
+
+    if let (Some(stem), Some(repros)) = (repro_stem, repros) {
+        if let Err(error) = write_counterexample_repros(output_dir, stem, &repros) {
+            eprintln!(
+                "Failed to write counterexample repro in '{}': {error}",
+                output_dir.display()
+            );
+            infra_errors += 1;
+        }
     }
 
     if emit_decidable_metrics {

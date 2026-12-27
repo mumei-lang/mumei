@@ -1412,7 +1412,7 @@ Usage: mumei verify [OPTIONS] <INPUT>
 | Option | Default | Possible values | Description |
 |---|---|---|---|
 | `--json` | false | — | Output verification report as JSON to stdout |
-| `--emit <FORMAT>` | — | — | Emit format: "sarif" writes report.sarif; "loss-vector" prints P9-E Loss Vector JSON; "escalation-bundle" writes .escalation-bundle.json; "proof-graph" writes proof_graph.json for the interactive visualizer |
+| `--emit <FORMAT>` | — | — | Emit format: "sarif" writes report.sarif; "loss-vector" prints P9-E Loss Vector JSON; "escalation-bundle" writes .escalation-bundle.json; "proof-graph" writes proof_graph.json; "repro" writes counterexample replay artifacts |
 | `--no-emit <NO_EMIT>` | — | — | Disable verify-only output targets: escalation-metrics |
 | `--output <OUTPUT>` | — | — | Output path for proof certificate or escalation bundle |
 | `--report-dir <REPORT_DIR>` | — | — | Directory to write report.json into (default: current directory) |
