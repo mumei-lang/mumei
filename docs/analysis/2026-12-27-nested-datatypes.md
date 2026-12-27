@@ -427,7 +427,7 @@ sum (map sqr xs)
 
 で中間構造を消去できます。
 
-### 応用上の意味
+#### 応用上の意味
 
 - コンパイラが高レベルな宣言的コードを保ったまま最適化できる
 - DSL compiler が構成可能な pass を fusion で単純化できる
@@ -440,13 +440,13 @@ sum (map sqr xs)
 
 この方向には、すでに具体的な文献があります。
 
-### FFT と bit-reversal permutation
+#### FFT と bit-reversal permutation
 
 Hinze “Perfect trees and bit-reversal permutations” は、FFT の前処理である bit-reversal permutation を perfect tree と nested datatype、fold/unfold、rank-2 type、polymorphic recursion を使って、ポインタマシン上で線形時間に構成しています。
 
 これは重要です。ネスト型が単なる抽象数学ではなく、FFT のような実用的アルゴリズムの構造と直接対応することを示しているからです。
 
-### square matrix
+#### square matrix
 
 Okasaki “From Fast Exponentiation to Square Matrices” は、正方行列をネスト型・polymorphic recursion・higher-kinded type・rank-2 polymorphism で表し、
 
@@ -478,7 +478,7 @@ Okasaki “From Fast Exponentiation to Square Matrices” は、正方行列を�
 
 可能性があります。
 
-これは文献上確立した主流応用というより、perfect tree・FFT・fold fusion の結果からの合理的な外挿です。実用化にはタイミング、配線、资源制約など、データ構造の形状だけでは表せない問題があります。
+これは文献上確立した主流応用というより、perfect tree・FFT・fold fusion の結果からの合理的な外挿です。実用化にはタイミング、配線、リソース制約など、データ構造の形状だけでは表せない問題があります。
 
 ### 5.7 循環構造・グラフ・共有構造
 

@@ -541,8 +541,9 @@ The [nested datatype literature review](analysis/2026-12-27-nested-datatypes.md)
 is relevant to Semantic Depth, but it does not create a new implementation
 wave. Its immediate use is conceptual: recursive structure often needs an
 indexed family of invariants rather than one global contract, and kernel-side
-checking often becomes easier when higher-order recursion is elaborated into a
-first-order indexed representation. This is design input to S1/S2/S5, not a
+checking often becomes easier when non-uniform recursive structure is
+elaborated into an indexed inductive representation the kernel already
+accepts. This is design input to S1/S2/S5, not a
 request to add polymorphic recursion, generalized nested datatypes or a new
 surface type system now.
 
@@ -555,6 +556,13 @@ If this line is revisited, evaluate it in this order:
 | 3 | Well-scoped syntax and substitution profiles | `mumei-demo`, `mumei-lean` | Evaluate binder/syntax-shaped examples as a later field corpus where capture, scope and substitution invariants matter. | Deferred until the deterministic scalar beachhead demonstrates useful discrimination. |
 | 4 | Structure-invariant data profiles | `mumei-demo` | Evaluate balanced/persistent data-structure examples whose shape invariants are part of the specification. | Deferred; not an initial beachhead and not a broad data-structure library commitment. |
 | 5 | Structure-preserving optimization claims | `mumei` | Consider whether future fold/fusion-style transformations can expose explicit `checked` / `assumed` / `unchecked` claim-graph edges. | Do not rewrite the toolchain as a verified compiler or prioritize optimization before semantic depth is consumable. |
+
+After the initial Mumei applicability probe, this ordering preserves the
+review's application priority: kernel/proof-assistant automation first, then
+well-scoped syntax and compiler verification, structure-invariant data profiles
+and structure-preserving optimization.
+Numerical, cyclic/shared, hardware and parallel uses remain exploratory rather
+than scheduled adoption targets.
 
 Guardrails for that future review:
 
