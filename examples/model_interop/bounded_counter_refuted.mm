@@ -1,0 +1,7 @@
+atom increment(n: i64) -> i64
+    requires: n >= 0 && n <= 3;
+    ensures: result == n + 1;
+    ensures: result >= 0;
+    ensures: result <= 3;
+    effects: [];
+    body: n + 1;

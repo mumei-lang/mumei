@@ -243,6 +243,47 @@ fn scalar_beachhead_examples_verify_with_expected_scoped_outcomes() {
 }
 
 #[test]
+fn bounded_counter_examples_verify_with_expected_outcomes() {
+    let cases: [(&str, i32, &[&str]); 2] = [
+        (
+            "examples/model_interop/bounded_counter_refuted.mm",
+            1,
+            &[
+                "failure triage for 'increment'",
+                "outcome: refuted",
+                "violated clause: ensures `result <= 3`",
+                "n = 3",
+            ],
+        ),
+        (
+            "examples/model_interop/bounded_counter_verified.mm",
+            0,
+            &["'init_counter': verified", "'increment': verified"],
+        ),
+    ];
+    for (path, code, expected) in cases {
+        let dir = tempfile::tempdir().expect("create verification directory");
+        let source = repo_root().join(path);
+        let fixture = dir.path().join(source.file_name().expect("fixture name"));
+        fs::copy(source, &fixture).expect("copy example into its own cache directory");
+        let output = run_verify(
+            fixture.to_str().expect("utf8 fixture path"),
+            dir.path(),
+            &[],
+        );
+        let out = stdout(&output);
+        let err = stderr(&output);
+        assert_eq!(output.status.code(), Some(code), "{path}:\n{out}\n{err}");
+        for needle in expected {
+            assert!(
+                out.contains(needle),
+                "{path}: missing {needle:?}\n{out}\n{err}"
+            );
+        }
+    }
+}
+
+#[test]
 fn scalar_beachhead_refuted_examples_emit_replayable_repro_artifacts() {
     for (rel_path, stem, expected_atom) in [
         (
@@ -415,6 +456,7 @@ fn scalar_examples_doc_links_resolve() {
         "README.md",
         "examples/scalar_beachhead/README.md",
         "docs/EXAMPLES.md",
+        "docs/MODEL_INTEROP.md",
         "docs/README.md",
     ];
 
@@ -424,7 +466,14 @@ fn scalar_examples_doc_links_resolve() {
             fs::read_to_string(&md_path).unwrap_or_else(|e| panic!("failed to read {rel_md}: {e}"));
         let base_dir = md_path.parent().expect("markdown parent dir");
 
-        for target in extract_markdown_links(&content) {
+        let links = extract_markdown_links(&content);
+        if rel_md == "docs/README.md" {
+            assert!(links.iter().any(|target| {
+                target == "https://github.com/mumei-lang/mumei/blob/develop/docs/MODEL_INTEROP.md"
+            }), "documentation hub must link to MODEL_INTEROP.md");
+        }
+
+        for target in links {
             if let Some(repo_rel) = target
                 .strip_prefix("https://github.com/mumei-lang/mumei/blob/develop/")
                 .or_else(|| {
