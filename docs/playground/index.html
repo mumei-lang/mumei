@@ -780,6 +780,7 @@
     $("verify").disabled = runner === null;
     $("runner-status").textContent = runner === null
       ? "Static mode: preset results are pre-verified snapshots. No local runner was found on 127.0.0.1."
+      + (location.protocol === "file:" ? " For live runs, start the runner and open the URL it prints." : "")
       : "Live mode: local runner connected at " + runner + ". “Verify locally” runs mumei on this machine.";
     if ($("result").hidden && !linkIsBroken) showSnapshot();
   }

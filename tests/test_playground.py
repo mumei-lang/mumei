@@ -214,7 +214,11 @@ def fake_mumei(tmp_path: Path, body: str) -> str:
 @contextmanager
 def serving(mumei_path: str, **options):
     server = runner.PlaygroundServer(
-        0, mumei_path, options.get("timeout", 5), options.get("memory_mb", 1024)
+        0,
+        mumei_path,
+        options.get("timeout", 5),
+        options.get("memory_mb", 1024),
+        options.get("allow_null_origin", False),
     )
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -269,12 +273,22 @@ def test_server_checks_host_and_origin(tmp_path):
         assert request(server, "GET", "/api/health", host="attacker.example")[0] == 403
         assert post(server, "x", headers={"Origin": "https://attacker.example"})[0] == 403
         assert post(server, "x", host=f"attacker.example:{port}")[0] == 403
-        for origin in ("null", f"http://localhost:{port}", "https://mumei-lang.github.io"):
+        for origin in (f"http://localhost:{port}", "https://mumei-lang.github.io"):
             status, headers, _ = request(
                 server, "OPTIONS", "/api/verify", headers={"Origin": origin}
             )
             assert status == 204
             assert headers["Access-Control-Allow-Origin"] == origin
+
+
+@pytest.mark.parametrize("allowed", [False, True])
+def test_null_origin_is_opt_in(tmp_path, allowed):
+    with serving(fake_mumei(tmp_path, ""), allow_null_origin=allowed) as server:
+        headers = {"Origin": "null"}
+        preflight = request(server, "OPTIONS", "/api/verify", headers=headers)
+        assert preflight[0] == (204 if allowed else 403)
+        assert ("Access-Control-Allow-Origin" in preflight[1]) is allowed
+        assert post(server, "x", headers=headers)[0] == (200 if allowed else 403)
 
 
 def test_server_validates_requests(tmp_path):

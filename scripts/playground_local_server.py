@@ -7,7 +7,7 @@ size limits. It listens on 127.0.0.1 only and needs nothing beyond the Python
 standard library. POSIX only (Linux, macOS).
 
     python3 scripts/playground_local_server.py
-    # then open http://127.0.0.1:8765/ (or docs/playground/index.html)
+    # then open http://127.0.0.1:8765/
 """
 
 from __future__ import annotations
@@ -38,8 +38,7 @@ MAX_OUTPUT_BYTES = 512 * 1024
 MAX_FILE_BYTES = 8 * 1024 * 1024
 MAX_CONCURRENT_RUNS = 2
 SOURCE_NAME = "playground.mm"
-# "null" is what browsers send for a page opened from disk (file://).
-EXTRA_ORIGINS = ("null", "https://mumei-lang.github.io")
+EXTRA_ORIGINS = ("https://mumei-lang.github.io",)
 STATIC_FILES = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/index.html": ("index.html", "text/html; charset=utf-8"),
@@ -341,7 +340,14 @@ def run_verification(
 class PlaygroundServer(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, port: int, mumei: str, timeout: float, memory_mb: int):
+    def __init__(
+        self,
+        port: int,
+        mumei: str,
+        timeout: float,
+        memory_mb: int,
+        allow_null_origin: bool = False,
+    ):
         super().__init__((HOST, port), PlaygroundHandler)
         self.mumei = mumei
         self.verify_timeout = timeout
@@ -351,6 +357,9 @@ class PlaygroundServer(ThreadingHTTPServer):
         self.allowed_hosts = {f"{HOST}:{bound}", f"localhost:{bound}"}
         self.allowed_origins = {f"http://{host}" for host in self.allowed_hosts}
         self.allowed_origins.update(EXTRA_ORIGINS)
+        # "null" is sent by file:// pages, but also by any site's sandboxed iframe.
+        if allow_null_origin:
+            self.allowed_origins.add("null")
 
 
 class PlaygroundHandler(BaseHTTPRequestHandler):
@@ -476,6 +485,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="seconds per verifier process (default: %(default)s)")
     parser.add_argument("--memory-mb", type=int, default=DEFAULT_MEMORY_MB,
                         help="address-space limit per verifier process (default: %(default)s)")
+    parser.add_argument("--allow-null-origin", action="store_true",
+                        help="accept `Origin: null` (file:// pages, and any sandboxed iframe)")
     args = parser.parse_args(argv)
     if os.name != "posix":
         print("The playground runner needs Linux or macOS to bound memory.", file=sys.stderr)
@@ -486,7 +497,9 @@ def main(argv: list[str] | None = None) -> int:
     if mumei is None:
         print("mumei binary not found; build it or pass --mumei.", file=sys.stderr)
         return 1
-    with PlaygroundServer(args.port, mumei, args.timeout, args.memory_mb) as server:
+    with PlaygroundServer(
+        args.port, mumei, args.timeout, args.memory_mb, args.allow_null_origin
+    ) as server:
         print(f"Using {mumei}")
         print(f"Playground: http://{HOST}:{server.server_address[1]}/  (Ctrl+C to stop)")
         try:
