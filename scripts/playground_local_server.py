@@ -32,6 +32,9 @@ HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 DEFAULT_TIMEOUT_SECONDS = 20
 DEFAULT_MEMORY_MB = 2048
+# mumei reserves a 256 MiB worker stack on top of LLVM and Z3; runs fail
+# intermittently at 448 MiB of address space, so leave headroom above that.
+MIN_MEMORY_MB = 768
 MAX_REQUEST_BYTES = 64 * 1024
 MAX_SOURCE_BYTES = 16 * 1024
 MAX_OUTPUT_BYTES = 512 * 1024
@@ -517,8 +520,10 @@ def main(argv: list[str] | None = None) -> int:
     if os.name != "posix":
         print("The playground runner needs Linux or macOS to bound memory.", file=sys.stderr)
         return 1
-    if not 0 < args.timeout <= 120 or args.memory_mb < 256:
-        parser.error("--timeout must be in (0, 120] and --memory-mb at least 256")
+    if not 0 < args.timeout <= 120 or args.memory_mb < MIN_MEMORY_MB:
+        parser.error(
+            f"--timeout must be in (0, 120] and --memory-mb at least {MIN_MEMORY_MB}"
+        )
     mumei = find_mumei(args.mumei)
     if mumei is None:
         print("mumei binary not found; build it or pass --mumei.", file=sys.stderr)

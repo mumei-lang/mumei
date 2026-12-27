@@ -398,6 +398,20 @@ def test_live_runner_reports_every_atom_and_boundaries(mumei):
         assert (garbage["outcome_class"], garbage["exit_code"]) == ("encoding_error", 4)
 
 
+def test_memory_floor_is_enforced(capsys):
+    with pytest.raises(SystemExit):
+        runner.main(["--memory-mb", str(runner.MIN_MEMORY_MB - 1)])
+    assert f"at least {runner.MIN_MEMORY_MB}" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(("preset_id", "name", "variant"), VARIANTS)
+def test_verifier_runs_at_the_memory_floor(preset_id, name, variant, mumei):
+    result = runner.run_verification(
+        variant["source"], mumei, memory_mb=runner.MIN_MEMORY_MB
+    )
+    assert result == variant["result"]
+
+
 def refresh() -> None:
     binary = runner.find_mumei()
     if binary is None:
