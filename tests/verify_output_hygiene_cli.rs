@@ -281,3 +281,87 @@ fn json_stdout_stays_machine_readable_without_metrics_noise() {
     serde_json::from_slice::<serde_json::Value>(&verify.stdout).expect("valid stdout JSON");
     assert!(!stderr(&verify).contains("[metrics]"));
 }
+
+#[test]
+fn loss_vector_file_preserves_scoped_human_output() {
+    for (source, exit_code, human_scope) in [
+        (
+            SUCCESS_SOURCE,
+            0,
+            "'increment': verified ✅ [scope: i64=int/unbounded, f64=exact-rational, effects=none]",
+        ),
+        (
+            REFUTED_SOURCE,
+            1,
+            "failure triage for 'withdraw' [scope: i64=int/unbounded, f64=exact-rational, effects=none]",
+        ),
+    ] {
+        let dir = tempfile::tempdir().expect("create verify test directory");
+        fs::write(dir.path().join("input.mm"), source).expect("write input");
+        let output = run(
+            dir.path(),
+            &[
+                "verify",
+                "input.mm",
+                "--report-dir",
+                ".",
+                "--emit",
+                "loss-vector",
+                "--output",
+                "loss.json",
+            ],
+        );
+        let stdout = stdout(&output);
+        let stderr = stderr(&output);
+        assert_eq!(output.status.code(), Some(exit_code), "{stdout}\n{stderr}");
+        assert!(stdout.contains(human_scope), "{stdout}");
+        assert!(stdout.contains("Loss vector written to: loss.json"), "{stdout}");
+        assert!(!stdout.contains("\"reconstruction_loss\":"), "{stdout}");
+        let loss: serde_json::Value =
+            serde_json::from_slice(&fs::read(dir.path().join("loss.json")).expect("read loss vector"))
+                .expect("loss vector is one JSON document");
+        if exit_code == 0 {
+            assert_eq!(loss["status"], "verification_passed");
+            assert_eq!(loss.get("reconstruction_loss"), Some(&serde_json::Value::Null));
+        } else {
+            assert!(stdout.contains("outcome: refuted"), "{stdout}");
+            assert_eq!(loss["status"], "verification_failed");
+            assert_eq!(loss["error_type"], "postcondition_violated");
+            let reconstruction = &loss["reconstruction_loss"];
+            assert_eq!(reconstruction["violated_property"], "result >= 0");
+            assert_eq!(
+                reconstruction["counter_example"],
+                serde_json::json!({"amount": "1", "balance": "0"})
+            );
+        }
+    }
+}
+
+#[test]
+fn loss_vector_stdout_is_machine_only_without_an_output_file() {
+    let dir = tempfile::tempdir().expect("create verify test directory");
+    fs::write(dir.path().join("input.mm"), REFUTED_SOURCE).expect("write input");
+    let output = run(
+        dir.path(),
+        &[
+            "verify",
+            "input.mm",
+            "--report-dir",
+            ".",
+            "--emit",
+            "loss-vector",
+        ],
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "{}\n{}",
+        stdout(&output),
+        stderr(&output)
+    );
+    let loss: serde_json::Value = serde_json::from_slice(&output.stdout)
+        .expect("stdout contains only one loss-vector JSON document");
+    assert_eq!(loss["status"], "verification_failed");
+    assert_eq!(loss["error_type"], "postcondition_violated");
+    assert!(!stderr(&output).contains("failure triage for"));
+}
