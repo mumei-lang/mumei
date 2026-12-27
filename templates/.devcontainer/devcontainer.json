@@ -1,0 +1,11 @@
+{
+  "name": "Try Mumei",
+  "image": "mcr.microsoft.com/devcontainers/base:ubuntu-24.04",
+  "runArgs": ["--platform=linux/amd64"],
+  "remoteUser": "vscode",
+  "remoteEnv": {
+    "PATH": "/home/vscode/.mumei/bin:${containerEnv:PATH}",
+    "MUMEI_STD_PATH": "/home/vscode/.mumei/std"
+  },
+  "postCreateCommand": "installer=$(mktemp) && trap 'rm -f \"$installer\"' EXIT && curl -fsSL https://raw.githubusercontent.com/mumei-lang/mumei/v0.7.7/scripts/install.sh -o \"$installer\" && bash \"$installer\" --version v0.7.7 && mumei --version"
+}
