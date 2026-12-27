@@ -25215,6 +25215,78 @@
       }
     },
     {
+      "surface_id": "mcp:get_assurance_matrix",
+      "canonical_id": "mumei.mcp.get_assurance_matrix",
+      "surface_kind": "mcp_tool",
+      "spelling": "get_assurance_matrix",
+      "surface_spellings": [
+        "get_assurance_matrix"
+      ],
+      "aliases": [],
+      "lifecycle_state": "active",
+      "stability_state": "stable",
+      "inventory_state": "inventoried",
+      "capabilities": [],
+      "effect_facets": [
+        "operational.general"
+      ],
+      "evidence_identity_roles": [
+        "operational_only"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "static surface existence; verify --proof-cert emits runtime provenance via mumei.runtime-effective-configuration/v1",
+        "applicable_capabilities": [],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "explicit_mcp"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "mcp_ast_signature",
+        "detail": "mcp_server.py"
+      }
+    },
+    {
+      "surface_id": "mcp:get_assurance_matrix:parameter:module_path",
+      "canonical_id": "mumei.mcp.get_assurance_matrix.module_path",
+      "surface_kind": "mcp_parameter",
+      "spelling": "module_path",
+      "surface_spellings": [
+        "module_path"
+      ],
+      "aliases": [],
+      "lifecycle_state": "active",
+      "stability_state": "stable",
+      "inventory_state": "inventoried",
+      "capabilities": [],
+      "effect_facets": [
+        "operational.general"
+      ],
+      "evidence_identity_roles": [
+        "operational_only"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "static surface existence; verify --proof-cert emits runtime provenance via mumei.runtime-effective-configuration/v1",
+        "applicable_capabilities": [],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "explicit_mcp"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "mcp_ast_signature",
+        "detail": "get_assurance_matrix signature"
+      },
+      "value_shape": {
+        "annotation": "str",
+        "default": null
+      }
+    },
+    {
       "surface_id": "mcp:get_inferred_effects",
       "canonical_id": "mumei.mcp.get_inferred_effects",
       "surface_kind": "mcp_tool",

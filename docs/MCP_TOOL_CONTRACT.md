@@ -38,6 +38,7 @@ Source: `mcp_server.py` in the mumei repository.
 | `analyze_std_gaps` |  | `dependency_graph`, `trusted_atoms`, `todo_comments`, `usage_frequency`, `proposals` |
 | `measure_std_health` |  | `total_files`, `verified_files`, `failed_files`, `total_atoms`, `verified_atoms`, `trusted_atoms`, `health_score`, `todo_count`, `details` |
 | `get_proof_certificate` | `module_path: str` | `certificate`, `error` |
+| `get_assurance_matrix` | `module_path: str` | `assurance_matrix`, `error` |
 | `generate_doc` | `source_code: str, format: str = "json"` |  |
 
 ## `mumei-agent`

@@ -171,6 +171,9 @@ semantic correspondence gaps. No consumer-facing summary may promote finite
 execution, hash identity, external-tool completion or model-checking evidence
 into unrestricted deductive proof.
 
+See [Assurance Matrix](ASSURANCE_MATRIX.md) for the versioned Claim Book
+projection and its CLI, MCP, and report consumer rules.
+
 ### Persona-specific usability and adoption rendering
 
 The assurance matrix is the canonical evidence model, but it is not sufficient
@@ -247,22 +250,35 @@ from outrunning usefulness:
 The immediate actions are tracked as implementation issues and must remain small:
 
 1. define the initial deterministic-logic beachhead profile and exclusion rules
-   ([#3231](https://github.com/mumei-lang/mumei/issues/3231));
+   ([#3231](https://github.com/mumei-lang/mumei/issues/3231)). **Step 1 — Merged:**
+   [#3237](https://github.com/mumei-lang/mumei/pull/3237) documents the
+   [beachhead profile](BEACHHEAD_PROFILE.md): Go/Rust are the evidence baseline;
+   TypeScript/Python/Solidity have narrower, conditional scopes.
 2. turn generated-contract weakness into a first-class field-effectiveness gate
-   ([mumei-agent#1790](https://github.com/mumei-lang/mumei-agent/issues/1790));
+   ([mumei-agent#1790](https://github.com/mumei-lang/mumei-agent/issues/1790)).
+   **Step 2A — Merged:** [mumei-agent#1796](https://github.com/mumei-lang/mumei-agent/pull/1796)
+   adds the paired buggy/fixed gate and refinement feedback; proof alone does
+   not establish discrimination.
 3. expose the assurance matrix as a consistent CLI/MCP/reporting contract
-   ([#3230](https://github.com/mumei-lang/mumei/issues/3230));
+   ([#3230](https://github.com/mumei-lang/mumei/issues/3230)). **Step 2B — Merged:**
+   [#3241](https://github.com/mumei-lang/mumei/pull/3241) ships the
+   [Assurance Matrix v1](ASSURANCE_MATRIX.md) without adding proof grades.
 4. implement one end-to-end reference flow from existing code through reviewable
    specification refinement, verification, proof certificate generation and
    independent consumer rechecking
-   ([mumei-demo#997](https://github.com/mumei-lang/mumei-demo/issues/997));
+   ([mumei-demo#997](https://github.com/mumei-lang/mumei-demo/issues/997)).
+   **Step 3 — Merged:** [mumei-demo#999](https://github.com/mumei-lang/mumei-demo/pull/999)
+   records the Go `mayDebit` workflow and independent recheck of the reviewed
+   `.mm` projection; correspondence to the Go source remains unchecked.
 5. design, but do not yet implement, repository-level intent/evidence binding for
    component boundaries and state-transition rules
    ([#3232](https://github.com/mumei-lang/mumei/issues/3232)); and
-6. after the initial field-effectiveness gate lands, re-evaluate and implement
-   the first persona-specific usability/adoption surface
+6. implement the first persona-specific usability/adoption surface
    ([#3239](https://github.com/mumei-lang/mumei/issues/3239)), using the analysis
    in [#3238](https://github.com/mumei-lang/mumei/issues/3238) as its source.
+   **U0/U1 — In review:** [#3242](https://github.com/mumei-lang/mumei/pull/3242)
+   pins the first-run UX baseline and [#3243](https://github.com/mumei-lang/mumei/pull/3243)
+   implements the first first-run/output-hygiene slice.
 
 ## Verification-Native program: ordered implementation
 
@@ -479,7 +495,7 @@ round-1 anchor and bumped `VERIFIER_POLICY_VERSION` where a verdict changed.
 | R3-1 | **Lane D automatic `.mm` generation arm** | `mumei-demo` | C13 | Opt-in `--llm-generate` runs `extract-spec --generate`: 10/12 variants emit `.mm`; direct `mumei verify` 9 proven / 1 inconclusive / 0 refuted. `proven` checks an LLM-authored reimplementation, not the original code; transplanting generated contracts onto handwritten projections was 0/4 (signature mismatch), real-bug detection stays 0/6; digest-pinned. | Landed: [mumei-demo#989](https://github.com/mumei-lang/mumei-demo/pull/989) |
 | R3-2 | **`expr_to_z3` stack frame** | `mumei` | S1 (verifier robustness) | Heavy arms moved to `#[inline(never)]` helpers: debug frame 281,608 → 63,624 B, nonlinear test minimum stack 2,013,760 → 662,592 B (debug); no verdict change, no policy bump. Public `mumei-core` verification APIs document that they run on the caller's stack (CLI uses a 256 MiB worker). | Landed: [#3213](https://github.com/mumei-lang/mumei/pull/3213) |
 | R3-3 | **Lane D signature-anchored generation** | `mumei-agent` + `mumei-demo` | C13 | `extract-spec --generate --target-signature` fails closed with `signature_mismatch` when the generated atom's signature differs. In-profile projections grew from 2 to 4 pairs (`go-binomial`, `cpython-calendar` added; `go-slices-clone` and `cpython-dedent` stay out-of-profile because aliasing/lifetime and variable-length string scanning are not expressible faithfully). With `--anchor-signature`: generation, signature match and transplantation 8/8; contracts discriminate (buggy refuted / fixed proven) for 2/8 origins (0/4 extracted from buggy source, 2/4 from fixed source), 2/4 cases; 4 `vacuous_or_weak`, 2 `overstrict`; handwritten contracts discriminate 4/4. Small sample, not a statistical claim; digest-pinned. | Landed: [mumei-agent#1787](https://github.com/mumei-lang/mumei-agent/pull/1787), [mumei-demo#992](https://github.com/mumei-lang/mumei-demo/pull/992) |
-| R3-4 | **Lane D intent-origin generation** | `mumei-demo` | C13 | `--intent-origin` generates one signature-anchored contract per in-profile case from pre-fix upstream documentation only (no source; revision pinned to the buggy revision). 4/4 generated, matched and transplanted; discriminates 1/4 (`go-binomial`), 3 `overstrict` (2 of them buggy proven / fixed refuted), 0 `vacuous_or_weak`. Same run: buggy-source origins 0/4, fixed-source origins 2/4. A secondary projection-domain-restricted recheck (generated `requires` conjoined with the projection's; frozen modules re-verified offline) moves only `go-div32`'s intent origin from `overstrict` to `discriminates` (2/4); code-origin counts are unchanged. For 3/4 cases the pre-fix documentation did not specify the fixed behavior (`date-fns` documented floor rounding, `Div32` called overflow undefined, `formatweekday` gave no selection rule), so missing intent, not only code-derived extraction, limits automatic detection. Small sample; digest-pinned. | In review: [mumei-demo#996](https://github.com/mumei-lang/mumei-demo/pull/996) |
+| R3-4 | **Lane D intent-origin generation** | `mumei-demo` | C13 | `--intent-origin` generates one signature-anchored contract per in-profile case from pre-fix upstream documentation only (no source; revision pinned to the buggy revision). 4/4 generated, matched and transplanted; discriminates 1/4 (`go-binomial`), 3 `overstrict` (2 of them buggy proven / fixed refuted), 0 `vacuous_or_weak`. Same run: buggy-source origins 0/4, fixed-source origins 2/4. A secondary projection-domain-restricted recheck (generated `requires` conjoined with the projection's; frozen modules re-verified offline) moves only `go-div32`'s intent origin from `overstrict` to `discriminates` (2/4); code-origin counts are unchanged. For 3/4 cases the pre-fix documentation did not specify the fixed behavior (`date-fns` documented floor rounding, `Div32` called overflow undefined, `formatweekday` gave no selection rule), so missing intent, not only code-derived extraction, limits automatic detection. Small sample; digest-pinned. | Merged 2026-12-26: [mumei-demo#996](https://github.com/mumei-lang/mumei-demo/pull/996) |
 
 **Contract-clause arithmetic (design decision, not scheduled)**: In the
 default `Int` mode, contract clauses use unbounded mathematical `Int`; the

@@ -279,5 +279,112 @@
       "proof_hash": null
     }
   ],
-  "orphaned_entries": []
+  "orphaned_entries": [],
+  "assurance_matrix": {
+    "schema": "mumei.assurance-matrix/v1",
+    "by_state": {
+      "deductively_established": 0,
+      "bounded": 0,
+      "heuristic": 0,
+      "observational": 0,
+      "assumed": 2,
+      "identity_only": 0,
+      "inconsistent": 0,
+      "unknown": 0,
+      "unsupported": 0,
+      "stale": 0,
+      "unchecked": 11
+    },
+    "rows": [
+      {
+        "subject": "failing_value",
+        "claim": "source_to_solver_or_kernel_obligation",
+        "state": "unchecked",
+        "detail": "no matching current certificate"
+      },
+      {
+        "subject": "failing_value",
+        "claim": "trust_boundary",
+        "state": "unchecked",
+        "detail": "no trust inventory supplied"
+      },
+      {
+        "subject": "failing_value",
+        "claim": "runtime_observation",
+        "state": "unchecked",
+        "detail": "no runtime samples linked"
+      },
+      {
+        "subject": "trusted_value",
+        "claim": "source_to_solver_or_kernel_obligation",
+        "state": "assumed",
+        "detail": "trusted declaration; body correctness is not checked"
+      },
+      {
+        "subject": "trusted_value",
+        "claim": "trust_boundary",
+        "state": "assumed",
+        "detail": "see assumed clauses, limiting premises, trusted base and inventory in the Claim Book"
+      },
+      {
+        "subject": "trusted_value",
+        "claim": "runtime_observation",
+        "state": "unchecked",
+        "detail": "no runtime samples linked"
+      },
+      {
+        "subject": "verified_value",
+        "claim": "source_to_solver_or_kernel_obligation",
+        "state": "unchecked",
+        "detail": "no matching current certificate"
+      },
+      {
+        "subject": "verified_value",
+        "claim": "trust_boundary",
+        "state": "unchecked",
+        "detail": "no trust inventory supplied"
+      },
+      {
+        "subject": "verified_value",
+        "claim": "runtime_observation",
+        "state": "unchecked",
+        "detail": "no runtime samples linked"
+      },
+      {
+        "subject": "module",
+        "claim": "solver_or_source_to_generated_ir",
+        "state": "unchecked",
+        "detail": "no linked correspondence at this stage"
+      },
+      {
+        "subject": "module",
+        "claim": "generated_ir_to_object",
+        "state": "unchecked",
+        "detail": "no linked correspondence at this stage"
+      },
+      {
+        "subject": "module",
+        "claim": "object_to_native_executable",
+        "state": "unchecked",
+        "detail": "no linked correspondence at this stage"
+      },
+      {
+        "subject": "module",
+        "claim": "native_executable_to_runtime_observation",
+        "state": "unchecked",
+        "detail": "runtime observations do not establish artifact correspondence"
+      }
+    ],
+    "trusted_base": {
+      "solver_version": null,
+      "mumei_version": null,
+      "translator_versions": [],
+      "bridge_lemma_hashes": [],
+      "kernel_axioms": [],
+      "trusted_atoms": [
+        "trusted_value"
+      ],
+      "assumed_clauses": []
+    }
+  }
 }

@@ -2833,6 +2833,60 @@ def get_proof_certificate(module_path: str) -> str:
     )
 
 
+def _has_complete_assurance_matrix(matrix: object) -> bool:
+    if not isinstance(matrix, dict) or matrix.get("schema") != "mumei.assurance-matrix/v1":
+        return False
+    rows, counts = matrix.get("rows"), matrix.get("by_state")
+    if (
+        not isinstance(matrix.get("trusted_base"), dict)
+        or not isinstance(rows, list)
+        or not isinstance(counts, dict)
+        or not {"unknown", "stale", "unsupported", "unchecked"} <= counts.keys()
+        or any(type(count) is not int or count < 0 for count in counts.values())
+    ):
+        return False
+    actual = dict.fromkeys(counts, 0)
+    for row in rows:
+        if not isinstance(row, dict) or not all(
+            isinstance(row.get(key), str) for key in ("subject", "claim", "state", "detail")
+        ) or row["state"] not in actual:
+            return False
+        actual[row["state"]] += 1
+    return counts == actual
+
+
+@mcp.tool()
+def get_assurance_matrix(module_path: str) -> str:
+    """Project the current Claim Book assurance matrix for a repo-relative .mm file."""
+    if not isinstance(module_path, str) or not module_path:
+        return json.dumps({"error": "module_path is required"})
+    try:
+        path = Path(module_path.replace("\\", "/"))
+        if path.is_absolute() or ".." in path.parts:
+            return json.dumps({"error": "module_path must stay inside the repository"})
+        root = REPO_ROOT.resolve()
+        source = (root / path).resolve(strict=True)
+        if not source.is_relative_to(root):
+            return json.dumps({"error": "module_path must stay inside the repository"})
+        if source.suffix != ".mm" or not source.is_file():
+            return json.dumps({"error": "module_path must select a .mm file"})
+        with tempfile.TemporaryDirectory() as directory:
+            run = subprocess.run(
+                [*_resolve_mumei_invocation(), "claims", str(source.relative_to(root)),
+                 "--format", "json", "--out-dir", directory],
+                cwd=root, capture_output=True, timeout=60, check=False,
+            )
+            if run.returncode != 0:
+                return json.dumps({"error": "Claim Book projection failed"})
+            report = json.loads((Path(directory) / "claimbook.json").read_text(encoding="utf-8"))
+        matrix = report.get("assurance_matrix") if isinstance(report, dict) else None
+        if not _has_complete_assurance_matrix(matrix):
+            return json.dumps({"error": "CLI did not return a complete, supported assurance matrix"})
+        return json.dumps({"assurance_matrix": matrix}, ensure_ascii=False)
+    except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired):
+        return json.dumps({"error": "Could not read the source or generate its assurance matrix"})
+
+
 @mcp.tool()
 def generate_doc(source_code: str, format: str = "json") -> str:
     """Run ``mumei doc`` on *source_code* and return structured docs.

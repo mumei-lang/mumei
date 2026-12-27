@@ -43,6 +43,28 @@ Toolchain: mumei `unknown`, Z3 `unknown`; translator versions ``; bridge lemma h
 
 Consumer recheck: unavailable via `mumei verify-cert <certificate> <input> --strict` for input `main.mm` and certificate `main.proof.json`. no certificate is present for consumer recheck; this summary is not acceptance evidence
 
+## Assurance Matrix
+
+Schema: `mumei.assurance-matrix/v1`
+
+deductively_established=0, bounded=0, heuristic=0, observational=0, assumed=2, identity_only=0, inconsistent=0, unknown=0, unsupported=0, stale=0, unchecked=11
+
+| Subject | Claim | State | Scope |
+|---|---|---|---|
+| failing_value | source_to_solver_or_kernel_obligation | `unchecked` | no matching current certificate |
+| failing_value | trust_boundary | `unchecked` | no trust inventory supplied |
+| failing_value | runtime_observation | `unchecked` | no runtime samples linked |
+| trusted_value | source_to_solver_or_kernel_obligation | `assumed` | trusted declaration; body correctness is not checked |
+| trusted_value | trust_boundary | `assumed` | see assumed clauses, limiting premises, trusted base and inventory in the Claim Book |
+| trusted_value | runtime_observation | `unchecked` | no runtime samples linked |
+| verified_value | source_to_solver_or_kernel_obligation | `unchecked` | no matching current certificate |
+| verified_value | trust_boundary | `unchecked` | no trust inventory supplied |
+| verified_value | runtime_observation | `unchecked` | no runtime samples linked |
+| module | solver_or_source_to_generated_ir | `unchecked` | no linked correspondence at this stage |
+| module | generated_ir_to_object | `unchecked` | no linked correspondence at this stage |
+| module | object_to_native_executable | `unchecked` | no linked correspondence at this stage |
+| module | native_executable_to_runtime_observation | `unchecked` | runtime observations do not establish artifact correspondence |
+
 ## Summary
 
 | Effective grade | Count |
