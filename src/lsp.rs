@@ -157,8 +157,12 @@ pub fn run() {
                         .and_then(|p| p.get("line"))
                         .and_then(|l| l.as_u64())
                         .unwrap_or(0) as usize;
+                    let character = params
+                        .pointer("/position/character")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0) as usize;
                     if let Some(text) = documents.get(uri) {
-                        build_hover(text, line, verification_cache.get(uri))
+                        build_hover(text, line, character, verification_cache.get(uri))
                     } else {
                         None
                     }
@@ -1476,14 +1480,30 @@ fn document_atoms(items: &[parser::Item]) -> impl Iterator<Item = &parser::Atom>
     })
 }
 
-fn build_hover(source: &str, line: usize, cache: Option<&DocumentVerification>) -> Option<String> {
+fn build_hover(
+    source: &str,
+    line: usize,
+    character: usize,
+    cache: Option<&DocumentVerification>,
+) -> Option<String> {
     let items = parser::parse_module(source);
     let diagnostic_atom = cache.and_then(|cache| {
         let (key, range) = cache.failure_range.as_ref()?;
         (range["start"]["line"].as_u64()? == line as u64).then_some(*key)
     });
-    let a = document_atoms(&items)
-        .find(|atom| atom.span.line == line + 1)
+    let column = source
+        .lines()
+        .nth(line)
+        .and_then(|text| utf16_col_to_char_idx(text, character))
+        .map(|index| index + 1);
+    let same_line = || document_atoms(&items).filter(|atom| atom.span.line == line + 1);
+    let a = column
+        .and_then(|col| {
+            same_line()
+                .filter(|atom| atom.span.col <= col)
+                .max_by_key(|atom| atom.span.col)
+        })
+        .or_else(|| same_line().next())
         .or_else(|| document_atoms(&items).find(|atom| Some(atom_key(atom)) == diagnostic_atom))?;
     let mut md = format!(
         "### atom {}\n\n**requires**:\n```\n{}\n```\n\n**ensures**:\n```\n{}\n```",
@@ -2406,7 +2426,7 @@ mod tests {
     }
 
     fn build_hover(source: &str, line: usize) -> Option<String> {
-        super::build_hover(source, line, None)
+        super::build_hover(source, line, 0, None)
     }
 
     fn build_code_lenses(source: &str, uri: &str) -> Value {
@@ -2442,6 +2462,22 @@ mod tests {
         );
         let feedback = lsp_failure_feedback(&atom, &unsupported, None, "skipped");
         assert_eq!(feedback.outcome_class, OutcomeClass::UnsupportedFragment);
+    }
+
+    #[test]
+    fn lsp_hover_selects_same_line_atom_by_utf16_column() {
+        let source = "  atom first() requires \"😀\": true; body: 1; atom second() body: 2;";
+        let column = |name| source[..source.find(name).unwrap()].encode_utf16().count();
+        for (character, atom) in [
+            (0, "first"),
+            (column("first"), "first"),
+            (column("atom second"), "second"),
+            (column("second"), "second"),
+        ] {
+            let hover = super::build_hover(source, 0, character, None).unwrap();
+            assert!(hover.starts_with(&format!("### atom {atom}\n")));
+        }
+        assert!(super::build_hover(source, 1, 0, None).is_none());
     }
 
     #[test]
