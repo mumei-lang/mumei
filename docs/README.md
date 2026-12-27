@@ -6,6 +6,18 @@ description: "Categorized guide to Mumei language, verifier, evidence, artifacts
 
 # Mumei Documentation
 
+## Learning and documentation path
+
+Start at the layer that answers your question. The full reference and categorized index remain available below.
+
+| Layer | What you want to do | Start here |
+| --- | --- | --- |
+| **L0 Decision** | Decide whether Mumei fits your use case and what its evidence can establish. | [Adopter Decision Pack](https://github.com/mumei-lang/mumei/blob/develop/docs/ADOPTER_DECISION_PACK.md) |
+| **L1 Try** | Inspect a counterexample and a repaired contract before installing anything. | [Browser Playground](https://mumei-lang.github.io/mumei/docs/playground/) · [Shareable scalar examples](https://mumei-lang.github.io/mumei/docs/scalar-examples/) |
+| **L2 Task guide** | Verify a contract, read failure triage, replay a counterexample, map a state model, or set up CI. | [CI-checked tutorials](#tutorials) · [Model interoperability](https://github.com/mumei-lang/mumei/blob/develop/docs/MODEL_INTEROP.md) · [Troubleshooting and CI setup](https://github.com/mumei-lang/mumei/blob/develop/docs/TROUBLESHOOTING.md) · [CI and dev container templates](https://github.com/mumei-lang/mumei/tree/develop/templates) |
+| **L3 Reference** | Look up exact commands, language semantics, and evidence labels. | [CLI reference](https://github.com/mumei-lang/mumei/blob/develop/docs/CLI_REFERENCE.md) · [Language guide](https://github.com/mumei-lang/mumei/blob/develop/docs/LANGUAGE.md) · [Assurance rendering](https://github.com/mumei-lang/mumei/blob/develop/docs/ASSURANCE_RENDERING.md) |
+| **L4 Architecture/research** | Understand how the verifier works, where its trust boundary lies, and what has been measured. | [Architecture](https://github.com/mumei-lang/mumei/blob/develop/docs/ARCHITECTURE.md) · [Verification-native boundary](https://github.com/mumei-lang/mumei/blob/develop/docs/VERIFICATION_NATIVE.md) · [Research and analysis](https://github.com/mumei-lang/mumei/tree/develop/docs/analysis) |
+
 ## Ecosystem
 
 ```mermaid
