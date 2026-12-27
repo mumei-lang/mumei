@@ -2,6 +2,7 @@
 layout: default
 title: "Mumei Documentation"
 description: "Categorized guide to Mumei language, verifier, evidence, artifacts, and project documentation."
+mermaid: true
 ---
 
 # Mumei Documentation
@@ -23,7 +24,7 @@ Start at the layer that answers your question. The full reference and categorize
 1. Open the [Browser Playground](https://mumei-lang.github.io/mumei/docs/playground/) and select **Balance guard (withdraw) → Refuted**. Read the counterexample, the suggested precondition `amount <= balance`, and **What is NOT established**.
 2. Select **Repaired** and compare the result within the declared scope. The browser shows recorded results for the presets; edits are not verified in static mode.
 
-![Playground showing the refuted withdraw preset, its counterexample, suggested precondition, and evidence limits](assets/playground-preview.png)
+![Playground showing the refuted withdraw preset, its counterexample, suggested precondition, and evidence limits](https://mumei-lang.github.io/mumei/docs/assets/playground-preview.png)
 
 To verify your own edits on Linux or macOS, run `python3 scripts/playground_local_server.py` from a Mumei checkout with `mumei` installed. Open the localhost URL it prints and select **Verify locally**.
 
