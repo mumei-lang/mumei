@@ -5417,7 +5417,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
             );
         } else if skipped > 0 {
             println!(
-                "✅ Verification passed: {} item(s) verified within the declared scope{}, {} skipped (unchanged, cached/no fresh solver), {} Lean escalation candidate(s) ⚡",
+                "✅ Verification passed: {} item(s) verified within the declared scope{}, {} skipped (unchanged), {} Lean escalation candidate(s) ⚡",
                 verified, verification_breakdown, skipped, escalated
             );
         } else {

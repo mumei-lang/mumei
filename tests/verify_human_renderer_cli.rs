@@ -93,6 +93,13 @@ effects: [];
 body: x;
 "#;
 
+const CHECKED_ENSURES_FAILURE_SOURCE: &str = r#"atom positive() -> i64
+requires: true;
+ensures check: result > 0;
+effects: [];
+body: 0;
+"#;
+
 const CALLSITE_PRECONDITION_SOURCE: &str = r#"atom positive(x: i64) -> i64
 requires: x > 0;
 ensures: result > 0;
@@ -244,7 +251,7 @@ fn cached_reuse_is_not_rendered_as_fresh_solver_evidence() {
         "{stdout}"
     );
     assert!(
-        stdout.contains("0 item(s) verified within the declared scope, 1 skipped (unchanged, cached/no fresh solver)"),
+        stdout.contains("0 item(s) verified within the declared scope, 1 skipped (unchanged)"),
         "{stdout}"
     );
 }
@@ -349,6 +356,27 @@ fn assumed_clause_modes_are_explicit_unchecked_boundaries() {
         "{stdout}"
     );
     assert!(stdout.contains("1 clause-mode override(s)"), "{stdout}");
+}
+
+#[test]
+fn checked_ensures_failure_is_an_obligation_not_a_proof_claim() {
+    let dir = temp_case("checked-ensures-failure");
+    let output = run_verify(dir.path(), CHECKED_ENSURES_FAILURE_SOURCE, &[]);
+    let stdout = stdout(&output);
+
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "stdout:\n{stdout}\nstderr:\n{}",
+        stderr(&output)
+    );
+    assert!(
+        stdout.contains(
+            "clause boundary: ensures `result > 0` is a body proof obligation and not a caller assumption"
+        ),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("is proved from the body"), "{stdout}");
 }
 
 #[test]
