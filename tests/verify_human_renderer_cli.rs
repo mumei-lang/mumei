@@ -64,11 +64,60 @@ effects: [];
 body: external_nonce(x) + 1;
 "#;
 
+const UNVERIFIED_CONTRACT_SOURCE: &str = r#"unverified atom legacy_identity(x: i64) -> i64
+requires: x >= 0;
+ensures: result == x;
+effects: [];
+body: x;
+"#;
+
+const COVER_UNREACHABLE_SOURCE: &str = r#"atom positive(x: i64) -> i64
+requires: x > 0;
+cover "neg": x < 0;
+body: x;
+"#;
+
+const EFFECT_SCOPED_SOURCE: &str = r#"effect FileWrite;
+
+atom write_identity(n: i64) -> i64
+requires: true;
+ensures: result == n;
+effects: [FileWrite];
+body: n;
+"#;
+
 const ASSUMED_REQUIRES_SOURCE: &str = r#"atom positive(x: i64) -> i64
 requires assume: x > 0;
 ensures: result > 0;
 effects: [];
 body: x;
+"#;
+
+const CALLSITE_PRECONDITION_SOURCE: &str = r#"atom positive(x: i64) -> i64
+requires: x > 0;
+ensures: result > 0;
+effects: [];
+body: x;
+
+atom caller() -> i64
+requires: true;
+ensures: result >= 0;
+effects: [];
+body: positive(-1);
+"#;
+
+const DUPLICATE_REQUIREMENT_MODE_SOURCE: &str = r#"atom guarded(x: i64) -> i64
+requires: x > 0;
+requires assume: x > 0;
+ensures: true;
+effects: [];
+body: x;
+
+atom caller() -> i64
+requires: true;
+ensures: true;
+effects: [];
+body: guarded(-1);
 "#;
 
 const REFUTED_SOURCE: &str = r#"atom withdraw(balance: i64, amount: i64) -> i64
@@ -149,6 +198,29 @@ fn success_output_is_scope_qualified() {
 }
 
 #[test]
+fn semantic_flags_and_declared_effects_are_visible_in_scope() {
+    let dir = temp_case("semantic-scope");
+    let output = run_verify(
+        dir.path(),
+        EFFECT_SCOPED_SOURCE,
+        &["--bitvec-i64", "--ieee754-f64"],
+    );
+    let stdout = stdout(&output);
+
+    assert!(
+        output.status.success(),
+        "stdout:\n{stdout}\nstderr:\n{}",
+        stderr(&output)
+    );
+    assert!(
+        stdout.contains(
+            "'write_identity': verified ✅ [scope: i64=bv64/two's-complement, f64=ieee754-binary64, effects=FileWrite]"
+        ),
+        "{stdout}"
+    );
+}
+
+#[test]
 fn cached_reuse_is_not_rendered_as_fresh_solver_evidence() {
     let dir = temp_case("cached");
     let first = run_verify(dir.path(), SUCCESS_SOURCE, &[]);
@@ -169,6 +241,10 @@ fn cached_reuse_is_not_rendered_as_fresh_solver_evidence() {
     assert!(stdout.contains("'increment': skipped (unchanged, cached) ⏩ [scope: cached prior evidence; no fresh solver invocation]"), "{stdout}");
     assert!(
         stdout.contains("boundaries in this run: 1 cached/no fresh solver"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("0 item(s) verified within the declared scope, 1 skipped (unchanged, cached/no fresh solver)"),
         "{stdout}"
     );
 }
@@ -198,6 +274,61 @@ fn trusted_atoms_are_not_rendered_as_deductively_verified() {
         stdout.contains("boundaries in this run: 1 trusted"),
         "{stdout}"
     );
+    assert!(
+        stdout.contains(
+            "trusted/unverified atoms are accepted boundaries, not deductively verified bodies"
+        ),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn unverified_atoms_distinguish_checked_contracts_from_caller_trust() {
+    let dir = temp_case("unverified-contract");
+    let output = run_verify(dir.path(), UNVERIFIED_CONTRACT_SOURCE, &[]);
+    let stdout = stdout(&output);
+
+    assert!(
+        output.status.success(),
+        "stdout:\n{stdout}\nstderr:\n{}",
+        stderr(&output)
+    );
+    assert!(
+        stdout.contains(
+            "'legacy_identity': unverified ⚠️ [scope: declared unverified; i64=int/unbounded, f64=exact-rational, effects=none; solver-checked contract evidence is not accepted as caller trust]"
+        ),
+        "{stdout}"
+    );
+    assert!(
+        !stdout.contains("no body/contract evidence established"),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn unreachable_cover_is_not_rendered_as_counterexample_repair() {
+    let dir = temp_case("cover-unreachable");
+    let output = run_verify(dir.path(), COVER_UNREACHABLE_SOURCE, &[]);
+    let stdout = stdout(&output);
+
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "stdout:\n{stdout}\nstderr:\n{}",
+        stderr(&output)
+    );
+    for expected in [
+        "solver evidence proves the cover clause unreachable; no implementation counterexample is claimed",
+        "evidence: reachability refutation for the cover clause; no implementation counterexample is claimed",
+        "compare the cover predicate with states reachable under requires and the body",
+    ] {
+        assert!(stdout.contains(expected), "missing {expected:?}:\n{stdout}");
+    }
+    assert!(
+        !stdout.contains("inspect the counterexample inputs"),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("strengthen requires"), "{stdout}");
 }
 
 #[test]
@@ -213,11 +344,48 @@ fn assumed_clause_modes_are_explicit_unchecked_boundaries() {
     );
     assert!(
         stdout.contains(
-            "clause boundary: requires `x > 0` is assumed in the body and not enforced at call sites"
+            "clause boundary: requires `x > 0` is a body assumption and not a caller obligation"
         ),
         "{stdout}"
     );
     assert!(stdout.contains("1 clause-mode override(s)"), "{stdout}");
+}
+
+#[test]
+fn duplicate_ordinary_and_assumed_requires_do_not_create_a_net_override() {
+    let dir = temp_case("duplicate-clause-mode");
+    let output = run_verify(dir.path(), DUPLICATE_REQUIREMENT_MODE_SOURCE, &[]);
+    let stdout = stdout(&output);
+
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "stdout:\n{stdout}\nstderr:\n{}",
+        stderr(&output)
+    );
+    assert!(!stdout.contains("clause boundary: requires"), "{stdout}");
+    assert!(!stdout.contains("clause-mode override(s)"), "{stdout}");
+}
+
+#[test]
+fn callsite_refutation_uses_error_counterexample_when_report_is_partial() {
+    let dir = temp_case("callsite-refuted");
+    let output = run_verify(dir.path(), CALLSITE_PRECONDITION_SOURCE, &[]);
+    let stdout = stdout(&output);
+
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "stdout:\n{stdout}\nstderr:\n{}",
+        stderr(&output)
+    );
+    for expected in [
+        "counterexample inputs for 'caller': x = -1",
+        "validation: unvalidated",
+        "provenance: complete",
+    ] {
+        assert!(stdout.contains(expected), "missing {expected:?}:\n{stdout}");
+    }
 }
 
 #[test]
@@ -376,6 +544,38 @@ fn parse_error_output_is_scoped_input_error_without_verify_header() {
     );
     assert!(
         stderr.contains("next action: fix the syntax/import/resolution error"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn structured_feedback_parse_error_stays_machine_only() {
+    let dir = temp_case("structured-parse-error");
+    let input = dir.path().join("input.mm");
+    fs::write(&input, PARSE_ERROR_SOURCE).expect("write input");
+    let output = mumei_command(dir.path())
+        .args([
+            "verify",
+            input.to_str().expect("utf8 input path"),
+            "--emit",
+            "structured-feedback",
+            "--report-dir",
+            dir.path().to_str().expect("utf8 report path"),
+        ])
+        .output()
+        .expect("run mumei verify structured feedback");
+    let stdout = stdout(&output);
+    let stderr = stderr(&output);
+
+    assert_eq!(
+        output.status.code(),
+        Some(4),
+        "stdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    serde_json::from_str::<serde_json::Value>(&stdout)
+        .expect("structured-feedback stdout must be one JSON document");
+    assert!(
+        !stderr.contains("scope: input error before contract obligations"),
         "{stderr}"
     );
 }

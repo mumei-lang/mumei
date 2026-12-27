@@ -226,7 +226,12 @@ impl VerifyOutcome {
 /// written to stdout so callers always receive one JSON document whose
 /// `status` / `exit_code` match the process exit code; the human-readable
 /// reason has already gone to stderr and is repeated under `diagnostics`.
-fn early_outcome(outcome: VerifyOutcome, message: &str, json_output: bool) -> VerifyOutcome {
+fn early_outcome(
+    outcome: VerifyOutcome,
+    message: &str,
+    json_output: bool,
+    quiet_output: bool,
+) -> VerifyOutcome {
     if json_output {
         let diagnostic = verification::Diagnostic {
             code: outcome.json_status().to_string(),
@@ -259,7 +264,7 @@ fn early_outcome(outcome: VerifyOutcome, message: &str, json_output: bool) -> Ve
             serde_json::to_string_pretty(&payload).unwrap_or_default()
         );
     }
-    if !json_output {
+    if !quiet_output {
         let kind = match outcome {
             VerifyOutcome::InputError => "input_error",
             VerifyOutcome::InternalError => "internal_error",
@@ -318,11 +323,11 @@ fn count_clause_mode_overrides(items: &[Item]) -> usize {
     items
         .iter()
         .map(|item| match item {
-            Item::Atom(atom) => atom.clause_modes.len(),
+            Item::Atom(atom) => verify_human::clause_mode_boundary_lines(atom).len(),
             Item::ImplBlock(impl_block) => impl_block
                 .methods
                 .iter()
-                .map(|method| method.clause_modes.len())
+                .map(|method| verify_human::clause_mode_boundary_lines(method).len())
                 .sum(),
             _ => 0,
         })
@@ -1776,10 +1781,22 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
                         "  ⚖️  '{}': trusted ✅ [scope: contract trusted; body not established]",
                         name
                     ),
-                    parser::TrustLevel::Unverified => println!(
-                        "  ⚖️  '{}': unverified ⚠️ [scope: declared unverified; no body/contract evidence established]",
-                        name
-                    ),
+                    parser::TrustLevel::Unverified => {
+                        let detail = if atom.requires.trim() == "true"
+                            && atom.ensures.trim() == "true"
+                            && atom.covers.is_empty()
+                        {
+                            "no nontrivial contract/body obligation checked".to_string()
+                        } else {
+                            format!(
+                                "{atom_scope}; solver-checked contract evidence is not accepted as caller trust"
+                            )
+                        };
+                        println!(
+                            "  ⚖️  '{}': unverified ⚠️ [scope: declared unverified; {detail}]",
+                            name
+                        );
+                    }
                     parser::TrustLevel::Verified if promote_outside_fragment => println!(
                         "  ⚖️  '{}': verified ✅ [scope: {atom_scope}; outside decidable fragment, Lean candidate]",
                         name
@@ -1863,15 +1880,20 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
             let is_type_error = matches!(e, verification::MumeiError::TypeError { .. });
             let is_encoding_error = e.is_encoding_error();
             let counterexample_model = counterexample_model_from_error(&e);
-            let counterexample_value = if let verification::MumeiError::VerificationError {
-                counterexample: Some(counterexample),
-                ..
-            } = &e
-            {
-                Some(counterexample.clone())
-            } else {
-                None
-            };
+            let (counterexample_value, error_counterexample_provenance) =
+                if let verification::MumeiError::VerificationError {
+                    counterexample,
+                    counterexample_provenance,
+                    ..
+                } = &e
+                {
+                    (
+                        counterexample.clone(),
+                        counterexample_provenance.as_deref().cloned(),
+                    )
+                } else {
+                    (None, None)
+                };
             let reconstruction_loss = reconstruction_loss_from_error(&e, &atom.ensures);
             let is_unverifiable =
                 !is_encoding_error && verification::is_unverifiable_error_message(&error_text);
@@ -1904,7 +1926,6 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
                         name
                     );
                 }
-                print_clause_mode_boundaries(atom, ctx.quiet_output);
                 proof_cert::status::UNVERIFIABLE
             } else if ctx.emit_lean_artifacts && classification.should_escalate {
                 if !ctx.quiet_output {
@@ -1930,6 +1951,7 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
                 }
                 "failed"
             };
+            let mut counterexample_validation_status = None;
             if ctx.enable_spurious_detection && z3_result == "sat" {
                 let body_stmt = parser::parse_atom_body(atom);
                 let validation = verification::validate_counterexample(
@@ -1938,6 +1960,7 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
                     &counterexample_model,
                     ctx.module_env,
                 );
+                counterexample_validation_status = Some(validation.validation_status.clone());
                 emit_spurious_counterexample_diagnostic(&validation, name, ctx.json_output);
             }
             if z3_result == "sat" {
@@ -2035,11 +2058,41 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
                 },
                 &e,
             );
+            let mut triage_report = report.clone();
+            if counterexample_value.is_some() || error_counterexample_provenance.is_some() {
+                let mut synthesized = triage_report
+                    .take()
+                    .filter(|report| report.is_object())
+                    .unwrap_or_else(|| serde_json::json!({}));
+                if let Some(fields) = synthesized.as_object_mut() {
+                    if let Some(counterexample) = &counterexample_value {
+                        fields
+                            .entry("counterexample".to_string())
+                            .or_insert_with(|| counterexample.clone());
+                    }
+                    if let Some(provenance) = &error_counterexample_provenance {
+                        fields
+                            .entry("counterexample_provenance".to_string())
+                            .or_insert_with(|| provenance.clone());
+                    }
+                    if let Some(validation_status) = &counterexample_validation_status {
+                        let semantic_feedback = fields
+                            .entry("semantic_feedback".to_string())
+                            .or_insert_with(|| serde_json::json!({}));
+                        if let Some(semantic_feedback) = semantic_feedback.as_object_mut() {
+                            semantic_feedback
+                                .entry("counterexample_validation_status".to_string())
+                                .or_insert_with(|| validation_status.clone().into());
+                        }
+                    }
+                }
+                triage_report = Some(synthesized);
+            }
             let triage_lines = verify_human::failure_triage_lines(
                 name,
                 &atom_scope,
                 &feedback,
-                report.as_ref(),
+                triage_report.as_ref(),
                 &z3_result,
             );
             if let Some(mut report) = report {
@@ -3981,7 +4034,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                 }
             }
         }
-        early_outcome(outcome, message, json_output)
+        early_outcome(outcome, message, json_output, quiet_output)
     };
     if let Err(message) = z3_availability() {
         eprintln!("{message}");
@@ -4290,7 +4343,9 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                 match result {
                     Ok(_) => {
                         if !quiet_output {
-                            println!("    ✅ Laws verified");
+                            println!(
+                                "    ✅ Laws verified [scope: solver-checked trait laws under the recorded solver semantics]"
+                            );
                         }
                         verified += 1;
                     }
@@ -5316,45 +5371,6 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
     } else if structured_feedback_stdout || loss_vector_stdout {
         return outcome;
     } else {
-        println!();
-        if failed > 0 {
-            let inconclusive_note = if solver_inconclusive > 0 {
-                format!(
-                    " (including {solver_inconclusive} solver-inconclusive, not counterexample evidence)"
-                )
-            } else {
-                String::new()
-            };
-            eprintln!(
-                "❌ Verification: {} passed, {} failed{}, {} unverifiable, {} skipped (cached), {} Lean escalation candidate(s)",
-                verified, failed, inconclusive_note, unverifiable, skipped, escalated
-            );
-        } else if unverifiable > 0 {
-            eprintln!(
-                "⚠️  Verification: {} passed, {} unverifiable, {} skipped (cached), {} Lean escalation candidate(s)",
-                verified, unverifiable, skipped, escalated
-            );
-        } else if !session_analysis_skips.is_empty() {
-            eprintln!(
-                "⚠️  Verification inconclusive: {} cross-file session protocol(s) not checked (exit {})",
-                session_analysis_skips.len(), EXIT_INCONCLUSIVE
-            );
-        } else if open_escalations > 0 {
-            eprintln!(
-                "⚠️  Verification inconclusive: {} passed, {} skipped (cached), {} of {} Lean escalation candidate(s) still open (exit {})",
-                verified, skipped, open_escalations, escalated, EXIT_INCONCLUSIVE
-            );
-        } else if skipped > 0 {
-            println!(
-                "✅ Verification passed: {} verified, {} skipped (unchanged), {} Lean escalation candidate(s) ⚡",
-                verified, skipped, escalated
-            );
-        } else {
-            println!(
-                "✅ Verification passed: {} item(s) verified within the declared scope, {} Lean escalation candidate(s)",
-                verified, escalated
-            );
-        }
         let trusted = cert_results
             .values()
             .filter(|(_, status)| status == proof_cert::status::TRUSTED)
@@ -5366,6 +5382,50 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                     .is_some_and(|trust| *trust == parser::TrustLevel::Unverified)
             })
             .count();
+        let verification_breakdown = if trusted + unverified_declared > 0 {
+            " (trusted/unverified atoms are accepted boundaries, not deductively verified bodies)"
+        } else {
+            ""
+        };
+        println!();
+        if failed > 0 {
+            let inconclusive_note = if solver_inconclusive > 0 {
+                format!(
+                    " (including {solver_inconclusive} solver-inconclusive, not counterexample evidence)"
+                )
+            } else {
+                String::new()
+            };
+            eprintln!(
+                "❌ Verification: {} passed{}, {} failed{}, {} unverifiable, {} skipped (cached), {} Lean escalation candidate(s)",
+                verified, verification_breakdown, failed, inconclusive_note, unverifiable, skipped, escalated
+            );
+        } else if unverifiable > 0 {
+            eprintln!(
+                "⚠️  Verification: {} passed{}, {} unverifiable, {} skipped (cached), {} Lean escalation candidate(s)",
+                verified, verification_breakdown, unverifiable, skipped, escalated
+            );
+        } else if !session_analysis_skips.is_empty() {
+            eprintln!(
+                "⚠️  Verification inconclusive: {} cross-file session protocol(s) not checked (exit {})",
+                session_analysis_skips.len(), EXIT_INCONCLUSIVE
+            );
+        } else if open_escalations > 0 {
+            eprintln!(
+                "⚠️  Verification inconclusive: {} passed{}, {} skipped (cached), {} of {} Lean escalation candidate(s) still open (exit {})",
+                verified, verification_breakdown, skipped, open_escalations, escalated, EXIT_INCONCLUSIVE
+            );
+        } else if skipped > 0 {
+            println!(
+                "✅ Verification passed: {} item(s) verified within the declared scope{}, {} skipped (unchanged, cached/no fresh solver), {} Lean escalation candidate(s) ⚡",
+                verified, verification_breakdown, skipped, escalated
+            );
+        } else {
+            println!(
+                "✅ Verification passed: {} item(s) verified within the declared scope{}, {} Lean escalation candidate(s)",
+                verified, verification_breakdown, escalated
+            );
+        }
         let imported_reuse = verification_reuse
             .values()
             .filter(|reuse| **reuse == proof_cert::VerificationReuse::Import)

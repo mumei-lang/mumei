@@ -73,26 +73,29 @@ pub(crate) fn clause_mode_boundary_lines(atom: &parser::Atom) -> Vec<String> {
         (
             mumei_core::verification::ContractView::CallerRequires,
             "requires",
-            "is assumed in the body and not enforced at call sites",
+            "is a body assumption and not a caller obligation",
         ),
         (
             mumei_core::verification::ContractView::BodyRequires,
             "requires",
-            "is enforced at call sites and not assumed inside the body",
+            "is a caller obligation and not a body assumption",
         ),
         (
             mumei_core::verification::ContractView::BodyEnsures,
             "ensures",
-            "is assumed for callers and not proved from the body",
+            "is a caller assumption and not a body proof obligation",
         ),
         (
             mumei_core::verification::ContractView::CallerEnsures,
             "ensures",
-            "is proved from the body and not assumed for callers",
+            "is a body proof obligation and not a caller assumption",
         ),
     ] {
         for clause in mumei_core::verification::dropped_conjuncts(atom, view) {
-            lines.push(format!("    clause boundary: {kind} `{clause}` {impact}"));
+            let line = format!("    clause boundary: {kind} `{clause}` {impact}");
+            if !lines.contains(&line) {
+                lines.push(line);
+            }
         }
     }
     lines
@@ -159,6 +162,13 @@ fn likely_cause(feedback: &StructuredFeedback, report: Option<&Value>) -> String
 }
 
 fn next_actions(feedback: &StructuredFeedback) -> Vec<&'static str> {
+    if feedback.error_type.as_deref() == Some("cover_unreachable") {
+        return vec![
+            "compare the cover predicate with states reachable under requires and the body",
+            "correct the cover predicate, or relax requires / adjust the body when the state should be reachable",
+            "rerun `mumei verify` after the edit",
+        ];
+    }
     match feedback.outcome_class {
         OutcomeClass::Refuted => vec![
             "inspect the counterexample inputs against the body and failed clause",
@@ -190,6 +200,36 @@ fn next_actions(feedback: &StructuredFeedback) -> Vec<&'static str> {
     }
 }
 
+fn counterexample_provenance_summary(report: Option<&Value>) -> Option<String> {
+    let provenance = report?.get("counterexample_provenance")?;
+    match provenance.get("complete").and_then(Value::as_bool) {
+        Some(true) => Some("complete".to_string()),
+        Some(false) => {
+            let omitted = provenance
+                .get("omitted_solver_symbols")
+                .and_then(Value::as_array)
+                .map(Vec::len)
+                .unwrap_or(0);
+            let unraisable = provenance
+                .get("values")
+                .and_then(Value::as_object)
+                .map(|values| {
+                    values
+                        .values()
+                        .filter(|value| {
+                            value.get("status").and_then(Value::as_str) == Some("unraisable")
+                        })
+                        .count()
+                })
+                .unwrap_or(0);
+            Some(format!(
+                "partial ({omitted} omitted solver symbol(s), {unraisable} unraisable value(s))"
+            ))
+        }
+        None => None,
+    }
+}
+
 pub(crate) fn failure_triage_lines(
     name: &str,
     scope: &str,
@@ -197,9 +237,17 @@ pub(crate) fn failure_triage_lines(
     report: Option<&Value>,
     z3_result: &str,
 ) -> Vec<String> {
+    let cover_unreachable = feedback.error_type.as_deref() == Some("cover_unreachable")
+        || report_str(report, "failure_type") == Some("cover_unreachable");
+    let outcome = if cover_unreachable {
+        "    outcome: refuted — solver evidence proves the cover clause unreachable; no implementation counterexample is claimed"
+            .to_string()
+    } else {
+        outcome_line(feedback.outcome_class).to_string()
+    };
     let mut lines = vec![
         format!("  🧭 failure triage for '{name}' [scope: {scope}]"),
-        outcome_line(feedback.outcome_class).to_string(),
+        outcome,
     ];
 
     let failed_clause = feedback
@@ -215,9 +263,20 @@ pub(crate) fn failure_triage_lines(
         lines.push(format!("    violated clause: {label} `{clause}`"));
     }
 
-    if matches!(feedback.outcome_class, OutcomeClass::Refuted) {
+    if cover_unreachable {
+        lines.push(
+            "    evidence: reachability refutation for the cover clause; no implementation counterexample is claimed"
+                .to_string(),
+        );
+    } else if matches!(feedback.outcome_class, OutcomeClass::Refuted) {
         if let Some(loss) = &feedback.reconstruction_loss {
             let (violated_property, inputs) = loss_inputs(loss);
+            let violated_property =
+                if feedback.error_type.as_deref() == Some("precondition_violated") {
+                    "call-site requires obligation".to_string()
+                } else {
+                    violated_property
+                };
             if inputs.is_empty() {
                 lines.push(format!(
                     "    reconstruction loss for '{name}': violates `{violated_property}`"
@@ -241,21 +300,20 @@ pub(crate) fn failure_triage_lines(
             }
         }
 
-        let fidelity = report_str(report, "counterexample_fidelity").unwrap_or("unrecorded");
+        let fidelity = report_str(report, "counterexample_fidelity");
         let validation = report
             .and_then(|report| report.get("semantic_feedback"))
             .and_then(|feedback| feedback.get("counterexample_validation_status"))
-            .and_then(Value::as_str)
-            .unwrap_or("unrecorded");
-        let provenance = report
-            .and_then(|report| report.get("counterexample_provenance"))
-            .and_then(|provenance| provenance.get("complete"))
-            .and_then(Value::as_bool)
-            .map(|complete| if complete { "complete" } else { "partial" })
-            .unwrap_or("unrecorded");
-        lines.push(format!(
-            "    counterexample fidelity: {fidelity}; validation: {validation}; provenance: {provenance}"
-        ));
+            .and_then(Value::as_str);
+        let provenance = counterexample_provenance_summary(report);
+        if fidelity.is_some() || validation.is_some() || provenance.is_some() {
+            lines.push(format!(
+                "    counterexample fidelity: {}; validation: {}; provenance: {}",
+                fidelity.unwrap_or("unrecorded"),
+                validation.unwrap_or("unrecorded"),
+                provenance.as_deref().unwrap_or("unrecorded")
+            ));
+        }
     } else if matches!(
         feedback.outcome_class,
         OutcomeClass::ContradictorySpec | OutcomeClass::Vacuous
