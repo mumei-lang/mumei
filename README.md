@@ -2,6 +2,9 @@
 
 Mumei uses Z3 to verify contracts against modeled semantics and report counterexamples and evidence.
 
+- [L0–L4 learning and documentation path](https://mumei-lang.github.io/mumei/docs/README.html#learning-and-documentation-path)
+- [Browser Playground walkthrough](https://mumei-lang.github.io/mumei/docs/README.html#l1-try-browser-playground)
+
 ## Verify a contract
 
 Install with [Homebrew](https://brew.sh/), or see [other installation options](docs/CLI.md#installation).
@@ -34,6 +37,6 @@ mumei verify withdraw.mm
 - [Replay a scalar counterexample](docs/CLI.md#replay-a-scalar-counterexample) with `--emit repro`, or open the Failure Explainer from the **Verification** CodeLens in [VS Code](editors/vscode/README.md).
 - [Adopter decision pack](docs/ADOPTER_DECISION_PACK.md) · [State-transition model interoperability](docs/MODEL_INTEROP.md)
 - [Language guide](docs/LANGUAGE.md) · [Scalar examples](https://mumei-lang.github.io/mumei/docs/scalar-examples/) · [Examples](docs/EXAMPLES.md) · [Evidence and trust boundary](docs/VERIFICATION_NATIVE.md)
-- [L0–L4 learning and documentation path](https://mumei-lang.github.io/mumei/docs/README.html#learning-and-documentation-path) · [Browser Playground walkthrough](https://mumei-lang.github.io/mumei/docs/README.html#l1-try-browser-playground) · [Docs site](https://mumei-lang.github.io/mumei/) · [Paper](https://mumei-lang.github.io/mumei/paper/)
+- [Docs site](https://mumei-lang.github.io/mumei/) · [Paper](https://mumei-lang.github.io/mumei/paper/)
 
 [Apache-2.0](LICENSE)
