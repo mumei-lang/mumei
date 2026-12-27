@@ -58,9 +58,11 @@ OUTCOME_CLASSES = frozenset(
         "unknown",
     }
 )
-# `import` can make the verifier read any .mm file on disk. The lexer can start a
-# keyword right after a digit (`1import`), so only the trailing side is bounded.
-IMPORT_KEYWORD = re.compile(r"import(?![A-Za-z0-9_])")
+# Mirrors mumei-core's lexer: line comments, strings and numbers. A number ends
+# where its digits do, so `1import` still contains the keyword.
+SKIPPED_TOKENS = re.compile(
+    r'//[^\n]*|"(?:\\.|[^"\\])*"?|[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?', re.DOTALL
+)
 ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;]*m")
 # Per-item lines the CLI prints only for solver-checked, caller-trusted results.
 SOLVER_VERIFIED = re.compile(r"^\s*(?:⚖️\s+'[^']+': verified ✅|✅ Laws verified)", re.MULTILINE)
@@ -80,6 +82,24 @@ os.execv(sys.argv[4], sys.argv[4:])
 """
 
 
+def _has_import(source: str) -> bool:
+    """Whether the lexer would see an ``import`` keyword, which reads files."""
+    position = 0
+    while position < len(source):
+        skipped = SKIPPED_TOKENS.match(source, position)
+        if skipped:
+            position = skipped.end()
+            continue
+        end = position + 1
+        if source[position].isalpha() or source[position] == "_":
+            while end < len(source) and (source[end].isalnum() or source[end] == "_"):
+                end += 1
+            if source[position:end] == "import":
+                return True
+        position = end
+    return False
+
+
 def validate_source(source: object) -> str | None:
     """Return why ``source`` is not acceptable, or ``None`` when it is."""
     if not isinstance(source, str) or not source.strip():
@@ -92,7 +112,7 @@ def validate_source(source: object) -> str | None:
         return "`source` must be valid Unicode"
     if size > MAX_SOURCE_BYTES:
         return f"`source` is larger than {MAX_SOURCE_BYTES} bytes"
-    if IMPORT_KEYWORD.search(source):
+    if _has_import(source):
         return "`import` is not allowed in the playground runner; use the CLI instead"
     return None
 

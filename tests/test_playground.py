@@ -199,14 +199,29 @@ console.log(JSON.stringify(out));
         'import// c\n"x";',
         '1import "x";',
         'é import "x" as y;',
+        '²import "x";',
+        '1.5e+3import "x";',
+        '"a // b" import "x";',
+        '"\\"" import "x";',
+        '// c\r\nimport "x";',
+        'x / import "x";',
     ],
 )
 def test_validate_source_rejects(source):
     assert runner.validate_source(source)
 
 
-def test_validate_source_accepts_identifiers_containing_import():
-    assert runner.validate_source("atom important(imported: i64) -> i64") is None
+@pytest.mark.parametrize(
+    "source",
+    [
+        "atom important(imported: i64) -> i64",
+        "atom prepare_import(x: i64) -> i64",
+        "atom a() -> i64 // import data first",
+        'atom a() -> i64 requires: "import \\" import" == "";',
+    ],
+)
+def test_validate_source_accepts_non_keyword_import(source):
+    assert runner.validate_source(source) is None
 
 
 def fake_mumei(tmp_path: Path, body: str) -> str:
