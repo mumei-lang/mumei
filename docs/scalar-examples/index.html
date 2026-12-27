@@ -280,7 +280,7 @@
 
     <nav class="nav-tabs" role="tablist" aria-label="Scalar examples" id="example-tabs"></nav>
 
-    <section class="card" id="example-panel" aria-live="polite">
+    <section class="card" id="example-panel" role="tabpanel" aria-live="polite">
       <div class="card-head">
         <div>
           <h2 id="ex-title"></h2>
@@ -497,14 +497,16 @@
         }
       }
 
-      function renderTabs() {
-        tabsEl.innerHTML = "";
+      const tabButtons = [];
+
+      function initTabs() {
         examples.forEach((ex) => {
           const btn = document.createElement("button");
           btn.type = "button";
           btn.className = "tab-btn";
           btn.setAttribute("role", "tab");
-          btn.setAttribute("aria-selected", ex.id === activeId ? "true" : "false");
+          btn.setAttribute("aria-controls", "example-panel");
+          btn.dataset.exampleId = ex.id;
           btn.textContent = ex.label;
           btn.addEventListener("click", () => {
             activeId = ex.id;
@@ -513,11 +515,18 @@
             render();
           });
           tabsEl.appendChild(btn);
+          tabButtons.push(btn);
+        });
+      }
+
+      function updateTabs() {
+        tabButtons.forEach((btn) => {
+          btn.setAttribute("aria-selected", btn.dataset.exampleId === activeId ? "true" : "false");
         });
       }
 
       function render() {
-        renderTabs();
+        updateTabs();
         const ex = examples.find((e) => e.id === activeId) || examples[0];
         const state = ex[activeMode];
         const cmd = "mumei verify " + state.file;
@@ -540,11 +549,16 @@
 
         if (activeMode === "refuted" && ex.reproCommand) {
           reproEl.hidden = false;
-          reproEl.innerHTML = "<strong>Counterexample replay (opt-in):</strong> <code>" +
-            ex.reproCommand + "</code><br>" + ex.reproNote;
+          const strong = document.createElement("strong");
+          strong.textContent = "Counterexample replay (opt-in): ";
+          const code = document.createElement("code");
+          code.textContent = ex.reproCommand;
+          const br = document.createElement("br");
+          const note = document.createTextNode(ex.reproNote || "");
+          reproEl.replaceChildren(strong, code, br, note);
         } else {
           reproEl.hidden = true;
-          reproEl.textContent = "";
+          reproEl.replaceChildren();
         }
       }
 
@@ -580,6 +594,7 @@
         render();
       });
 
+      initTabs();
       parseHash();
       render();
     })();
