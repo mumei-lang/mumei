@@ -76,14 +76,16 @@ mumei verify withdraw.mm
 ```
 
 ```text
-counter_example: {"amount": Number(1), "balance": Number(0)}
+failure triage for 'withdraw' [scope: i64=int/unbounded, f64=exact-rational, effects=none]
+counterexample inputs for 'withdraw': amount = 1, balance = 0 (violates `result >= 0`)
 ❌ Verification: 0 passed, 1 failed, 0 unverifiable, 0 skipped (cached), 0 Lean escalation candidate(s)
 ```
 
 Add `amount <= balance` to `requires` and rerun:
 
 ```text
-✅ Verification passed: 1 item(s) verified, 0 Lean escalation candidate(s)
+⚖️  'withdraw': verified ✅ [scope: i64=int/unbounded, f64=exact-rational, effects=none]
+✅ Verification passed: 1 item(s) verified within the declared scope, 0 Lean escalation candidate(s)
 ```
 
 `ensures: false;` is rejected as `ensures_unsat` before any proof attempt.
