@@ -174,6 +174,36 @@ into unrestricted deductive proof.
 See [Assurance Matrix](ASSURANCE_MATRIX.md) for the versioned Claim Book
 projection and its CLI, MCP, and report consumer rules.
 
+### Persona-specific usability and adoption rendering
+
+The assurance matrix is the canonical evidence model, but it is not sufficient
+as the interface for every audience. Mumei should project the same evidence
+graph into consistent renderings for machine consumers, practitioners and
+adoption decision-makers:
+
+- machine consumers need stable schemas, exact status vocabulary, artifact
+  references, policy/checker identities and structured next actions;
+- practitioners need concise failure explanations, reproducible
+  counterexamples, repair direction and positive confirmation of what is now
+  established; and
+- adoption decision-makers need target use cases, non-goals, integration cost,
+  operational burden and measured effectiveness.
+
+These renderings are projections of one evidence model, not competing sources
+of truth. Human-facing summaries must not use a bare `verified` or pass label
+without the subject, semantic profile, verification scope and non-established
+boundaries. Detailed machine output remains available explicitly, while default
+human output is concise and does not expose internal debug representations,
+solver noise or unintended file-system side effects.
+
+The first adoption surface therefore requires structural work beyond rewritten
+explanations: smoke-tested `init -> verify` first-run integrity, progressive
+disclosure of the command surface, scope-qualified assurance cards, failure
+triage and repair guidance, counterexample replay or reproduction where
+available, and adopter-facing decision material. Later interfaces such as IDE
+panels, browser-based examples and pull-request assurance diffs should consume
+the same projection contract rather than introducing parallel summaries.
+
 ### Non-goals
 
 The strategy explicitly rejects the following expansions unless a later,
@@ -209,6 +239,11 @@ from outrunning usefulness:
 5. **Adoption gate:** practical value is measured by successful end-to-end use in
    CI or agent workflows, not by the number of language features, adapters or
    scenarios.
+6. **Usability gate:** measure time-to-first-result, time-to-understand,
+   repair progression, schema-valid agent completion and whether adopters can
+   correctly state both established and non-established boundaries. Regression
+   checks cover the documented `init -> verify` path and representative success,
+   refuted, unknown, unsupported, stale and unchecked states.
 
 ### Immediate strategic actions
 
@@ -232,12 +267,18 @@ The immediate actions are tracked as implementation issues and must remain small
    specification refinement, verification, proof certificate generation and
    independent consumer rechecking
    ([mumei-demo#997](https://github.com/mumei-lang/mumei-demo/issues/997)).
-   **Step 3 — In review:** [mumei-demo#999](https://github.com/mumei-lang/mumei-demo/pull/999)
+   **Step 3 — Merged:** [mumei-demo#999](https://github.com/mumei-lang/mumei-demo/pull/999)
    records the Go `mayDebit` workflow and independent recheck of the reviewed
    `.mm` projection; correspondence to the Go source remains unchecked.
 5. design, but do not yet implement, repository-level intent/evidence binding for
    component boundaries and state-transition rules
-   ([#3232](https://github.com/mumei-lang/mumei/issues/3232)).
+   ([#3232](https://github.com/mumei-lang/mumei/issues/3232)); and
+6. implement the first persona-specific usability/adoption surface
+   ([#3239](https://github.com/mumei-lang/mumei/issues/3239)), using the analysis
+   in [#3238](https://github.com/mumei-lang/mumei/issues/3238) as its source.
+   **U0/U1 implementation:** [#3242](https://github.com/mumei-lang/mumei/pull/3242)
+   pins the first-run UX baseline and [#3243](https://github.com/mumei-lang/mumei/pull/3243)
+   implements the initial first-run and output-hygiene slice.
 
 ## Verification-Native program: ordered implementation
 
