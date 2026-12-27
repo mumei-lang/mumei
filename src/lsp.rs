@@ -1262,6 +1262,9 @@ fn record_lsp_atom(
         return false;
     }
 
+    if !atom.type_params.is_empty() {
+        return true;
+    }
     module_env.mark_verified(&atom.name);
     let settled = settled_without_lean(atom, module_env);
     if settled {
@@ -2462,6 +2465,30 @@ mod tests {
         );
         let feedback = lsp_failure_feedback(&atom, &unsupported, None, "skipped");
         assert_eq!(feedback.outcome_class, OutcomeClass::UnsupportedFragment);
+    }
+
+    #[test]
+    fn lsp_does_not_report_generic_atoms_as_verified() {
+        let source = "atom id<T>(x: T) -> T body: x;\natom concrete(x: i64) -> i64 body: x;";
+        let live = verify_source_for_lsp(Path::new("/test.mm"), source);
+        assert!(live.failure.is_none());
+        assert!(!live.settled.contains("id"));
+        assert!(live.settled.contains("concrete"));
+        let cache = DocumentVerification {
+            atoms: live.atoms,
+            ..Default::default()
+        };
+        let hover = super::build_hover(source, 0, 0, Some(&cache)).unwrap();
+        assert!(!hover.contains("**Verification:**"));
+        let lenses = super::build_code_lenses(source, "file:///test.mm", Some(&cache));
+        let statuses: Vec<_> = lenses
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|lens| lens["data"]["kind"] == "verificationStatus")
+            .collect();
+        assert_eq!(statuses.len(), 1);
+        assert_eq!(statuses[0]["data"]["atom"], "concrete");
     }
 
     #[test]
