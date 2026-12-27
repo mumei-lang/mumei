@@ -13,6 +13,7 @@ pub mod contract_host;
 pub mod controls;
 pub mod core_semantics;
 pub mod correspondence_export;
+pub mod counterexample_repro;
 pub mod cross_spec;
 pub mod effect_trace;
 pub mod emitter;

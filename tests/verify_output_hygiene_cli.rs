@@ -43,6 +43,111 @@ body: balance - amount;
 "#;
 
 #[test]
+fn opt_in_scalar_repro_replays_the_same_failed_clause() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("withdraw.mm"), REFUTED_SOURCE).unwrap();
+    let baseline = run(dir.path(), &["verify", "withdraw.mm", "--json"]);
+    let baseline_json: serde_json::Value = serde_json::from_slice(&baseline.stdout).unwrap();
+    assert_eq!(baseline.status.code(), Some(1), "{}", stderr(&baseline));
+    assert_eq!(baseline_json["exit_code"], 1);
+    for suffix in ["json", "mm"] {
+        assert!(!dir.path().join(format!("withdraw.repro.{suffix}")).exists());
+    }
+
+    let emitted = run(
+        dir.path(),
+        &[
+            "verify",
+            "withdraw.mm",
+            "--json",
+            "--emit",
+            "repro",
+            "--report-dir",
+            "reports",
+        ],
+    );
+    assert_eq!(emitted.status.code(), Some(1), "{}", stderr(&emitted));
+    let emitted_json: serde_json::Value = serde_json::from_slice(&emitted.stdout).unwrap();
+    assert_eq!(emitted_json["exit_code"], 1);
+    assert_eq!(
+        emitted_json["outcome_class"],
+        baseline_json["outcome_class"]
+    );
+    let artifact: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.path().join("reports/withdraw.repro.json")).unwrap())
+            .unwrap();
+    assert_eq!(artifact["schema"], "mumei.counterexample_repro/v1");
+    assert_eq!(artifact["atom_name"], "withdraw");
+    assert_eq!(artifact["violated_clause"], "result >= 0");
+    assert_eq!(artifact["fidelity"], "exact");
+    assert_eq!(
+        artifact["minimized_inputs"],
+        serde_json::json!({"amount":"1", "balance":"0"})
+    );
+    assert!(!dir.path().join("withdraw.repro.mm").exists());
+    assert!(!dir.path().join("withdraw.repro.json").exists());
+
+    let replay = run(
+        dir.path(),
+        &["verify", "reports/withdraw.repro.mm", "--json"],
+    );
+    assert_eq!(replay.status.code(), Some(1), "{}", stderr(&replay));
+    let replay_json: serde_json::Value = serde_json::from_slice(&replay.stdout).unwrap();
+    assert_eq!(replay_json["exit_code"], 1);
+    assert_eq!(replay_json["outcome_class"], "refuted");
+    assert_eq!(replay_json["failure_type"], "postcondition_violated");
+    assert_eq!(replay_json["failed_clause"], artifact["violated_clause"]);
+}
+
+#[test]
+fn opt_in_repro_does_not_create_a_witness_for_a_verified_atom() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("increment.mm"), SUCCESS_SOURCE).unwrap();
+    let verify = run(dir.path(), &["verify", "increment.mm", "--emit", "repro"]);
+    assert!(verify.status.success(), "{}", stderr(&verify));
+    assert!(!dir.path().join("increment.repro.json").exists());
+    assert!(!dir.path().join("increment.repro.mm").exists());
+}
+
+#[test]
+fn replay_of_an_input_dependent_clause_is_a_body_refutation() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("input.mm"),
+        "atom input_clause(x: i64) -> i64 requires: true; ensures: x >= 0; body: x;",
+    )
+    .unwrap();
+    let original = run(
+        dir.path(),
+        &["verify", "input.mm", "--emit", "repro", "--json"],
+    );
+    assert_eq!(original.status.code(), Some(1), "{}", stderr(&original));
+    let artifact: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.path().join("input.repro.json")).unwrap()).unwrap();
+    assert_eq!(artifact["violated_clause"], "x >= 0");
+    let replay = run(dir.path(), &["verify", "input.repro.mm", "--json"]);
+    let report: serde_json::Value = serde_json::from_slice(&replay.stdout).unwrap();
+    assert_eq!(replay.status.code(), Some(1), "{}", stderr(&replay));
+    assert_eq!(report["exit_code"], 1);
+    assert_eq!(report["outcome_class"], "refuted");
+    assert_eq!(report["failure_type"], "postcondition_violated");
+}
+
+#[test]
+fn opt_in_repro_reports_artifact_write_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("withdraw.mm"), REFUTED_SOURCE).unwrap();
+    fs::create_dir(dir.path().join("withdraw.repro.mm")).unwrap();
+    let verify = run(
+        dir.path(),
+        &["verify", "withdraw.mm", "--emit", "repro", "--json"],
+    );
+    assert_eq!(verify.status.code(), Some(5), "{}", stderr(&verify));
+    assert!(stderr(&verify).contains("Failed to write counterexample repro"));
+    assert!(!dir.path().join("withdraw.repro.json").exists());
+}
+
+#[test]
 fn init_template_verifies_successfully() {
     let dir = tempfile::tempdir().expect("create init test directory");
 

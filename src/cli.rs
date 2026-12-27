@@ -284,7 +284,7 @@ pub(crate) enum Command {
         /// Output verification report as JSON to stdout
         #[arg(long, help_heading = "Output and artifacts")]
         json: bool,
-        /// Emit format: "sarif" writes report.sarif; "loss-vector" prints P9-E Loss Vector JSON; "escalation-bundle" writes .escalation-bundle.json; "proof-graph" writes proof_graph.json for the interactive visualizer
+        /// Emit format: "sarif" writes report.sarif; "loss-vector" prints P9-E Loss Vector JSON; "escalation-bundle" writes .escalation-bundle.json; "proof-graph" writes proof_graph.json; "repro" writes counterexample replay artifacts
         #[arg(long, value_name = "FORMAT", help_heading = "Output and artifacts")]
         emit: Option<String>,
         /// Disable verify-only output targets: escalation-metrics
