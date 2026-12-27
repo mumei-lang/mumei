@@ -45,6 +45,7 @@ pub mod proof_graph;
 pub mod reconstruction_loss;
 pub mod refinement_claim_graph;
 pub mod registry;
+pub mod repair_candidates;
 pub mod resolver;
 pub mod runtime_config;
 pub mod semantic_contract;

@@ -1365,7 +1365,7 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
                 None,
                 None,
             );
-            feedback.outcome_class = OutcomeClass::Vacuous;
+            feedback.set_outcome_class(OutcomeClass::Vacuous);
             feedback.raw_reason = Some(message.clone());
             ctx.structured_feedbacks.push(feedback.into());
         }
@@ -1416,7 +1416,7 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
                         None,
                         None,
                     );
-                    feedback.outcome_class = OutcomeClass::EncodingError;
+                    feedback.set_outcome_class(OutcomeClass::EncodingError);
                     feedback.raw_reason = Some(diagnostic.message.clone());
                     ctx.structured_feedbacks.push(feedback.into());
                 }
@@ -2048,7 +2048,7 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
                 ctx.error_cover_results
                     .insert(name.to_string(), results.clone());
             }
-            let feedback = structured_feedback_for_error(
+            let mut feedback = structured_feedback_for_error(
                 report.as_ref(),
                 &atom.span,
                 if is_encoding_error {
@@ -2058,6 +2058,19 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
                 },
                 &e,
             );
+            let repair_counterexample = counterexample_value
+                .as_ref()
+                .and_then(serde_json::Value::as_object)
+                .or_else(|| report.as_ref()?.get("counterexample")?.as_object());
+            verification::with_verifier_resource_limit(ctx.verifier_resource_limit, || {
+                mumei_core::repair_candidates::search(
+                    &mut feedback,
+                    atom,
+                    repair_counterexample,
+                    ctx.module_env,
+                    atom_verification_config,
+                );
+            });
             let mut triage_report = report.clone();
             if counterexample_value.is_some() || error_counterexample_provenance.is_some() {
                 let mut synthesized = triage_report
@@ -2145,6 +2158,9 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
                 feedback.attach_outcome(&mut report);
                 if let Some(envelope) = report.get_mut("structured_feedback") {
                     feedback.attach_outcome(envelope);
+                    if let Some(triage) = &feedback.failure_triage {
+                        envelope["failure_triage"] = serde_json::json!(triage);
+                    }
                 }
                 let _ = std::fs::write(ctx.output_dir.join("report.json"), report.to_string());
                 if let Some(details) = report["skipped_clause_details"].as_array() {
@@ -2225,7 +2241,7 @@ impl VerifyFeedback {
             Self::FiniteField { location, .. } => {
                 let mut feedback =
                     StructuredFeedback::verification_failed(None, location, None, None);
-                feedback.outcome_class = classify_outcome(OutcomeEvidence::UnsupportedFragment);
+                feedback.set_outcome_class(classify_outcome(OutcomeEvidence::UnsupportedFragment));
                 feedback.raw_reason =
                     Some("Finite-field semantics require the Lean bridge.".into());
                 feedback.feedback_instruction =
@@ -4022,7 +4038,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
     let emit_early_outcome = |outcome: VerifyOutcome, message: &str| {
         if emit_structured_feedback {
             let mut feedback = StructuredFeedback::verification_failed(None, None, None, None);
-            feedback.outcome_class = outcome.feedback_class(&[]);
+            feedback.set_outcome_class(outcome.feedback_class(&[]));
             feedback.raw_reason = Some(message.to_string());
             if let Ok(payload) = feedback.to_json() {
                 if let Some(output) = cert_output {
