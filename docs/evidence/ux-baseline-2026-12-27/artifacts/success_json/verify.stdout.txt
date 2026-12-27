@@ -1,0 +1,42 @@
+{
+  "atom": "increment",
+  "context_reachability": "reachable",
+  "diagnostics": [],
+  "ensures_outcomes": [
+    {
+      "clause": "result > n",
+      "outcome": "proved"
+    }
+  ],
+  "exit_code": 0,
+  "inferred_invariants": [],
+  "input_a": "N/A",
+  "input_b": "N/A",
+  "outcome_class": "passed",
+  "raw_reason": "Verified safe.",
+  "reason": "Verified safe.",
+  "skipped_clauses": 0,
+  "span": {
+    "col": 1,
+    "file": "input.mm",
+    "len": 4,
+    "line": 1
+  },
+  "status": "success",
+  "structured_feedback": {
+    "error_type": null,
+    "feedback_instruction": "Verification passed; no fix is required.",
+    "location": {
+      "file": "input.mm",
+      "line": 1
+    },
+    "outcome_class": "passed",
+    "raw_reason": "Verified safe.",
+    "reconstruction_loss": null,
+    "status": "verification_passed"
+  },
+  "suggestion": "Verification passed; no fix is required.",
+  "timeout_ms": 10000,
+  "warnings": [],
+  "z3_version": "4.14.1.0"
+}

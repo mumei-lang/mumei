@@ -1,0 +1,24 @@
+{
+  "diagnostics": [
+    {
+      "atom": "",
+      "code": "input_error",
+      "message": "Syntax error(s) in 'input.mm':\n  preceding clause is missing its terminating `;` before `ensures` at 3:1 — a `//` line comment may have consumed it\n  expected ;, found ensures at 3:1",
+      "severity": "error",
+      "tags": []
+    }
+  ],
+  "escalation_candidates": 0,
+  "exit_code": 4,
+  "failed": 0,
+  "infra_errors": 0,
+  "outcome_class": "encoding_error",
+  "raw_reason": "Syntax error(s) in 'input.mm':\n  preceding clause is missing its terminating `;` before `ensures` at 3:1 — a `//` line comment may have consumed it\n  expected ;, found ensures at 3:1",
+  "skipped": 0,
+  "skipped_clauses": 0,
+  "status": "input_error",
+  "unverifiable": 0,
+  "verified": 0,
+  "warnings": [],
+  "z3_version": "4.14.1.0"
+}
