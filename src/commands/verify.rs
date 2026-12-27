@@ -1,3 +1,4 @@
+use super::verify_human;
 use crate::cli::Command;
 use crate::feedback::*;
 use crate::pipeline::*;
@@ -225,7 +226,12 @@ impl VerifyOutcome {
 /// written to stdout so callers always receive one JSON document whose
 /// `status` / `exit_code` match the process exit code; the human-readable
 /// reason has already gone to stderr and is repeated under `diagnostics`.
-fn early_outcome(outcome: VerifyOutcome, message: &str, json_output: bool) -> VerifyOutcome {
+fn early_outcome(
+    outcome: VerifyOutcome,
+    message: &str,
+    json_output: bool,
+    quiet_output: bool,
+) -> VerifyOutcome {
     if json_output {
         let diagnostic = verification::Diagnostic {
             code: outcome.json_status().to_string(),
@@ -258,6 +264,16 @@ fn early_outcome(outcome: VerifyOutcome, message: &str, json_output: bool) -> Ve
             serde_json::to_string_pretty(&payload).unwrap_or_default()
         );
     }
+    if !quiet_output {
+        let kind = match outcome {
+            VerifyOutcome::InputError => "input_error",
+            VerifyOutcome::InternalError => "internal_error",
+            _ => "other",
+        };
+        for line in verify_human::early_outcome_lines(kind) {
+            eprintln!("{line}");
+        }
+    }
     outcome
 }
 
@@ -285,6 +301,47 @@ fn find_atom_span<'a>(items: &'a [Item], name: &str) -> Option<&'a parser::Span>
                 for method in &impl_block.methods {
                     if format!("{}::{}", impl_block.struct_name, method.name) == name {
                         return Some(&method.span);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn print_clause_mode_boundaries(atom: &parser::Atom, quiet_output: bool) {
+    if quiet_output {
+        return;
+    }
+    for line in verify_human::clause_mode_boundary_lines(atom) {
+        println!("{line}");
+    }
+}
+
+fn count_clause_mode_overrides(items: &[Item]) -> usize {
+    items
+        .iter()
+        .map(|item| match item {
+            Item::Atom(atom) => verify_human::clause_mode_boundary_lines(atom).len(),
+            Item::ImplBlock(impl_block) => impl_block
+                .methods
+                .iter()
+                .map(|method| verify_human::clause_mode_boundary_lines(method).len())
+                .sum(),
+            _ => 0,
+        })
+        .sum()
+}
+
+fn find_atom_trust_level<'a>(items: &'a [Item], name: &str) -> Option<&'a parser::TrustLevel> {
+    for item in items {
+        match item {
+            Item::Atom(atom) if atom.name == name => return Some(&atom.trust_level),
+            Item::ImplBlock(impl_block) => {
+                for method in &impl_block.methods {
+                    if format!("{}::{}", impl_block.struct_name, method.name) == name {
+                        return Some(&method.trust_level);
                     }
                 }
             }
@@ -1007,36 +1064,6 @@ fn first_error_line(error_text: &str) -> String {
         .to_string()
 }
 
-fn format_counterexample_inputs(
-    counter_example: &std::collections::HashMap<String, serde_json::Value>,
-) -> String {
-    let mut assignments: Vec<_> = counter_example.iter().collect();
-    assignments.sort_by_key(|(name, _)| name.as_str());
-    assignments
-        .iter()
-        .map(|(name, value)| format!("{name} = {value}"))
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
-fn reconstruction_loss_human_summary(name: &str, loss: &ReconstructionLoss) -> String {
-    let (violated_property, counter_example) = loss
-        .loss_vector
-        .first()
-        .map(|entry| (&entry.violated_property, &entry.counter_example))
-        .unwrap_or((&loss.violated_property, &loss.counter_example));
-    let violated_property = violated_property
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
-    let inputs = format_counterexample_inputs(counter_example);
-    if inputs.is_empty() {
-        format!("reconstruction loss for '{name}': violates `{violated_property}`")
-    } else {
-        format!("counterexample inputs for '{name}': {inputs} (violates `{violated_property}`)")
-    }
-}
-
 struct AssuranceRefreshInputs<'a> {
     atom_refs: &'a [&'a parser::Atom],
     module_env: &'a verification::ModuleEnv,
@@ -1296,6 +1323,11 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
     // records the effective mode.
     let atom_effective_bitvec = ctx.verification_config.bitvec_i64
         || verification::atom_requires_bitvector_semantics_in_module(atom, ctx.module_env);
+    let atom_scope = verify_human::atom_scope(
+        atom,
+        atom_effective_bitvec,
+        ctx.verification_config.ieee754_f64,
+    );
     let atom_verification_config = ctx.verification_config;
     let fragment_tags = verification::detect_logic_fragment_tags(atom, ctx.module_env);
     let has_finite_field_semantics = fragment_tags.iter().any(|tag| tag == "finite_field");
@@ -1420,8 +1452,12 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
         ctx.verification_reuse
             .insert(name.to_string(), proof_cert::VerificationReuse::Import);
         if !ctx.quiet_output {
-            println!("  ⚖️  '{}': skipped (imported, contract-trusted)", name);
+            println!(
+                "  ⚖️  '{}': skipped (imported, contract-trusted) [scope: contract boundary reused; no fresh solver evidence in this run]",
+                name
+            );
         }
+        print_clause_mode_boundaries(atom, ctx.quiet_output);
         if ctx.emit_structured_feedback {
             ctx.structured_feedbacks
                 .push(structured_feedback_for_passed_atom(atom).into());
@@ -1545,11 +1581,18 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
         }
         if !ctx.quiet_output {
             if ctx.reused_atoms.contains(name) {
-                println!("  ⚖️  '{}': skipped (reused from proof store) ⏩", name);
+                println!(
+                    "  ⚖️  '{}': skipped (reused from proof store) ⏩ [scope: cached prior evidence; no fresh solver invocation]",
+                    name
+                );
             } else {
-                println!("  ⚖️  '{}': skipped (unchanged, cached) ⏩", name);
+                println!(
+                    "  ⚖️  '{}': skipped (unchanged, cached) ⏩ [scope: cached prior evidence; no fresh solver invocation]",
+                    name
+                );
             }
         }
+        print_clause_mode_boundaries(atom, ctx.quiet_output);
         ctx.module_env.mark_verified(name);
         let (z3_result, status) = if atom.trust_level == parser::TrustLevel::Trusted {
             (
@@ -1733,8 +1776,38 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
                     .insert(name.to_string(), inferred.clone());
             }
             if !ctx.quiet_output {
-                println!("  ⚖️  '{}': verified ✅", name);
+                match &atom.trust_level {
+                    parser::TrustLevel::Trusted => println!(
+                        "  ⚖️  '{}': trusted ✅ [scope: contract trusted; body not established]",
+                        name
+                    ),
+                    parser::TrustLevel::Unverified => {
+                        let detail = if atom.requires.trim() == "true"
+                            && atom.ensures.trim() == "true"
+                            && atom.covers.is_empty()
+                        {
+                            "no nontrivial contract/body obligation checked".to_string()
+                        } else {
+                            format!(
+                                "{atom_scope}; solver-checked evidence is not accepted as caller trust"
+                            )
+                        };
+                        println!(
+                            "  ⚖️  '{}': unverified ⚠️ [scope: declared unverified; {detail}]",
+                            name
+                        );
+                    }
+                    parser::TrustLevel::Verified if promote_outside_fragment => println!(
+                        "  ⚖️  '{}': verified ✅ [scope: {atom_scope}; outside decidable fragment, Lean candidate]",
+                        name
+                    ),
+                    parser::TrustLevel::Verified => println!(
+                        "  ⚖️  '{}': verified ✅ [scope: {atom_scope}]",
+                        name
+                    ),
+                }
             }
+            print_clause_mode_boundaries(atom, ctx.quiet_output);
             ctx.module_env.mark_verified(name);
             let (z3_result, status) = if atom.trust_level == parser::TrustLevel::Trusted {
                 (
@@ -1807,15 +1880,20 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
             let is_type_error = matches!(e, verification::MumeiError::TypeError { .. });
             let is_encoding_error = e.is_encoding_error();
             let counterexample_model = counterexample_model_from_error(&e);
-            let counterexample_value = if let verification::MumeiError::VerificationError {
-                counterexample: Some(counterexample),
-                ..
-            } = &e
-            {
-                Some(counterexample.clone())
-            } else {
-                None
-            };
+            let (counterexample_value, error_counterexample_provenance) =
+                if let verification::MumeiError::VerificationError {
+                    counterexample,
+                    counterexample_provenance,
+                    ..
+                } = &e
+                {
+                    (
+                        counterexample.clone(),
+                        counterexample_provenance.as_deref().cloned(),
+                    )
+                } else {
+                    (None, None)
+                };
             let reconstruction_loss = reconstruction_loss_from_error(&e, &atom.ensures);
             let is_unverifiable =
                 !is_encoding_error && verification::is_unverifiable_error_message(&error_text);
@@ -1843,7 +1921,10 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
             let status = if is_unverifiable {
                 *ctx.unverifiable += 1;
                 if !ctx.quiet_output {
-                    println!("  ⚖️  '{}': unverifiable ⚠️", name);
+                    println!(
+                        "  ⚖️  '{}': unverifiable ⚠️ [scope: {atom_scope}; unsupported or unavailable evidence]",
+                        name
+                    );
                 }
                 proof_cert::status::UNVERIFIABLE
             } else if ctx.emit_lean_artifacts && classification.should_escalate {
@@ -1870,6 +1951,7 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
                 }
                 "failed"
             };
+            let mut counterexample_validation_status = None;
             if ctx.enable_spurious_detection && z3_result == "sat" {
                 let body_stmt = parser::parse_atom_body(atom);
                 let validation = verification::validate_counterexample(
@@ -1878,13 +1960,11 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
                     &counterexample_model,
                     ctx.module_env,
                 );
+                counterexample_validation_status = Some(validation.validation_status.clone());
                 emit_spurious_counterexample_diagnostic(&validation, name, ctx.json_output);
             }
             if z3_result == "sat" {
                 if let Some(loss) = reconstruction_loss {
-                    if !ctx.quiet_output {
-                        println!("  🧭 {}", reconstruction_loss_human_summary(name, &loss));
-                    }
                     ctx.reconstruction_losses.insert(name.to_string(), loss);
                 }
             }
@@ -1952,7 +2032,7 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
             }
             let definite_rejection = status == "failed" && !is_solver_inconclusive(&z3_result);
             ctx.cert_results
-                .insert(name.to_string(), (z3_result, status.to_string()));
+                .insert(name.to_string(), (z3_result.clone(), status.to_string()));
             let report = if ctx.verifier_resource_limit.is_some() {
                 captured_report.filter(|report| report["atom"].as_str() == Some(name))
             } else {
@@ -1977,6 +2057,43 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
                     infer_failure_type_from_error_text(&error_text)
                 },
                 &e,
+            );
+            let mut triage_report = report.clone();
+            if counterexample_value.is_some() || error_counterexample_provenance.is_some() {
+                let mut synthesized = triage_report
+                    .take()
+                    .filter(|report| report.is_object())
+                    .unwrap_or_else(|| serde_json::json!({}));
+                if let Some(fields) = synthesized.as_object_mut() {
+                    if let Some(counterexample) = &counterexample_value {
+                        fields
+                            .entry("counterexample".to_string())
+                            .or_insert_with(|| counterexample.clone());
+                    }
+                    if let Some(provenance) = &error_counterexample_provenance {
+                        fields
+                            .entry("counterexample_provenance".to_string())
+                            .or_insert_with(|| provenance.clone());
+                    }
+                    if let Some(validation_status) = &counterexample_validation_status {
+                        let semantic_feedback = fields
+                            .entry("semantic_feedback".to_string())
+                            .or_insert_with(|| serde_json::json!({}));
+                        if let Some(semantic_feedback) = semantic_feedback.as_object_mut() {
+                            semantic_feedback
+                                .entry("counterexample_validation_status".to_string())
+                                .or_insert_with(|| validation_status.clone().into());
+                        }
+                    }
+                }
+                triage_report = Some(synthesized);
+            }
+            let triage_lines = verify_human::failure_triage_lines(
+                name,
+                &atom_scope,
+                &feedback,
+                triage_report.as_ref(),
+                &z3_result,
             );
             if let Some(mut report) = report {
                 if !temporal_merge_skipped {
@@ -2044,6 +2161,10 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
                 ctx.structured_feedbacks.push(feedback.into());
             }
             if !ctx.quiet_output {
+                print_clause_mode_boundaries(atom, false);
+                for line in triage_lines {
+                    println!("{line}");
+                }
                 let resolved = resolve_source_for_span(ctx.source, &atom.span);
                 let e = e.with_source(&resolved, &atom.span);
                 eprintln!("{:?}", miette::Report::new(e));
@@ -3913,7 +4034,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                 }
             }
         }
-        early_outcome(outcome, message, json_output)
+        early_outcome(outcome, message, json_output, quiet_output)
     };
     if let Err(message) = z3_availability() {
         eprintln!("{message}");
@@ -3961,15 +4082,6 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                 .unwrap_or(verification::PropertyBasedTestConfig::default().seed),
             ..verification::PropertyBasedTestConfig::default()
         });
-    if !quiet_output {
-        println!("🗡️  Mumei verify: verifying '{}'...", input);
-        if let Some(config) = &property_based_config {
-            println!(
-                "  🎲 Property-based validation: {} generated input(s), seed {}",
-                config.test_count, config.seed
-            );
-        }
-    }
     // Capture the input digest before verification starts: hashing the file
     // after the pass would bind the verdict to whatever content an editor
     // saved mid-run instead of the content that was actually verified.
@@ -4001,6 +4113,16 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
             discard_stale_report(report_dir);
         }
         return emit_early_outcome(VerifyOutcome::InputError, &e);
+    }
+
+    if !quiet_output {
+        println!("🗡️  Mumei verify: verifying '{}'...", input);
+        if let Some(config) = &property_based_config {
+            println!(
+                "  🎲 Property-based validation: {} generated input(s), seed {}",
+                config.test_count, config.seed
+            );
+        }
     }
 
     let output_dir = match report_dir {
@@ -4221,7 +4343,9 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                 match result {
                     Ok(_) => {
                         if !quiet_output {
-                            println!("    ✅ Laws verified");
+                            println!(
+                                "    ✅ Laws verified [scope: solver-checked trait laws under the recorded solver semantics]"
+                            );
                         }
                         verified += 1;
                     }
@@ -5247,16 +5371,39 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
     } else if structured_feedback_stdout || loss_vector_stdout {
         return outcome;
     } else {
+        let trusted = cert_results
+            .values()
+            .filter(|(_, status)| status == proof_cert::status::TRUSTED)
+            .count();
+        let unverified_declared = cert_results
+            .keys()
+            .filter(|name| {
+                find_atom_trust_level(&items, name)
+                    .is_some_and(|trust| *trust == parser::TrustLevel::Unverified)
+            })
+            .count();
+        let verification_breakdown = if trusted + unverified_declared > 0 {
+            " (trusted/unverified atoms are explicit trust boundaries, not caller-trusted deductive evidence)"
+        } else {
+            ""
+        };
         println!();
         if failed > 0 {
+            let inconclusive_note = if solver_inconclusive > 0 {
+                format!(
+                    " (including {solver_inconclusive} solver-inconclusive, not counterexample evidence)"
+                )
+            } else {
+                String::new()
+            };
             eprintln!(
-                "❌ Verification: {} passed, {} failed, {} unverifiable, {} skipped (cached), {} Lean escalation candidate(s)",
-                verified, failed, unverifiable, skipped, escalated
+                "❌ Verification: {} passed{}, {} failed{}, {} unverifiable, {} skipped (cached), {} Lean escalation candidate(s)",
+                verified, verification_breakdown, failed, inconclusive_note, unverifiable, skipped, escalated
             );
         } else if unverifiable > 0 {
             eprintln!(
-                "⚠️  Verification: {} passed, {} unverifiable, {} skipped (cached), {} Lean escalation candidate(s)",
-                verified, unverifiable, skipped, escalated
+                "⚠️  Verification: {} passed{}, {} unverifiable, {} skipped (cached), {} Lean escalation candidate(s)",
+                verified, verification_breakdown, unverifiable, skipped, escalated
             );
         } else if !session_analysis_skips.is_empty() {
             eprintln!(
@@ -5265,19 +5412,41 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
             );
         } else if open_escalations > 0 {
             eprintln!(
-                "⚠️  Verification inconclusive: {} passed, {} skipped (cached), {} of {} Lean escalation candidate(s) still open (exit {})",
-                verified, skipped, open_escalations, escalated, EXIT_INCONCLUSIVE
+                "⚠️  Verification inconclusive: {} passed{}, {} skipped (cached), {} of {} Lean escalation candidate(s) still open (exit {})",
+                verified, verification_breakdown, skipped, open_escalations, escalated, EXIT_INCONCLUSIVE
             );
         } else if skipped > 0 {
             println!(
-                "✅ Verification passed: {} verified, {} skipped (unchanged), {} Lean escalation candidate(s) ⚡",
-                verified, skipped, escalated
+                "✅ Verification passed: {} item(s) verified within the declared scope{}, {} skipped (unchanged), {} Lean escalation candidate(s) ⚡",
+                verified, verification_breakdown, skipped, escalated
             );
         } else {
             println!(
-                "✅ Verification passed: {} item(s) verified, {} Lean escalation candidate(s)",
-                verified, escalated
+                "✅ Verification passed: {} item(s) verified within the declared scope{}, {} Lean escalation candidate(s)",
+                verified, verification_breakdown, escalated
             );
+        }
+        let imported_reuse = verification_reuse
+            .values()
+            .filter(|reuse| **reuse == proof_cert::VerificationReuse::Import)
+            .count();
+        for line in verify_human::final_scope_lines(
+            output_dir,
+            verify_human::BoundaryCounts {
+                trusted,
+                unverified_declared,
+                imported_reuse,
+                skipped_cached: skipped,
+                unverifiable,
+                solver_inconclusive,
+                skipped_clauses: skipped_clause_details.len(),
+                clause_mode_overrides: count_clause_mode_overrides(&items),
+                session_skips: session_analysis_skips.len(),
+                open_escalations,
+            },
+            outcome == VerifyOutcome::Verified,
+        ) {
+            println!("{line}");
         }
         if infra_errors > 0 {
             eprintln!(

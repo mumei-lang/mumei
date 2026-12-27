@@ -26,6 +26,7 @@ pub(crate) mod run;
 mod source_cert_identity;
 pub(crate) mod verify;
 pub(crate) mod verify_cert;
+pub(crate) mod verify_human;
 pub(crate) mod verify_sarif;
 
 pub(crate) const SEMANTIC_CONTRACT_SIDECAR_SCHEMA_VERSION: &str =
