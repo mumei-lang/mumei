@@ -233,8 +233,10 @@ pub enum Expr {
     },
     Perform {
         effect: String,
+        receiver: Option<String>,
         operation: String,
         args: Vec<Expr>,
+        span: Option<Span>,
     },
     /// Lambda 式: |params| body or |params| -> RetType { body }
     Lambda {
@@ -903,6 +905,17 @@ pub struct Param {
     /// Higher-Order Function contract: ensures clause for function parameter.
     /// Used by call_with_contract to constrain the symbolic result of `call(f, args...)` in Z3.
     pub fn_contract_ensures: Option<String>,
+    pub fn_contract_resources: Option<Vec<String>>,
+    pub fn_contract_termination: Option<String>,
+}
+
+impl Param {
+    pub(crate) fn has_callback_contract(&self) -> bool {
+        self.fn_contract_requires.is_some()
+            || self.fn_contract_ensures.is_some()
+            || self.fn_contract_resources.is_some()
+            || self.fn_contract_termination.is_some()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -955,6 +968,8 @@ pub struct Atom {
     pub forall_constraints: Vec<Quantifier>,
     pub ensures: String,
     pub body_expr: String,
+    pub body_span: Option<Span>,
+    pub perform_effect_substitutions: std::collections::BTreeMap<String, String>,
     pub consumed_params: Vec<String>,
     pub resources: Vec<String>,
     pub is_async: bool,

@@ -140,8 +140,14 @@ or `not_checked` must not be treated as a successful verification.
 |---|---|
 | `exists` | Partial correctness is proven and at least one declared cover has a solver-model witness. The witness is finite solver evidence, not runtime execution or total correctness. |
 | `impossible` | Specification validation found the precondition/specification unsatisfiable, so no success witness exists. |
-| `unknown` | Reachability evidence exists but is inconclusive. |
+| `unknown` | Reachability evidence exists but is inconclusive, or a cover witness assumes a known no-return FFI call returns. |
 | `not_checked` | No positive reachability evidence was checked. |
+
+When an atom's static call closure contains a declared known no-return FFI
+function, a reached cover does not establish a success witness: the verifier's
+extern model assumes the call returns, while extern contracts cannot express
+non-return. Such a would-be `exists` result is emitted as `unknown` with basis
+`cover_witness_assumes_ffi_return`.
 
 ### `vacuity`
 
@@ -170,9 +176,26 @@ program runtime resources.
 
 | Status | Meaning |
 |---|---|
-| `allowed` | Reserved vocabulary for evidence that panic/abort is contractually allowed; no current producer emits it. |
+| `allowed` | A declared known no-return FFI function occurs in the atom's static call closure. This identifies a possible non-returning path; the extern contract cannot express non-return and this is not a proof of runtime behavior. |
 | `ruled_out` | Reserved vocabulary for evidence that panic/abort is impossible; no current producer emits it. |
 | `outside_model` | Panic and abort behavior are outside the current verification model. |
+
+CLI verification rejects an atom when every path to its return point would
+have to pass a known no-return FFI call. The check follows unconditionally
+evaluated expressions, joins both branches of an `if` or all arms of a
+syntactically exhaustive `match` (an unguarded catch-all or simple exhaustive
+patterns on an unshadowed enum parameter), and follows statically resolved,
+non-recursive, non-async verified helper atoms up to a bounded depth. The
+branches can call different no-return externs. An
+`unconditional_noreturn_ffi_call` error means the return point is unreachable
+and the atom's `ensures`/`covers` are vacuous.
+
+A call found only on some branches, inside a loop, on the right of a
+short-circuit operator, in a match guard, in a lambda or async body, or through
+a recursive helper does not by itself establish must-no-return. If a known
+no-return FFI call is found in the static closure without a must-no-return
+finding, the CLI emits a `noreturn_ffi_call` warning and continues
+verification. Neither diagnostic promises that execution reaches the call.
 
 ### `covers`
 

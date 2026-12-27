@@ -484,6 +484,34 @@ pub fn classify_atom_assurance(
         &covers,
         partial_correctness.status == "proven",
     );
+    let noreturn_ffi_names = crate::noreturn_ffi::noreturn_ffi_in_closure(atom, module_env);
+    let mut success_witness = success_witness;
+    if !noreturn_ffi_names.is_empty() && success_witness.status == "exists" {
+        success_witness = attribute(
+            "unknown",
+            "cover_witness_assumes_ffi_return",
+            Some(format!(
+                "cover witness evidence assumes the known no-return extern call(s) return: {}",
+                noreturn_ffi_names.join(", ")
+            )),
+        );
+    }
+    let panic_abort = if noreturn_ffi_names.is_empty() {
+        attribute(
+            "outside_model",
+            "panic_abort_not_modeled",
+            Some("panic and abort behavior are outside the current verification model".to_string()),
+        )
+    } else {
+        attribute(
+            "allowed",
+            "known_noreturn_ffi_call",
+            Some(format!(
+                "known no-return extern call(s): {}; extern contracts cannot express non-return",
+                noreturn_ffi_names.join(", ")
+            )),
+        )
+    };
     AssuranceClassification {
         schema: ASSURANCE_CLASSIFICATION_SCHEMA.to_string(),
         boundary: ASSURANCE_CLASSIFICATION_BOUNDARY.to_string(),
@@ -509,11 +537,7 @@ pub fn classify_atom_assurance(
             "runtime_resources_not_modeled",
             Some("time, memory, and other runtime resource exhaustion are not modeled by the verifier".to_string()),
         ),
-        panic_abort: attribute(
-            "outside_model",
-            "panic_abort_not_modeled",
-            Some("panic and abort behavior are outside the current verification model".to_string()),
-        ),
+        panic_abort,
         covers,
     }
 }
@@ -538,6 +562,32 @@ mod tests {
             verification_status: status::VERIFIED,
             spec_validation: None,
         }
+    }
+
+    fn module_env_with_extern(name: &str, param_types: &[&str], return_type: &str) -> ModuleEnv {
+        let function = crate::parser::ExternFn {
+            name: name.to_string(),
+            param_names: (0..param_types.len())
+                .map(|index| format!("arg{index}"))
+                .collect(),
+            param_types: param_types
+                .iter()
+                .map(|param| (*param).to_string())
+                .collect(),
+            return_type: return_type.to_string(),
+            requires: None,
+            ensures: None,
+            span: crate::parser::Span::default(),
+        };
+        let block = crate::parser::ExternBlock {
+            language: "C".to_string(),
+            functions: vec![function.clone()],
+            span: crate::parser::Span::default(),
+        };
+        let mut module_env = ModuleEnv::new();
+        module_env.register_extern_block(&block);
+        module_env.register_atom(&crate::trust_boundary::extern_fn_as_trusted_atom(&function));
+        module_env
     }
 
     #[test]
@@ -640,6 +690,70 @@ mod tests {
             crate::structural_termination::STRUCTURAL_TERMINATION_BASIS
         );
         assert_eq!(classification.resource_exhaustion.status, "outside_model");
+    }
+
+    #[test]
+    fn known_noreturn_ffi_marks_panic_allowed_and_downgrades_a_reached_cover() {
+        let atom = atom(
+            "atom f(x: i64) -> i64\nrequires: x >= 0;\nensures: result == x;\ncover \"positive\": x > 0;\nbody: { abort(); x };\n",
+        );
+        let module_env = module_env_with_extern("abort", &[], "void");
+        let covers = vec![json!({
+            "clause": "x > 0",
+            "label": "positive",
+            "status": "covered",
+            "witness": {"x": 1}
+        })];
+
+        let classification = classify_atom_assurance(
+            subject(&atom, &module_env),
+            AssuranceEvidence {
+                cover_results: &covers,
+                ..Default::default()
+            },
+        );
+
+        assert_eq!(classification.panic_abort.status, "allowed");
+        assert_eq!(classification.panic_abort.basis, "known_noreturn_ffi_call");
+        let panic_detail = classification
+            .panic_abort
+            .detail
+            .as_deref()
+            .unwrap_or_default();
+        assert!(panic_detail.contains("abort"));
+        assert!(panic_detail.contains("extern contracts cannot express non-return"));
+        assert_eq!(classification.success_witness.status, "unknown");
+        assert_eq!(
+            classification.success_witness.basis,
+            "cover_witness_assumes_ffi_return"
+        );
+    }
+
+    #[test]
+    fn puts_extern_does_not_change_panic_or_reached_cover_assurance() {
+        let atom = atom(
+            "atom f(x: i64) -> i64\nrequires: true;\nensures: result == x;\ncover \"positive\": x > 0;\nbody: { puts(\"message\"); x };\n",
+        );
+        let module_env = module_env_with_extern("puts", &["Str"], "i64");
+        let covers = vec![json!({
+            "clause": "x > 0",
+            "label": "positive",
+            "status": "covered",
+            "witness": {"x": 1}
+        })];
+
+        let classification = classify_atom_assurance(
+            subject(&atom, &module_env),
+            AssuranceEvidence {
+                cover_results: &covers,
+                ..Default::default()
+            },
+        );
+
+        assert_eq!(classification.panic_abort.status, "outside_model");
+        assert_eq!(classification.panic_abort.basis, "panic_abort_not_modeled");
+        assert_eq!(classification.success_witness.status, "exists");
+        assert_eq!(classification.success_witness.basis, "solver_cover_witness");
     }
 
     #[test]

@@ -20,6 +20,8 @@ pub(crate) enum CalleeRef<'e> {
     Name(&'e str),
     /// `call(callee, args)` — the `callee` of `Expr::CallRef`.
     Expr(&'e Expr),
+    /// An atom resolved before evaluating its arguments.
+    Atom(&'e crate::parser::Atom),
 }
 
 /// Resolve `callee` the way the evaluator does and return the raw names of
@@ -30,7 +32,8 @@ pub(crate) enum CalleeRef<'e> {
 ///   under `name` or its FQN spelling (`mod.f` → `mod::f`); an unresolvable
 ///   callee fails closed (every variable arg — it may bind later inside
 ///   the body and no body is available to inspect).
-/// * `Expr`: `AtomRef{name}` names the atom under `name` only (no FQN
+/// * `Atom`: use the already-resolved atom.
+/// * Literal `Expr::AtomRef{name}`: look up `name` (no FQN
 ///   respelling on this path); `Variable` is a local lambda first, else an
 ///   atom only when the variable was bound through `atom_ref`
 ///   (`__atom_ref_<var>` in `env`); an inline `Lambda` literal
@@ -54,6 +57,7 @@ pub(crate) fn callee_may_write_args(
                 None => all_var_args(args),
             }
         }
+        CalleeRef::Atom(atom) => atom_may_write_args(module_env, atom, args),
         CalleeRef::Expr(Expr::AtomRef { name }) => match module_env.get_atom(name) {
             Some(atom) => atom_may_write_args(module_env, atom, args),
             None => all_var_args(args),
@@ -98,6 +102,7 @@ pub(crate) fn callee_may_write_arg_indices(
                 None => all_arg_indices(args),
             }
         }
+        CalleeRef::Atom(atom) => atom_may_write_arg_indices(module_env, atom, args),
         CalleeRef::Expr(Expr::AtomRef { name }) => match module_env.get_atom(name) {
             Some(atom) => atom_may_write_arg_indices(module_env, atom, args),
             None => all_arg_indices(args),

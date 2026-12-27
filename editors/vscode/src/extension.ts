@@ -4,6 +4,7 @@ import { LanguageClient, LanguageClientOptions, ServerOptions } from 'vscode-lan
 let client: LanguageClient | undefined;
 let ceDecorationType: vscode.TextEditorDecorationType | undefined;
 let leanDecorationType: vscode.TextEditorDecorationType | undefined;
+let verificationDecorationType: vscode.TextEditorDecorationType | undefined;
 
 export function activate(context: vscode.ExtensionContext) {
     const config = vscode.workspace.getConfiguration('mumei');
@@ -38,7 +39,8 @@ export function activate(context: vscode.ExtensionContext) {
             (uriArg: unknown, atomArg: unknown, clauseArg: unknown) => {
                 showSpecCodeMapping(uriArg, atomArg, clauseArg);
             }
-        )
+        ),
+        vscode.commands.registerCommand('mumei.showFailureExplainer', showFailureExplainer)
     );
 
     // Plan 10 (Task 5D): Counter-example inline ghost-text decoration.
@@ -69,12 +71,22 @@ export function activate(context: vscode.ExtensionContext) {
     });
     context.subscriptions.push(leanDecorationType);
 
+    verificationDecorationType = vscode.window.createTextEditorDecorationType({
+        overviewRulerColor: new vscode.ThemeColor('editorOverviewRuler.infoForeground'),
+        overviewRulerLane: vscode.OverviewRulerLane.Left,
+    });
+    context.subscriptions.push(verificationDecorationType);
+
+    const refreshDecorations = (editor: vscode.TextEditor) => {
+        if (editor.document.languageId === 'mumei') {
+            updateCounterexampleDecorations(editor);
+            updateLeanEscalationDecorations(editor);
+            updateVerificationDecorations(editor);
+        }
+    };
     const refreshAllVisible = () => {
         for (const editor of vscode.window.visibleTextEditors) {
-            if (editor.document.languageId === 'mumei') {
-                updateCounterexampleDecorations(editor);
-                updateLeanEscalationDecorations(editor);
-            }
+            refreshDecorations(editor);
         }
     };
 
@@ -85,8 +97,7 @@ export function activate(context: vscode.ExtensionContext) {
                     (ed) => ed.document.uri.toString() === uri.toString()
                 );
                 if (editor) {
-                    updateCounterexampleDecorations(editor);
-                    updateLeanEscalationDecorations(editor);
+                    refreshDecorations(editor);
                 }
             }
         })
@@ -94,9 +105,8 @@ export function activate(context: vscode.ExtensionContext) {
 
     context.subscriptions.push(
         vscode.window.onDidChangeActiveTextEditor((editor) => {
-            if (editor && editor.document.languageId === 'mumei') {
-                updateCounterexampleDecorations(editor);
-                updateLeanEscalationDecorations(editor);
+            if (editor) {
+                refreshDecorations(editor);
             }
         })
     );
@@ -138,6 +148,81 @@ function showSpecCodeMapping(uriArg: unknown, atomArg: unknown, clauseArg: unkno
     ]);
 }
 
+function record(value: unknown): Record<string, unknown> | undefined {
+    return value && typeof value === 'object' && !Array.isArray(value)
+        ? value as Record<string, unknown>
+        : undefined;
+}
+
+function verificationData(diag: vscode.Diagnostic): Record<string, unknown> | undefined {
+    return record((diag as vscode.Diagnostic & { data?: unknown }).data);
+}
+
+function showFailureExplainer(uriArg?: unknown, atomArg?: unknown, dataArg?: unknown) {
+    const editor = vscode.window.activeTextEditor;
+    const diagnostic = editor && vscode.languages.getDiagnostics(editor.document.uri).find(
+        diag => diag.range.start.line === editor.selection.active.line
+            && record(verificationData(diag)?.verification_status)
+    );
+    const data = record(dataArg) ?? (diagnostic && verificationData(diagnostic));
+    const status = record(data?.verification_status);
+    if (!status) {
+        void vscode.window.showInformationMessage('Open a Mumei Verification code lens or select a verification diagnostic.');
+        return;
+    }
+
+    const atom = textOrFallback(atomArg, 'selected obligation');
+    const rows: Array<[string, string]> = [
+        ['Atom', atom],
+        ['Document', uriText(uriArg)],
+        ['Verification', textOrFallback(status.label, 'No verification evidence available')],
+    ];
+    const triage = record(data?.failure_triage);
+    if (triage) {
+        rows.push(
+            ['Outcome class', textOrFallback(triage.outcome_class, 'Not reported')],
+            ['Category', textOrFallback(triage.category, 'Not reported')],
+            ['Violated clause', [triage.violated_clause_label, triage.violated_clause]
+                .filter(value => typeof value === 'string').join(': ') || 'Not reported'],
+        );
+        const inputs = record(triage.counterexample_inputs);
+        if (inputs && Object.keys(inputs).length > 0) {
+            rows.push(['Counterexample inputs', Object.entries(inputs).map(
+                ([name, value]) => `${name} = ${typeof value === 'string' ? value : JSON.stringify(value)}`
+            ).join('\n')]);
+        }
+        rows.push(['Likely cause', textOrFallback(triage.likely_cause, 'Not reported')]);
+        if (Array.isArray(triage.guidance)) {
+            rows.push(['Guidance', triage.guidance.filter(value => typeof value === 'string').join('\n')]);
+        }
+        if (Array.isArray(triage.next_actions)) {
+            rows.push(['Next actions', triage.next_actions.filter(value => typeof value === 'string')
+                .map((action, index) => `${index + 1}. ${action}`).join('\n')]);
+        }
+        if (Array.isArray(triage.repair_candidates)) {
+            const repairs = triage.repair_candidates.flatMap(value => {
+                const candidate = record(value);
+                if (!candidate || typeof candidate.clause !== 'string') {
+                    return [];
+                }
+                if (candidate.weakens_contract === true || candidate.review_only === true) {
+                    return [`${candidate.clause} [review-only, weakens contract]`];
+                }
+                return candidate.validation === 'validated'
+                    ? [`${candidate.clause} [validated for this atom; review caller impact]`] : [];
+            });
+            if (repairs.length > 0) {
+                rows.push(['Repair candidates', repairs.join('\n')]);
+            }
+        }
+    }
+    showDetailsPanel(
+        'mumeiFailureExplainer',
+        `${triage ? 'Failure Explainer' : 'Verification Status'}: ${atom}`,
+        rows
+    );
+}
+
 function showDetailsPanel(panelType: string, title: string, rows: Array<[string, string]>) {
     const panel = vscode.window.createWebviewPanel(
         panelType,
@@ -157,6 +242,7 @@ body { font-family: var(--vscode-font-family); padding: 1rem; }
 table { border-collapse: collapse; width: 100%; }
 th, td { border-bottom: 1px solid var(--vscode-panel-border); padding: 0.5rem; text-align: left; vertical-align: top; }
 th { width: 9rem; color: var(--vscode-descriptionForeground); }
+td { white-space: pre-wrap; }
 </style>
 <title>${escapeHtml(title)}</title>
 </head>
@@ -255,6 +341,23 @@ function updateLeanEscalationDecorations(editor: vscode.TextEditor) {
     }
 
     editor.setDecorations(leanDecorationType, decorations);
+}
+
+function updateVerificationDecorations(editor: vscode.TextEditor) {
+    if (!verificationDecorationType) {
+        return;
+    }
+    const decorations = vscode.languages.getDiagnostics(editor.document.uri).flatMap(diag => {
+        const data = verificationData(diag);
+        const status = record(data?.verification_status);
+        const label = status?.label;
+        const category = record(data?.failure_triage)?.category;
+        return typeof label === 'string' ? [{
+            range: diag.range,
+            hoverMessage: typeof category === 'string' ? `${label}\n${category}` : label,
+        }] : [];
+    });
+    editor.setDecorations(verificationDecorationType, decorations);
 }
 
 function extractLeanEscalationText(diag: vscode.Diagnostic): string | undefined {

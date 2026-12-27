@@ -9,13 +9,13 @@ This is static producer-local mapping, not runtime effective configuration evide
 
 | Surface kind | Count |
 |---|---:|
-| `cli_command` | 77 |
-| `cli_option` | 293 |
-| `cli_positional` | 87 |
+| `cli_command` | 82 |
+| `cli_option` | 309 |
+| `cli_positional` | 91 |
 | `config_key` | 25 |
-| `environment_variable` | 55 |
-| `mcp_parameter` | 29 |
-| `mcp_tool` | 19 |
+| `environment_variable` | 57 |
+| `mcp_parameter` | 30 |
+| `mcp_tool` | 20 |
 
 ## Assurance-relevant mappings
 
@@ -60,6 +60,12 @@ This is static producer-local mapping, not runtime effective configuration evide
 | `mumei.cli.evidence.verify_source.solver_timeout` | `--solver-timeout` | `solver_resource.timeout` | solver timeout bounds independent rechecking; it is not evidence of termination or runtime resource exhaustion |
 | `mumei.cli.evidence.verify_source.solver_resource_limit` | `--solver-resource-limit` | `solver_resource.resource_limit` | resource limits bound independent rechecking; exhaustion is inconclusiveness, not refutation |
 | `mumei.cli.evidence.verify_source.produced_at` | `--produced-at` | `artifact_output.evidence_emission`, `integration_injection.provenance_metadata` | producer-supplied timestamp input is provenance metadata, not freshness evidence by itself |
+| `mumei.cli.evidence.export_smt_correspondence` | `mumei evidence export-smt-correspondence` | `execution_behavior.filesystem_read`, `execution_behavior.filesystem_write` | exports a canonical correspondence representation only; it performs no solver execution, semantic validation, Evidence acceptance or proof authority |
+| `mumei.cli.evidence.export_smt_correspondence.input` | `INPUT` | `execution_behavior.filesystem_read` | selects the source read when the export command executes |
+| `mumei.cli.evidence.export_smt_correspondence.output_dir` | `--output-dir` | `artifact_output.path_selection`, `execution_behavior.filesystem_write` | selects the empty bundle output directory when the export command executes |
+| `mumei.cli.evidence.diagnose_external_proof_candidate` | `mumei evidence diagnose-external-proof-candidate` | `execution_behavior.filesystem_read` | compares a candidate with the current obligation only; it performs no solver execution, proof recheck, Evidence acceptance, promotion or proof authority |
+| `mumei.cli.evidence.diagnose_external_proof_candidate.input` | `INPUT` | `execution_behavior.filesystem_read` | selects the closed candidate directory read when the diagnostic executes |
+| `mumei.cli.evidence.diagnose_external_proof_candidate.source` | `--source` | `execution_behavior.filesystem_read` | selects the consumer's current source; the candidate never selects it |
 | `mumei.cli.evidence.sign.key_file` | `--key-file` | `execution_behavior.filesystem_read`, `artifact_output.evidence_emission` | reads signing key material from a caller-selected file; key bytes must never be emitted in logs or evidence |
 | `mumei.cli.evidence.sign.producer_key_id` | `--producer-key-id` | `integration_injection.provenance_metadata` | applies whenever the owning capability executes |
 | `mumei.cli.evidence.sign.produced_at` | `--produced-at` | `artifact_output.evidence_emission`, `integration_injection.provenance_metadata` | producer-selected timestamp is provenance metadata, not trusted freshness evidence |
@@ -103,7 +109,13 @@ This is static producer-local mapping, not runtime effective configuration evide
 | `mumei.cli.native_bundle.accept_object.producer_key_id` | `--producer-key-id` | `integration_injection.provenance_metadata` | producer key identifier is recorded in the acceptance evidence envelope |
 | `mumei.cli.native_bundle.accept_object.produced_at` | `--produced-at` | `integration_injection.provenance_metadata` | producer timestamp is recorded in the acceptance evidence envelope |
 | `mumei.cli.native_bundle.accept_object.signature_output` | `--signature-output` | `artifact_output.evidence_emission`, `execution_behavior.filesystem_write` | writes the detached producer-signature evidence envelope to the selected path |
-| `mumei.cli.native_bundle.accept_link` | `mumei native-bundle accept-link` | `trust_admission.native_evidence_acceptance`, `execution_behavior.verification_execution` | opt-in bounded link closure on a pinned multifile bundle with no external effects |
+| `mumei.cli.native_bundle.build_unit` | `mumei native-bundle build-unit` | `artifact_output.path_selection`, `execution_behavior.verification_execution`, `execution_behavior.compilation` | builds one independently compiled scalar-i64 module with a pinned interface record |
+| `mumei.cli.native_bundle.build_unit.output` | `--output` | `artifact_output.path_selection`, `execution_behavior.filesystem_write` | applies whenever the owning capability executes |
+| `mumei.cli.native_bundle.link_units` | `mumei native-bundle link-units` | `artifact_output.path_selection`, `execution_behavior.compilation` | links pinned independently built units without judging coherence |
+| `mumei.cli.native_bundle.link_units.unit` | `--unit` | `artifact_output.path_selection`, `execution_behavior.filesystem_read` | pinned unit directory supplying one object to the link |
+| `mumei.cli.native_bundle.link_units.output` | `--output` | `artifact_output.path_selection`, `execution_behavior.filesystem_write` | applies whenever the owning capability executes |
+| `mumei.cli.native_bundle.accept_link` | `mumei native-bundle accept-link` | `trust_admission.native_evidence_acceptance`, `execution_behavior.verification_execution` | opt-in bounded link closure on a pinned multifile or linked-unit bundle; the optional trusted provider contract applies to multifile bundles only |
+| `mumei.cli.native_bundle.accept_link.provider_contract` | `--provider-contract` | `trust_admission.native_evidence_acceptance` | explicit caller trust in host and runtime providers with optional static region isolation policy |
 | `mumei.cli.native_bundle.recheck_evidence.expected_build_id` | `--expected-build-id` | `trust_admission.signature_pinning` | consumer-supplied artifact identity pin, not evidence by itself |
 | `mumei.cli.native_bundle.recheck_evidence.enable_bounded_aggregates` | `--enable-bounded-aggregates` | `completeness_bound.bounded_aggregates_profile` | applicable only to native-bundle lanes evaluating the bounded aggregate profile, including chain-coverage; not unrelated verify/build lanes |
 | `mumei.cli.native_bundle.recheck_object_acceptance` | `mumei native-bundle recheck-object-acceptance` | `trust_admission.native_evidence_acceptance`, `execution_behavior.verification_execution` | replays saved object-acceptance evidence and applies optional signature/freshness trust pins |
@@ -132,6 +144,7 @@ This is static producer-local mapping, not runtime effective configuration evide
 | `mumei.cli.native_bundle.check.enable_bounded_aggregates` | `--enable-bounded-aggregates` | `completeness_bound.bounded_aggregates_profile` | applicable only to native-bundle lanes evaluating the bounded aggregate profile, including chain-coverage; not unrelated verify/build lanes |
 | `mumei.cli.native_bundle.recheck_artifact.caller_memory_store_lift` | `--caller-memory-store-lift` | `completeness_bound.machine_tv_profile`, `execution_behavior.compilation` | experimental single-writable-loan native profile; incompatible with bounded aggregate profile where enforced |
 | `mumei.cli.native_bundle.recheck_machine_tv.independent_semantics` | `--independent-semantics` | `additional_assurance.machine_tv_independent_semantics` | opt-in disabled/advisory/required independent instruction-semantics double-check; required mode treats unchecked instructions as fail-closed |
+| `mumei.cli.native_bundle.recheck_machine_tv.hardware_observation` | `--hardware-observation` | `additional_assurance.machine_tv_independent_semantics` | replay of an unauthenticated hardware observation file against the independent reference; requires --independent-semantics, and a mismatch or a file bound to another object fails closed |
 | `mumei.cli.build.output` | `--output` | `artifact_output.path_selection` | applies whenever the owning capability executes |
 | `mumei.cli.build.emit` | `--emit` | `artifact_output.format_selection`, `artifact_output.evidence_emission`, `execution_behavior.compilation` | applies whenever the owning capability executes |
 | `mumei.cli.build.semantic_contract` | `--semantic-contract` | `artifact_output.evidence_emission` | applies whenever the owning capability executes |
@@ -179,6 +192,10 @@ This is static producer-local mapping, not runtime effective configuration evide
 | `mumei.cli.verify.intent_fidelity` | `--intent-fidelity` | `integration_injection.provenance_metadata` | applies whenever the owning capability executes |
 | `mumei.cli.verify.artifact_paths` | `--artifact-paths` | `integration_injection.artifact_manifest` | applies whenever the owning capability executes |
 | `mumei.cli.verify.budget_policy_fingerprint` | `--budget-policy-fingerprint` | `integration_injection.provenance_metadata` | applies whenever the owning capability executes |
+| `mumei.cli.inspect_contract.baseline` | `--baseline` | `execution_behavior.filesystem_read` | reads the supplied prior JSON report only when --baseline is present |
+| `mumei.cli.inspect_claim_graph.format` | `--format` | `artifact_output.format_selection` | selects the text or JSON serialization of the read-only claim graph |
+| `mumei.cli.inspect_claim_graph.chain_coverage` | `--chain-coverage` | `integration_injection.provenance_metadata`, `execution_behavior.filesystem_read` | reads a caller-pinned chain coverage matrix and projects its matching row into the report |
+| `mumei.cli.inspect_claim_graph.proof_cert` | `--proof-cert` | `integration_injection.provenance_metadata`, `execution_behavior.filesystem_read` | reads a caller-pinned proof certificate and projects eligible fresh Lean kernel evidence as an assumption |
 | `mumei.cli.publish.proof_only` | `--proof-only` | `artifact_output.evidence_emission`, `artifact_output.format_selection` | proof-only publication changes package content to proof-cache evidence rather than source distribution |
 | `mumei.cli.publish.allow_lean_verified` | `--allow-lean-verified` | `trust_admission.lean_verified_acceptance` | applies whenever the owning capability executes |
 | `mumei.cli.verify_cert.allow_lean_verified` | `--allow-lean-verified` | `trust_admission.lean_verified_acceptance` | applies whenever the owning capability executes |

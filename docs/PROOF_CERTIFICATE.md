@@ -163,6 +163,9 @@ finite observations into deductive proof.
 
 ## Certificate Format
 
+The [Assurance Matrix](ASSURANCE_MATRIX.md) projects checked source and
+certificate metadata through the Claim Book without changing this format.
+
 A proof certificate (`.proof-cert.json`) is a JSON file containing cryptographically verifiable records of atom verification results.
 
 ### ProofCertificate (top-level)
@@ -376,7 +379,7 @@ CLI values take precedence over environment values. `--intent-fidelity` accepts 
 | `effects` | `Vec<String>` | Declared effect names |
 | `requires` | `String` | Precondition contract text |
 | `ensures` | `String` | Postcondition contract text |
-| `assurance_classification` | `Option<AssuranceClassification>` | Conservative `mumei.assurance-classification/v2` classification of partial correctness, schema-versioned structural termination evidence, progress/cover evidence, vacuity evidence, and out-of-model runtime resource/panic claims. It never upgrades the verification verdict; see [Assurance Classification](ASSURANCE_CLASSIFICATION.md). |
+| `assurance_classification` | `Option<AssuranceClassification>` | Conservative `mumei.assurance-classification/v2` classification of partial correctness, schema-versioned structural termination evidence, progress/cover evidence, vacuity evidence, and runtime resource/panic-abort boundaries. It never upgrades the verification verdict; see [Assurance Classification](ASSURANCE_CLASSIFICATION.md). |
 | `encoding` | `ProofEncoding` | Legacy bridge-compatible integer encoding selector (`int` or `bv64`). Consumers must not treat this field alone as complete generation-mode evidence; current certificates keep it consistent with `evidence_generation.semantic_model.integer_encoding`. |
 | `evidence_generation` | `Option<EvidenceGenerationMetadata>` | Structured `mumei.evidence-generation/v1` record of semantic-model and checking-mode dimensions used to generate the atom evidence. Absence means unknown-generation evidence, not default-mode evidence. |
 | `forall_constraints` | `Vec<QuantifierConstraint>` | Quantifier (`forall`/`exists`) constraints extracted from `requires` at parse time — `requires` renders each quantified conjunct as `true`, so this structured form (`{q_type, var, start, end, condition}`) is the only place the hypotheses survive. Lean-side consumers restore them (e.g. elementwise non-negativity a loop step verification condition needs). |
@@ -388,8 +391,10 @@ CLI values take precedence over environment values. `--intent-fidelity` accepts 
 | `bridge_lemma_hash` | `String` | SHA-256-compatible identifier of the bridge lemma set used during lowering |
 | `manual_lemma_reason` | `Option<String>` | Reason partial translation must be completed by a manual lemma |
 | `translator_ir` | `TranslatorIRMetadata` | Typed intermediate metadata: obligation sort, binders, theorem goal, provenance span, and lowering rules |
-| `lean_metadata` | `Option<LeanResultMetadata>` | Lean result metadata emitted by mumei-lean (`status`, theorem name, translator version, bridge lemma hash, proof path, diagnostics) |
-| `lean_dual_check` | `Option<LeanResultMetadata>` | Independent Lean re-proof for an obligation already discharged by Z3; recorded separately and never changes proof status, strict checks, or `all_verified` |
+| `lean_metadata` | `Option<LeanResultMetadata>` | Lean result metadata emitted by mumei-lean (`status`, theorem name, translator version, bridge lemma hash, proof path, diagnostics, and optional `kernel_statement`) |
+| `lean_result_metadata` | `Option<LeanResultMetadata>` | Lean discharge metadata used for a `lean_verified` result; may carry the optional `kernel_statement` |
+| `lean_dual_check` | `Option<LeanResultMetadata>` | Independent Lean re-proof for an obligation already discharged by Z3; recorded separately and never changes proof status, strict checks, or `all_verified`; may carry the optional `kernel_statement` |
+| `LeanResultMetadata.kernel_statement` | `Option<String>` | Optional exact Lean declaration text without the proof; omitted when unavailable and consumed only by Core's read-only kernel-statement correspondence projection |
 | `retry_policy_fingerprint` | `Option<String>` | SHA-256 fingerprint of the retry budget policy used by the agent/healing process |
 | `attempt_summary` | `Option<AttemptSummary>` | Total attempts, attempts by action class, and final action class before success or manual review |
 | `cost_success_metrics` | `Option<CostSuccessMetrics>` | Attempts, tokens, solver seconds, and spec drift observed before success |
@@ -514,6 +519,17 @@ schema/boundary pair remains accepted for the non-positive evidence v1 already
 defined, but v1 never projects positive termination; a reserved v1
 `termination=proven` spelling is treated conservatively as unknown. Positive
 termination requires regenerating current v2 assurance evidence.
+
+For a declared known no-return FFI call in the static call closure,
+`panic_abort` is classified as `allowed`. A cover witness that otherwise yields
+`success_witness=exists` is downgraded to `unknown` because the extern model
+assumes the call returns. Before solver verification, the CLI rejects an atom
+as vacuous if the static check finds that every path to its return point would
+have to pass a known no-return FFI call. This includes all-branch joins and
+bounded propagation through non-recursive helpers; it does not prove that
+execution reaches the call. A known no-return call found in the static closure
+without that evidence warns and verification continues. See
+[`panic_abort`](ASSURANCE_CLASSIFICATION.md#panic_abort) for the analysis boundary.
 
 Dependency freshness remains contract-oriented: it does not claim that every
 callee body byte is part of the caller's proof dependency. Positive structural

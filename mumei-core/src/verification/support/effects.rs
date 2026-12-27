@@ -847,7 +847,7 @@ pub(crate) fn save_effect_polymorphism_report(
 
 pub(crate) fn verify_effect_consistency(atom: &Atom, module_env: &ModuleEnv) -> MumeiResult<()> {
     let declared: Vec<String> = atom.effects.iter().map(|e| e.name.clone()).collect();
-    let body_stmt_eff = parse_body_expr(&atom.body_expr);
+    let body_stmt_eff = parse_atom_body(atom);
     let inferred = infer_effects(atom, &body_stmt_eff, module_env);
 
     for eff in &inferred {

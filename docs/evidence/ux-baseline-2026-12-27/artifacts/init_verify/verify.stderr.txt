@@ -1,0 +1,3 @@
+  ❌ Syntax error(s) in atom bodies of 'src/main.mm':
+  atom 'clamp': if expression requires an 'else' branch, found min_val at 1:27
+  atom 'clamp': if expression requires an 'else' branch, found max_val at 1:64

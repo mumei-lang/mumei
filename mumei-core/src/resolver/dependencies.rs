@@ -1,4 +1,5 @@
 use crate::parser;
+use crate::url_display::sanitize_url;
 use crate::verification::{ModuleEnv, MumeiError, MumeiResult};
 use std::collections::HashMap;
 use std::fs;
@@ -291,28 +292,25 @@ pub fn resolve_manifest_dependencies_with_full_options_persistence_and_source(
                 cmd_args.push(url.to_string());
                 cmd_args.push(clone_dir.to_string_lossy().to_string());
 
-                let status = match std::process::Command::new("git")
+                let clone_result = std::process::Command::new("git")
                     .args(&cmd_args)
                     .stdout(Stdio::null())
-                    .status()
-                {
-                    Ok(status) => status,
-                    Err(error) => {
-                        resolution_errors.push(ManifestDependencyError::from(
-                            MumeiError::verification(format!(
-                                "git clone failed for '{}': {}",
-                                dep_name, error
-                            )),
-                        ));
-                        continue;
-                    }
+                    // Child diagnostics can echo the remote or credentials from Git config.
+                    .stderr(Stdio::null())
+                    .status();
+                let failure = match clone_result {
+                    Ok(status) if status.success() => None,
+                    Ok(status) => Some(status.to_string()),
+                    Err(error) => Some(error.to_string()),
                 };
 
-                if !status.success() {
+                if let Some(failure) = failure {
+                    let source = sanitize_url(url)
+                        .map(|display_url| format!(" ({display_url})"))
+                        .unwrap_or_default();
                     resolution_errors.push(ManifestDependencyError::from(
                         MumeiError::verification(format!(
-                            "git clone failed for dependency '{}' ({})",
-                            dep_name, url
+                            "git clone failed for dependency '{dep_name}'{source}: {failure}"
                         )),
                     ));
                     continue;
@@ -324,6 +322,7 @@ pub fn resolve_manifest_dependencies_with_full_options_persistence_and_source(
                         .args(["checkout", r])
                         .current_dir(&clone_dir)
                         .stdout(Stdio::null())
+                        .stderr(Stdio::null())
                         .status();
                 }
 

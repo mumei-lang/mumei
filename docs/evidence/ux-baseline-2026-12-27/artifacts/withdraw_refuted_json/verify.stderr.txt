@@ -1,0 +1,20 @@
+  [metrics] atom 'withdraw' verification phases:
+    Phase 0-units: unit consistency: 0.001ms
+    Phase 0-nominal: nominal struct types: 0.017ms
+    Phase 0a: spec validation: 14.281ms
+    Phase 1a: resource hierarchy: 0.000ms
+    Phase 1f: effect containment: 0.014ms
+    Phase 1f-1: replayability: 0.011ms
+    Phase 1b: BMC resource safety: 0.001ms
+    Phase 1c: async recursion depth: 0.000ms
+    Phase 1d: atom invariant: 0.000ms
+    Phase 1e: call graph cycles: 0.022ms
+    Phase 1g: effect params: 0.000ms
+    Phase 1h-2: structured concurrency ownership: 0.007ms
+    Phase 1h: MIR move analysis: 0.170ms
+    Phase 1i: vacuity checking: 0.000ms
+    Phase 1j: temporal effects: 0.003ms
+    Phase 4: body evaluation: 0.167ms
+    Phase 5: ensures verification (failed): 1.458ms
+    total_constraints: 6, z3_check: 0.000ms
+    task_id: None, timeout_ms: 10000, solver_config_fingerprint: 4eb8092c0cb08dd4c8d6494173a480c7fae3ce88feef61311d32f80092aad8dc

@@ -26,14 +26,27 @@
  *
  * The `mumei build` driver links the resulting archive (or .o) against
  * the per-atom `.ll` outputs together with `-lpthread`.
+ *
+ * Setting `MUMEI_WAIT_TRACE` to a file path appends one JSON line per wait
+ * event of channel send/recv and the `task_group:any` parent wait, for
+ * `mumei_core::wake_debt::reconcile_trace`. The trace is an observation of
+ * one run, not a liveness proof. Lines carry ids only, never payload values.
+ * Task join and resource locks are called directly by generated code and are
+ * not traced.
  */
+#define _POSIX_C_SOURCE 200809L
 
+#include <errno.h>
+#include <fcntl.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #define MUMEI_MAX_CHANNELS 256
 #define MUMEI_MAX_TASK_GROUPS 1024
@@ -123,6 +136,109 @@ int __mumei_test_task_join(pthread_t thread, void **retval, int64_t task_tag) {
 #define MUMEI_TEST_HOOK(ev, target, detail) ((void)0)
 #define MUMEI_TEST_FAULT_IS(kind) (0)
 #endif
+
+typedef struct {
+    unsigned long long invocation;
+    unsigned long long seq;
+    const char *wait_point;
+    long long target;
+} mumei_wait_trace_t;
+
+static int g_wait_trace_fd = -1;
+static pthread_once_t g_wait_trace_once = PTHREAD_ONCE_INIT;
+static atomic_ullong g_wait_trace_next_invocation = 1;
+
+static void mumei_wait_trace_open(void) {
+    const char *path = getenv("MUMEI_WAIT_TRACE");
+    if (path == NULL || path[0] == '\0') {
+        return;
+    }
+    int saved_errno = errno;
+    int cancel_state;
+    /* open() and friends are cancellation points; tracing must not add one. */
+    (void)pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &cancel_state);
+    /* O_NOFOLLOW and the owner check keep another user of a shared directory
+     * from redirecting the trace; O_NONBLOCK keeps a FIFO from stalling a
+     * wait. */
+    int fd = open(path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK,
+                  0600);
+    /* A standard stream that was closed at startup must not alias the trace. */
+    if (fd >= 0 && fd <= STDERR_FILENO) {
+        int low_fd = fd;
+        fd = fcntl(low_fd, F_DUPFD_CLOEXEC, STDERR_FILENO + 1);
+        (void)close(low_fd);
+    }
+    struct stat st;
+    if (fd >= 0 && fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == geteuid()) {
+        g_wait_trace_fd = fd;
+    } else {
+        if (fd >= 0) {
+            (void)close(fd);
+        }
+        fprintf(stderr, "[mumei runtime] warning: MUMEI_WAIT_TRACE is not a writable "
+                        "regular file owned by this user; wait tracing is disabled\n");
+    }
+    (void)pthread_setcancelstate(cancel_state, NULL);
+    errno = saved_errno;
+}
+
+/* Writing past RLIMIT_FSIZE raises SIGXFSZ, which terminates by default. It is
+ * blocked and consumed here so that the program's disposition is untouched. */
+static void mumei_wait_trace_write(const char *line, size_t len) {
+    sigset_t xfsz;
+    sigset_t previous;
+    sigset_t pending;
+    (void)sigemptyset(&xfsz);
+    (void)sigaddset(&xfsz, SIGXFSZ);
+    (void)pthread_sigmask(SIG_BLOCK, &xfsz, &previous);
+    int was_pending = sigpending(&pending) == 0 && sigismember(&pending, SIGXFSZ) == 1;
+    if (write(g_wait_trace_fd, line, len) < 0 && errno == EFBIG && !was_pending &&
+        sigpending(&pending) == 0 && sigismember(&pending, SIGXFSZ) == 1) {
+        int signal_number;
+        (void)sigwait(&xfsz, &signal_number);
+    }
+    (void)pthread_sigmask(SIG_SETMASK, &previous, NULL);
+}
+
+/* A line that cannot be written is dropped; `seq` still advances, so the
+ * reader rejects a gap instead of reading a partial history as complete. */
+static void mumei_wait_trace_emit(mumei_wait_trace_t *trace, const char *event,
+                                  const char *source) {
+    if (trace->invocation == 0) {
+        return;
+    }
+    char line[256];
+    int len = snprintf(line, sizeof(line),
+                       "{\"schema\":\"mumei.wait-trace/v1\",\"pid\":%lld,"
+                       "\"invocation\":%llu,\"seq\":%llu,\"wait_point\":\"%s\","
+                       "\"target\":%lld,\"event\":\"%s\"%s%s%s}\n",
+                       (long long)getpid(), trace->invocation, trace->seq++,
+                       trace->wait_point, trace->target, event,
+                       source != NULL ? ",\"source\":\"" : "",
+                       source != NULL ? source : "",
+                       source != NULL ? "\"" : "");
+    if (len <= 0 || (size_t)len >= sizeof(line)) {
+        return;
+    }
+    int saved_errno = errno;
+    int cancel_state;
+    /* write() is a cancellation point; tracing must not add one. */
+    (void)pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &cancel_state);
+    mumei_wait_trace_write(line, (size_t)len);
+    (void)pthread_setcancelstate(cancel_state, NULL);
+    errno = saved_errno;
+}
+
+static mumei_wait_trace_t mumei_wait_trace_begin(const char *wait_point, int64_t target) {
+    mumei_wait_trace_t trace = {0, 0, wait_point, (long long)target};
+    (void)pthread_once(&g_wait_trace_once, mumei_wait_trace_open);
+    if (g_wait_trace_fd >= 0) {
+        trace.invocation =
+            atomic_fetch_add_explicit(&g_wait_trace_next_invocation, 1, memory_order_relaxed);
+        mumei_wait_trace_emit(&trace, "entered", NULL);
+    }
+    return trace;
+}
 
 typedef struct {
     pthread_mutex_t mu;
@@ -302,16 +418,20 @@ void __mumei_task_group_cancel(int64_t group_id) {
 void __mumei_task_group_any_wait(int64_t group_id) {
     MUMEI_TEST_HOOK(MUMEI_HOOK_SCHED_GROUP_WAIT_ENTRY, group_id, 0);
     MumeiTaskGroupAny *group = mumei_task_group_get(group_id);
+    mumei_wait_trace_t trace = mumei_wait_trace_begin("group_any", group_id);
+    int blocked = 0;
     pthread_mutex_lock(&group->mutex);
     while (!mumei_task_group_any_is_done(group) && !__mumei_task_group_should_cancel(group_id)) {
+        mumei_wait_trace_emit(&trace, blocked ? "rechecked_pending" : "blocked", NULL);
+        blocked = 1;
         MUMEI_TEST_HOOK(MUMEI_HOOK_WAIT_GROUP_ANY_ENTER, group_id, 0);
         pthread_cond_wait(&group->cond, &group->mutex);
         MUMEI_TEST_HOOK(MUMEI_HOOK_WAIT_GROUP_ANY_EXIT, group_id, 0);
     }
-#ifdef MUMEI_RUNTIME_TEST_HOOKS
     int done = mumei_task_group_any_is_done(group);
-#endif
     pthread_mutex_unlock(&group->mutex);
+    mumei_wait_trace_emit(&trace, "exited",
+                          done ? "winner_published" : "cooperative_cancellation");
     MUMEI_TEST_HOOK(MUMEI_HOOK_EVENT_GROUP_WAIT_DONE, group_id, done);
 }
 
@@ -383,6 +503,8 @@ int64_t __mumei_chan_send_owned(int64_t chan_id, int64_t value) {
     MUMEI_TEST_HOOK(MUMEI_HOOK_SCHED_CHAN_SEND_ENTRY, chan_id, value);
     mumei_chan_t *ch = mumei_chan_get(chan_id);
     int cancelled = 0;
+    int blocked = 0;
+    mumei_wait_trace_t trace = mumei_wait_trace_begin("channel_send", chan_id);
     pthread_mutex_lock(&ch->mu);
     pthread_cleanup_push(mumei_unlock_mutex_cleanup, &ch->mu);
     /*
@@ -396,6 +518,8 @@ int64_t __mumei_chan_send_owned(int64_t chan_id, int64_t value) {
             cancelled = 1;
             break;
         }
+        mumei_wait_trace_emit(&trace, blocked ? "rechecked_pending" : "blocked", NULL);
+        blocked = 1;
         MUMEI_TEST_HOOK(MUMEI_HOOK_WAIT_CHAN_SEND_ENTER, chan_id, value);
         pthread_cond_wait(&ch->cv, &ch->mu);
         MUMEI_TEST_HOOK(MUMEI_HOOK_WAIT_CHAN_SEND_EXIT, chan_id, value);
@@ -412,6 +536,8 @@ int64_t __mumei_chan_send_owned(int64_t chan_id, int64_t value) {
         }
     }
     pthread_cleanup_pop(1);
+    mumei_wait_trace_emit(&trace, "exited",
+                          cancelled ? "cooperative_cancellation" : "channel_drained");
     MUMEI_TEST_HOOK(MUMEI_HOOK_EVENT_CHAN_SEND_DONE, chan_id, cancelled ? 0 : 1);
     return cancelled ? 0 : 1;
 }
@@ -439,6 +565,8 @@ int64_t __mumei_chan_recv(int64_t chan_id) {
      * distinguish from a legitimately-received 0 — cancellation-aware
      * consumers must check __mumei_task_group_should_cancel_current()
      * after a recv that matters. */
+    int blocked = 0;
+    mumei_wait_trace_t trace = mumei_wait_trace_begin("channel_recv", chan_id);
     pthread_mutex_lock(&ch->mu);
     pthread_cleanup_push(mumei_unlock_mutex_cleanup, &ch->mu);
     while (!ch->ready) {
@@ -446,6 +574,8 @@ int64_t __mumei_chan_recv(int64_t chan_id) {
             cancelled = 1;
             break;
         }
+        mumei_wait_trace_emit(&trace, blocked ? "rechecked_pending" : "blocked", NULL);
+        blocked = 1;
         MUMEI_TEST_HOOK(MUMEI_HOOK_WAIT_CHAN_RECV_ENTER, chan_id, 0);
         pthread_cond_wait(&ch->cv, &ch->mu);
         MUMEI_TEST_HOOK(MUMEI_HOOK_WAIT_CHAN_RECV_EXIT, chan_id, 0);
@@ -463,6 +593,8 @@ int64_t __mumei_chan_recv(int64_t chan_id) {
         pthread_cond_broadcast(&ch->cv);
     }
     pthread_cleanup_pop(1);
+    mumei_wait_trace_emit(&trace, "exited",
+                          cancelled ? "cooperative_cancellation" : "channel_filled");
     MUMEI_TEST_HOOK(MUMEI_HOOK_EVENT_CHAN_RECV_DONE, chan_id, cancelled ? -1 : v);
     if (cancelled) {
         fprintf(stderr,

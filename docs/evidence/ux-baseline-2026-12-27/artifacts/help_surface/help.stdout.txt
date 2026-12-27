@@ -1,0 +1,51 @@
+Formally verified language: parse → resolve → monomorphize → verify (Z3) → codegen (LLVM IR)
+
+Usage: mumei [OPTIONS] [INPUT] [COMMAND]
+
+Commands:
+  evidence             Check common Evidence representation or produce fresh scoped source Evidence; no proof acceptance
+  native-bundle        Build/check a restricted native identity bundle (not artifact semantic proof)
+  build                Verify + compile to LLVM IR (default)
+  verify               Z3 formal verification only (no codegen)
+  config               Show effective settings and where each value comes from
+  proof-store          Inspect or prune the local proof store
+  execution-log        Inspect the append-only execution log (hash-chained verify history)
+  check                Parse + resolve + monomorphize only (no Z3, fast syntax check)
+  erosion              Compare candidate contracts with a baseline file
+  init                 Generate a new Mumei project template
+  inspect              Inspect development environment (Z3, LLVM, std library)
+  inspect-contract     Inspect canonical elaborated contracts without running the solver
+  inspect-source-hir   Check bounded source-to-HIR representation correspondence without running the solver
+  inspect-claim-graph  Inspect the read-only refinement claim graph without changing verification decisions
+  setup                Download and configure Z3 + LLVM toolchain into ~/.mumei/
+  add                  Add a dependency to mumei.toml, or install an emitter plugin
+  publish              Publish package to local registry (~/.mumei/packages/)
+  list                 List available packages in the local registry
+  lsp                  Start Language Server Protocol server (stdio mode)
+  repl                 Interactive REPL (Read-Eval-Print Loop)
+  doc                  Generate documentation from source comments
+  infer-effects        Infer required effects for all atoms (JSON output, for MCP integration)
+  infer-contracts      Infer contracts (requires/ensures) for all atoms (JSON output, Plan 13)
+  verify-cert          Verify a proof certificate against current source
+  claims               Summarize atom evidence and its freshness in a Claim Book
+  controls             Check whether atom contracts reject deterministic implementation mutations
+  observe              Check harvested examples, relations, rejections, and property tests against atom contracts
+  charter              Lock or check human-owned charter contracts
+  run                  P7-B: Build and run a mumei program as a native binary
+  help                 Print this message or the help of the given subcommand(s)
+
+Arguments:
+  [INPUT]
+          Input .mm file (backward compat: `mumei input.mm` = `mumei build input.mm`)
+
+Options:
+  -o, --output <OUTPUT>
+          Output base name (for .ll)
+          
+          [default: katana]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+  -V, --version
+          Print version

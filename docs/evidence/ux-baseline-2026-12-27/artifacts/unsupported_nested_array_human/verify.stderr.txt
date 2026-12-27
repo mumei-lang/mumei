@@ -1,0 +1,12 @@
+[31mmumei::type_error[0m
+
+  [31m×[0m Type Error: atom 'nested' uses a nested array type ('[[T]]'), which verification does not support
+   ╭─[[36;1;4minput.mm:1:1[0m]
+ [2m1[0m │ atom nested(xs: [[i64]]) -> i64
+   · [35;1m──┬─[0m
+   ·   [35;1m╰── [35;1mtype mismatch here[0m[0m
+ [2m2[0m │ requires: true;
+   ╰────
+[36m  help: [0mbind inner arrays to their own names and verify them separately, or flatten the signature to a scalar element type
+
+❌ Verification: 0 passed, 1 failed, 0 unverifiable, 0 skipped (cached), 0 Lean escalation candidate(s)

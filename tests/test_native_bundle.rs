@@ -1599,6 +1599,17 @@ fn chain_coverage_pins_existing_reports_and_is_referenceable() {
         .as_array()
         .is_none_or(Vec::is_empty));
     let llvm_cell = &layers["llvm_ir"]["transformation_cells"][0];
+    let matrix_rows = book["assurance_matrix"]["rows"].as_array().unwrap();
+    let llvm_row = matrix_rows
+        .iter()
+        .find(|row| row["subject"] == "main" && row["claim"] == "llvm_tv")
+        .unwrap();
+    assert_eq!(llvm_row["state"], "bounded");
+    assert_eq!(&llvm_row["correspondence"], llvm_cell);
+    assert!(llvm_row["correspondence"]["input_domain"].is_string());
+    assert!(matrix_rows.iter().any(|row| row["claim"]
+        == "native_executable_to_runtime_observation"
+        && row["state"] == "unchecked"));
     assert_eq!(llvm_cell["row_key"], "main");
     assert_eq!(llvm_cell["cell"], "llvm_tv");
     assert_eq!(llvm_cell["status"], "checked");
@@ -1704,6 +1715,27 @@ fn chain_coverage_pins_existing_reports_and_is_referenceable() {
     assert!(markdown.contains("recheck-evidence"));
     assert!(markdown.contains("index into detailed evidence"));
     assert!(markdown.contains("source-proof cells are excluded"));
+
+    let md_only = root.path().join("md-only");
+    let mut md_claims = vec![
+        "claims",
+        source,
+        "--format",
+        "md",
+        "--out-dir",
+        md_only.to_str().unwrap(),
+    ];
+    md_claims.extend(pin);
+    assert_success(&cli(&md_claims));
+    assert!(!md_only.join("claimbook.json").exists());
+    let markdown = fs::read_to_string(md_only.join("CLAIMBOOK.md")).unwrap();
+    let bounded = markdown
+        .lines()
+        .find(|line| line.starts_with("| main | llvm_tv | `bounded` |"))
+        .unwrap();
+    assert!(bounded.contains(llvm_cell["bounded_profile"].as_str().unwrap()));
+    assert!(bounded.contains(llvm_cell["input_domain"].as_str().unwrap()));
+    assert!(bounded.contains("source_atom → llvm_ir"));
 
     let mut unsupported_matrix = matrix.clone();
     unsupported_matrix["atoms"]["main"]["machine_lift"]["status"] =
@@ -2964,6 +2996,33 @@ fn go02_d01_machine_tv_is_inconclusive_within_function_budget() {
         matrix["atoms"]["percentileAt"]["native_acceptance"]["status"],
         "unchecked"
     );
+    let coverage_file = root.path().join("coverage.json");
+    fs::write(&coverage_file, &coverage.stdout).unwrap();
+    let report_dir = root.path().join("claims");
+    assert_success(&cli(&[
+        "claims",
+        source.to_str().unwrap(),
+        "--chain-coverage",
+        coverage_file.to_str().unwrap(),
+        &native_bundle::sha256(&coverage.stdout),
+        "--format",
+        "json",
+        "--out-dir",
+        report_dir.to_str().unwrap(),
+    ]));
+    let book: serde_json::Value =
+        serde_json::from_slice(&fs::read(report_dir.join("claimbook.json")).unwrap()).unwrap();
+    let assurance = &book["assurance_matrix"];
+    let rows = assurance["rows"].as_array().unwrap();
+    let row = |claim: &str| {
+        rows.iter()
+            .find(|row| row["subject"] == "percentileAt" && row["claim"] == claim)
+            .unwrap()
+    };
+    assert_eq!(row("machine_lift")["state"], "unknown");
+    assert_eq!(row("machine_lift")["correspondence"]["status"], "unchecked");
+    assert_eq!(row("native_acceptance")["state"], "unchecked");
+    assert!(assurance["by_state"]["unknown"].as_u64().unwrap() > 0);
     assert!(recheck_elapsed < std::time::Duration::from_secs(90));
 
     let started = Instant::now();
@@ -3770,6 +3829,7 @@ fn runtime_observations_are_accepted_on_one_invocation() {
         "mumei.native-evidence-acceptance/v1"
     );
     assert_eq!(descriptor["accepted"], true);
+    assert_eq!(descriptor["evidence_fingerprint"], id);
     assert_eq!(descriptor["pin_envelope"], "recorded");
     assert_eq!(
         descriptor["scope"],
@@ -8858,6 +8918,276 @@ fn accept_link_rejects_an_unprovided_backend_symbol_after_module_verification() 
     assert_eq!(report["reason"], "unprovided_effect");
 }
 
+fn accept_link_with_provider(source: &Path, bundle: &Path, id: &str, provider: &Path) -> Output {
+    cli(&[
+        "native-bundle",
+        "accept-link",
+        bundle.to_str().unwrap(),
+        source.to_str().unwrap(),
+        "--expected-build-id",
+        id,
+        "--provider-contract",
+        provider.to_str().unwrap(),
+    ])
+}
+
+fn provider_contract() -> serde_json::Value {
+    serde_json::json!({
+        "schema_version": "mumei.native-link-provider-contract/v1",
+        "provided_effects": [],
+    })
+}
+
+fn provided_link_report(
+    source: &Path,
+    bundle: &Path,
+    id: &str,
+    contract: &serde_json::Value,
+    code: i32,
+) -> serde_json::Value {
+    let path = bundle.with_file_name("provider contract.json");
+    fs::write(&path, serde_json::to_vec(contract).unwrap()).unwrap();
+    let output = accept_link_with_provider(source, bundle, id, &path);
+    assert_eq!(
+        output.status.code(),
+        Some(code),
+        "stdout: {}; stderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["schema_version"], "mumei.native-link-closure/v1");
+    assert_eq!(
+        report["profile"],
+        "mumei.native-multifile-provided-effects/v1"
+    );
+    assert_eq!(report["build_id"], id);
+    assert_eq!(report["linked_verified"], code == 0);
+    assert_eq!(
+        report["outcome"],
+        match code {
+            0 => "accepted",
+            1 => "rejected",
+            3 => "inconclusive",
+            _ => unreachable!(),
+        }
+    );
+    assert_eq!(report["dependency_freshness"], "checked");
+    assert_eq!(report["contract_coherence"], "unchecked");
+    report
+}
+
+#[test]
+fn accept_link_requires_explicit_provision_of_declared_effects() {
+    let root = tempfile::tempdir().unwrap();
+    fs::write(
+        root.path().join("effects.mm"),
+        include_str!("fixtures/native_link_effect.mm"),
+    )
+    .unwrap();
+    let (source, bundle, id) = build_source(
+        root.path(),
+        include_str!("fixtures/native_link_declared_effect.mm"),
+    );
+    let mut contract = provider_contract();
+    let missing = provided_link_report(&source, &bundle, &id, &contract, 1);
+    assert_eq!(missing["effect_closure"], "inconsistent");
+    assert_eq!(missing["runtime_region_isolation"], "unchecked");
+    assert_eq!(missing["reason"], "unprovided_effect");
+
+    contract["provided_effects"] = serde_json::json!([
+        {"effect": "Vault", "provider_kind": "host", "symbols": ["host_vault"]}
+    ]);
+    let admitted = provided_link_report(&source, &bundle, &id, &contract, 0);
+    assert_eq!(admitted["module_verified"], true);
+    assert_eq!(admitted["effect_closure"], "checked");
+    assert_eq!(admitted["runtime_region_isolation"], "unchecked");
+    assert!(admitted["reason"].is_null());
+
+    contract["region_isolation"] = serde_json::json!({});
+    let isolated = provided_link_report(&source, &bundle, &id, &contract, 0);
+    assert_eq!(isolated["effect_closure"], "checked");
+    assert_eq!(isolated["runtime_region_isolation"], "checked");
+    assert!(isolated["reason"].is_null());
+}
+
+#[test]
+fn accept_link_provider_contract_does_not_bypass_machine_validation_for_perform_stubs() {
+    let root = tempfile::tempdir().unwrap();
+    fs::write(
+        root.path().join("effects.mm"),
+        include_str!("fixtures/native_link_effect.mm"),
+    )
+    .unwrap();
+    let (source, bundle, id) = build_source(
+        root.path(),
+        include_str!("fixtures/native_link_unprovided_effect.mm"),
+    );
+    let mut contract = provider_contract();
+    contract["provided_effects"] = serde_json::json!([
+        {"effect": "Vault", "provider_kind": "host", "symbols": ["host_vault"]}
+    ]);
+    let report = provided_link_report(&source, &bundle, &id, &contract, 3);
+    assert_eq!(report["effect_closure"], "checked");
+    assert!(report["reason"]
+        .as_str()
+        .unwrap()
+        .contains("Machine-code TV inconclusive"));
+}
+
+#[test]
+fn accept_link_covers_backend_symbols_but_rejects_reserved_text_relocations() {
+    let root = tempfile::tempdir().unwrap();
+    fs::write(
+        root.path().join("wide.mm"),
+        include_str!("fixtures/native_link_wide_division.mm"),
+    )
+    .unwrap();
+    let (source, bundle, id) = build_source(
+        root.path(),
+        "import \"wide\" as w;\natom main() -> i64 requires: true; ensures: true; body: { 0 };",
+    );
+    let mut contract = provider_contract();
+    contract["provided_symbols"] = serde_json::json!(["unrelated"]);
+    let missing = provided_link_report(&source, &bundle, &id, &contract, 1);
+    assert_eq!(missing["module_verified"], true);
+    assert_eq!(missing["effect_closure"], "inconsistent");
+    assert_eq!(missing["runtime_region_isolation"], "unchecked");
+    assert_eq!(missing["reason"], "unprovided_effect");
+
+    contract.as_object_mut().unwrap().remove("provided_symbols");
+    contract["provided_effects"] = serde_json::json!([
+        {"effect": "Arithmetic", "provider_kind": "embedded_runtime", "symbols": ["__divti3"]}
+    ]);
+    contract["runtime_source_sha256"] = serde_json::json!("0".repeat(64));
+    let missing_runtime = provided_link_report(&source, &bundle, &id, &contract, 1);
+    assert_eq!(missing_runtime["effect_closure"], "inconsistent");
+    assert_eq!(missing_runtime["reason"], "unprovided_effect");
+
+    contract = provider_contract();
+    contract["provided_symbols"] = serde_json::json!(["__divti3"]);
+    let admitted = provided_link_report(&source, &bundle, &id, &contract, 0);
+    assert_eq!(admitted["effect_closure"], "checked");
+    assert!(admitted["reason"].is_null());
+
+    contract.as_object_mut().unwrap().remove("provided_symbols");
+    contract["provided_effects"] = serde_json::json!([
+        {"effect": "Arithmetic", "provider_kind": "host", "symbols": ["__divti3"]}
+    ]);
+    let admitted = provided_link_report(&source, &bundle, &id, &contract, 0);
+    assert_eq!(admitted["effect_closure"], "checked");
+    contract["region_isolation"] = serde_json::json!({"forbidden_symbol_prefixes": ["__div"]});
+    let violation = provided_link_report(&source, &bundle, &id, &contract, 1);
+    assert_eq!(violation["effect_closure"], "checked");
+    assert_eq!(violation["runtime_region_isolation"], "inconsistent");
+    assert_eq!(violation["reason"], "region_isolation_violation");
+}
+
+#[test]
+fn accept_link_requires_matching_embedded_runtime_digest_and_symbols() {
+    let root = tempfile::tempdir().unwrap();
+    fs::write(
+        root.path().join("runtime_loop.mm"),
+        include_str!("fixtures/native_link_runtime_loop.mm"),
+    )
+    .unwrap();
+    let (source, bundle, id) = build_source(
+        root.path(),
+        "import \"runtime_loop\" as loops;\natom main() -> i64 requires: true; ensures: true; body: { loops::loop_count(3) };",
+    );
+    let record = module_record(&bundle);
+    let digest = native_bundle::sha256(include_bytes!("../runtime/mumei_runtime.c"));
+    assert_eq!(record["link_build"]["runtime_source_sha256"], digest);
+
+    let mut contract = provider_contract();
+    contract["provided_symbols"] = serde_json::json!(["__mumei_task_group_should_cancel_current"]);
+    let missing_digest = provided_link_report(&source, &bundle, &id, &contract, 1);
+    assert_eq!(missing_digest["effect_closure"], "inconsistent");
+    assert_eq!(missing_digest["reason"], "unprovided_effect");
+    contract["runtime_source_sha256"] = serde_json::json!("0".repeat(64));
+    let wrong_digest = provided_link_report(&source, &bundle, &id, &contract, 1);
+    assert_eq!(wrong_digest["effect_closure"], "inconsistent");
+    assert_eq!(wrong_digest["reason"], "unprovided_effect");
+
+    contract["runtime_source_sha256"] = serde_json::json!(digest);
+    contract.as_object_mut().unwrap().remove("provided_symbols");
+    let missing_symbol = provided_link_report(&source, &bundle, &id, &contract, 1);
+    assert_eq!(missing_symbol["module_verified"], true);
+    assert_eq!(missing_symbol["effect_closure"], "inconsistent");
+    assert_eq!(missing_symbol["reason"], "unprovided_effect");
+
+    contract["provided_effects"] = serde_json::json!([
+        {
+            "effect": "Cancellation",
+            "provider_kind": "embedded_runtime",
+            "symbols": ["__mumei_task_group_should_cancel_current"]
+        }
+    ]);
+    contract["region_isolation"] = serde_json::json!({});
+    let admitted = provided_link_report(&source, &bundle, &id, &contract, 0);
+    assert_eq!(admitted["effect_closure"], "checked");
+    assert_eq!(admitted["runtime_region_isolation"], "checked");
+}
+
+#[test]
+fn accept_link_rejects_invalid_provider_contract_input_without_a_report() {
+    let root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_multifile(root.path());
+    let path = root.path().join("provider.json");
+    let mut unsupported = provider_contract();
+    unsupported["schema_version"] = serde_json::json!("mumei.native-link-provider-contract/v2");
+    let mut bad_digest = provider_contract();
+    bad_digest["runtime_source_sha256"] = serde_json::json!("A".repeat(64));
+    for (input, diagnostic) in [
+        (None, "cannot read native link provider contract"),
+        (
+            Some("{".into()),
+            "invalid native link provider contract JSON",
+        ),
+        (
+            Some(unsupported.to_string()),
+            "unsupported native link provider contract schema",
+        ),
+        (
+            Some(bad_digest.to_string()),
+            "invalid native link provider runtime digest",
+        ),
+        (
+            Some(" ".repeat(1024 * 1024 + 1)),
+            "cannot read native link provider contract",
+        ),
+    ] {
+        if let Some(input) = input {
+            fs::write(&path, input).unwrap();
+        }
+        let output = accept_link_with_provider(&source, &bundle, &id, &path);
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stdout.is_empty());
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(diagnostic), "{stderr}");
+    }
+
+    let mut input = provider_contract().to_string();
+    input.extend(std::iter::repeat_n(' ', 1024 * 1024 - input.len()));
+    fs::write(&path, input).unwrap();
+    let output = accept_link_with_provider(&source, &bundle, &id, &path);
+    assert_eq!(output.status.code(), Some(0));
+
+    #[cfg(unix)]
+    {
+        let symlink = root.path().join("provider-link.json");
+        std::os::unix::fs::symlink(&path, &symlink).unwrap();
+        let output = accept_link_with_provider(&source, &bundle, &id, &symlink);
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stdout.is_empty());
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("cannot read native link provider contract"),
+            "{stderr}"
+        );
+    }
+}
+
 #[test]
 fn accept_link_rejects_a_changed_root_before_resolving_new_imports() {
     let root = tempfile::tempdir().unwrap();
@@ -10455,7 +10785,7 @@ fn single_writable_loan_build_and_reproduction_do_not_enable_acceptance() {
         serde_json::json!([0, 9])
     );
     assert_eq!(record["loan"]["stores"], serde_json::json!([[0, 7]]));
-    assert_eq!(mumei_core::resolver::VERIFIER_POLICY_VERSION, 95);
+    assert_eq!(mumei_core::resolver::VERIFIER_POLICY_VERSION, 106);
     let ir = fs::read_to_string(bundle.join(BundleFile::LlvmIr.file_name())).unwrap();
     assert!(ir.contains("call i64 @loan_write("), "{ir}");
     assert!(ir.contains("store i64 7, ptr"), "{ir}");
@@ -12723,5 +13053,120 @@ fn recheck_object_acceptance_json_rejects_missing_multifile_sources_with_a_repor
         assert_eq!(report["reason"], reason);
         assert_eq!(report["expected_build_id"], id);
         fs::rename(&removed, &path).unwrap();
+    }
+}
+
+#[test]
+fn recheck_machine_tv_replays_observations_from_this_cpu() {
+    let root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_source(root.path(), SETCC_SHIFTS);
+    let report = consume(
+        "recheck-machine-tv --json --independent-semantics advisory",
+        &source,
+        &bundle,
+        &id,
+    );
+    assert_success(&report);
+    let report_path = root.path().join("report.json");
+    fs::write(&report_path, &report.stdout).unwrap();
+    let observation_path = root.path().join("observation.json");
+    assert_success(
+        &Command::new("python3")
+            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/observe_hardware_steps.py"))
+            .arg(&report_path)
+            .arg("--output")
+            .arg(&observation_path)
+            .args(["--samples", "32"])
+            .output()
+            .unwrap(),
+    );
+    let replay = |path: &Path, mode: &str| {
+        consume(
+            &format!(
+                "recheck-machine-tv --json {mode} --hardware-observation {}",
+                path.display()
+            ),
+            &source,
+            &bundle,
+            &id,
+        )
+    };
+    let advisory = "--independent-semantics advisory";
+
+    let output = replay(&observation_path, advisory);
+    assert_success(&output);
+    let descriptor: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let lt = &descriptor["independent_semantics"]["functions"]["lt"]["exact_step_observation"];
+    assert!(
+        lt["hardware_observation"]
+            .as_str()
+            .unwrap()
+            .starts_with("reported_agreement"),
+        "{lt:#}"
+    );
+    assert_eq!(lt["replay"]["status"], "reference_replay_agreed");
+    assert_eq!(
+        lt["replay"]["steps"].as_u64().unwrap() as usize,
+        lt["observable_steps"].as_array().unwrap().len()
+    );
+    assert_eq!(lt["reachability"]["status"], "not_performed");
+    assert_eq!(lt["hardware_replay"]["mismatches"], serde_json::json!([]));
+
+    let document: serde_json::Value =
+        serde_json::from_slice(&fs::read(&observation_path).unwrap()).unwrap();
+    let edited = |name: &str, edit: &dyn Fn(&mut serde_json::Value)| {
+        let mut document = document.clone();
+        edit(&mut document);
+        let path = root.path().join(name);
+        fs::write(&path, serde_json::to_vec(&document).unwrap()).unwrap();
+        path
+    };
+    let mismatch = edited("mismatch.json", &|document| {
+        let after = &mut document["observations"][0]["after"]["registers"];
+        let flipped = if after["r15"] == "0x0" { "0x1" } else { "0x0" };
+        after["r15"] = serde_json::json!(flipped);
+    });
+    let output = replay(&mismatch, advisory);
+    assert_eq!(output.status.code(), Some(3));
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("register %r15"));
+
+    for (path, mode) in [
+        (observation_path.clone(), "--independent-semantics disabled"),
+        (
+            edited("digest.json", &|document| {
+                document["object_sha256"] = serde_json::json!("0".repeat(64));
+            }),
+            advisory,
+        ),
+        (
+            edited("function.json", &|document| {
+                document["observations"][0]["function"] = serde_json::json!("absent");
+            }),
+            advisory,
+        ),
+        (
+            edited("instruction.json", &|document| {
+                document["observations"][0]["instruction"] = serde_json::json!("retq ");
+            }),
+            advisory,
+        ),
+        (
+            edited("unknown_field.json", &|document| {
+                document["verified"] = serde_json::json!(true);
+            }),
+            advisory,
+        ),
+        (
+            edited("empty.json", &|document| {
+                document["observations"] = serde_json::json!([]);
+            }),
+            advisory,
+        ),
+        (root.path().join("missing.json"), advisory),
+    ] {
+        let output = replay(&path, mode);
+        assert!(!output.status.success(), "{path:?} {mode}");
+        assert!(output.stdout.is_empty(), "{path:?} {mode}");
     }
 }

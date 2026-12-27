@@ -47,7 +47,10 @@ Each atom record contains:
 | Field | Meaning |
 |---|---|
 | `name` | Atom name; impl methods use qualified names such as `Counter::get` |
-| `surface` | Source-level requires/ensures/cover/decreases/effect declarations |
+| `surface` | Source-level requires/ensures/cover/decreases/effect declarations, clause labels/modes, and extracted quantifier constraints |
+| `surface_contract_hash` | SHA-256 binding over the `surface` object using `canonical-contract-json-v1` |
+| `surface_contract_hash_algorithm` | Currently `sha256(canonical-contract-json-v1)` |
+| `core_semantics` | Read-only `mumei.core-source-semantics/v2` admission, exclusions and definedness obligations |
 | `canonical` | Elaborated signature, clauses, quantifiers, verification views, type contracts, semantic mode, logic-fragment classification, effects, resources, consumption/loop bounds, trust level, and trust boundaries |
 | `canonical_contract_hash` | Stable hash of the canonical representation described below |
 | `canonical_contract_hash_algorithm` | Currently `sha256(canonical-contract-json-v1)` |
@@ -69,9 +72,12 @@ This is the main surface-vs-elaborated diff in the first implementation slice. F
 
 ### Higher-order transfers
 
-A JSON inspection row in `higher_order_transfers` describes a root call that
-passes a value to a typed parameter with a `contract(...)` annotation. The
-row compares the parameter and the concrete `atom_ref` target: their
+A JSON inspection row in `higher_order_transfers` describes a call in the atom
+body, including nested calls, that passes a value to a typed parameter with a
+`contract(...)` annotation. Local aliases of a concrete `atom_ref` are tracked
+lexically. A join retains a target only if all alternatives agree; a loop
+invalidates references that it may reassign. The row compares the parameter
+and the concrete `atom_ref` target: their
 signatures, clause origins, flat effect sets, ownership modes, and declared
 termination or cancellation components. An omitted effect set on the type is
 shown as `null`, not an explicit empty list. `not_declared` makes no
@@ -79,17 +85,45 @@ termination or cancellation guarantee. An unresolved value is not treated as
 having a default contract.
 
 The verifier checks this metadata before importing callee facts. This profile
-supports by-value inputs and flat, unconstrained effects. Non-default ownership,
-termination measures, and direct concurrency constructs cannot be erased by
-passing them through the callback type. This check does not infer transitive
-termination, cancellation, or resource behavior.
+supports by-value inputs and unconstrained effects, including hierarchies.
+`contract(f): resources: [Db];` permits callbacks to declare `Db` only if the
+receiving atom also declares it. An omitted resource allowance is empty.
+The target's resource set includes declarations and acquisitions in its own
+body and in reachable direct calls and statically resolved indirect calls.
+An indirect call whose resource footprint cannot be determined prevents the
+transfer. Calling a callback while holding a resource requires a known
+allowance and strictly higher priorities for all resources in that allowance.
+`termination: total` permits targets with atom-level termination measures;
+it does not make loop termination or transitive termination available as a
+proof fact. Borrowing, consumption, stateful and qualified effects, and
+concurrency remain fail-closed. This check does not infer transitive
+termination or cancellation.
 
-Boolean literals and comparisons over `i64` slots in integer semantics carry
-a query and a query ID. The slot is stable across renaming, and the origin
-distinguishes an omitted clause from an explicit `true`. Other predicates
-carry no query ID. `metadata_coherent` is not a solver verdict: verification
-still checks both directions of contract subsumption, and equal query IDs do
-not make declarations or proofs interchangeable.
+In integer semantics, Boolean slots and connectives, and integer comparisons
+with addition, subtraction, and multiplication, can carry a query and a
+query ID. Slots are stable across renaming, and the origin
+distinguishes an omitted clause from an explicit `true`. `query_status` records
+whether the clause was lowered, excluded by non-integer semantics, rejected by
+checked parsing (`parse_error`), or parsed but outside the inspection query
+subset (`unsupported_expression`). A query and query ID are present exactly
+when the status is `lowered`. Present sources are parsed before semantics
+filtering, so `parse_error` takes precedence even in bitvector semantics.
+Absent-source clauses are lowered as `["bool", true]` in integer semantics;
+in bitvector semantics they retain `not_int_semantics`.
+
+New rows use the `mumei.higher-order-contract/v2` schema. Baseline validation
+continues to accept legacy v1 rows with the previous clause keys, and validates
+the v2 `query_status`/query consistency. New v2 rows also record the callback
+resource allowance or the target's reachable `resources`, along with sorted,
+deduplicated `resolved_effects` on each contract.
+The latter expand `includes`; parent subeffect relationships are used during
+containment checking but do not replace leaf names in the report. Older v2
+rows without either field remain readable. A `parse_error` clause makes the
+transfer `unresolved` with reason `contract clause does not parse`. Other
+unsupported inspection expressions do not replace solver checking:
+`metadata_coherent` is not a solver verdict, verification still checks both
+directions of contract subsumption, and equal query IDs do not make
+declarations or proofs interchangeable.
 
 ### Type contracts
 
@@ -122,6 +156,56 @@ elaborated_representation_not_semantic_equivalence
 ```
 
 A semantic canonicalization layer can tighten this in a later iteration without changing the meaning of solver verdicts.
+
+## Surface binding and core-semantics admission
+
+`surface_contract_hash` hashes only the atom's `surface` object with the same
+canonical JSON routine as `canonical_contract_hash`: compact UTF-8 JSON with
+lexicographically ordered object keys and preserved array order. The
+`surface_contract_hash_algorithm` names that routine. The `core_semantics`
+object reports the versioned, fail-closed classifier admission and its sorted
+definedness obligations; its meaning and boundary are specified in
+[CORE_SOURCE_SEMANTICS.md](CORE_SOURCE_SEMANTICS.md).
+
+The `surface` object retains clause labels and assume/check modes in declaration
+order. Its `forall_constraints` array also binds top-level quantifier kind,
+variable, range, and condition, which parsing extracts from the requires text.
+
+These are representation bindings and scope annotations, not proof claims.
+Neither a matching surface hash nor matching core-semantics admission
+establishes semantic equivalence, runtime preservation, or proof acceptance.
+In particular, the hashes can show that the human-readable surface is
+unchanged while the elaborated canonical representation differs.
+
+`--baseline` compares the current report against a prior JSON report with the
+same `mumei.canonical-contract-report/v1` schema:
+
+```bash
+mumei inspect-contract input.mm --format json --baseline prior-report.json
+```
+
+When supplied, JSON output adds `baseline_comparison` with the baseline path,
+sorted per-atom drift entries, and `drift_count`; text output prints the same
+drift kinds. A nonzero drift count exits with the existing check-failed code
+`1`. An unreadable, malformed, or wrong-schema baseline exits with input-error
+code `4`. A prior report from before these bindings existed is reported as
+`baseline_missing_binding` and fails closed.
+For a legacy core-semantics baseline without `definedness_obligations`, the
+admission comparison uses only the baseline's existing `in_subset` and
+`exclusions` fields; the missing new field alone does not create admission
+drift.
+
+Drift kinds are:
+
+| Kind | Meaning |
+|---|---|
+| `elaboration_drift` | The surface hash is unchanged while the canonical contract hash differs |
+| `surface_changed` | The surface contract hash differs |
+| `core_semantics_version_changed` | The core-semantics classifier version differs |
+| `core_semantics_admission_changed` | `in_subset` or `exclusions` differs, or `definedness_obligations` differs when the baseline contains that field |
+| `higher_order_transfer_changed` | A callback contract transfer array differs |
+| `atom_added` / `atom_removed` | An atom name appears only in the current or baseline report |
+| `baseline_missing_binding` | A baseline atom lacks `surface_contract_hash` or `core_semantics` |
 
 ## Warnings
 
@@ -169,6 +253,7 @@ Those are separate assurance layers and must remain separate in downstream evide
 
 ```bash
 mumei inspect-contract examples/order_state_machine.mm --format json
+mumei inspect-contract examples/order_state_machine.mm --format json --baseline prior-report.json
 ```
 
 A consumer should first check `schema`, then read `boundary`, then inspect each atom's `canonical.verification_views`, `semantic_mode`, `decidable_fragment_status`, and `warnings`. The text format is intended for humans; the JSON format is the stable machine-readable surface.

@@ -8,6 +8,7 @@ the committed evidence bytes are never modified.
 import copy
 import gzip
 import hashlib
+import importlib
 import json
 import re
 import shutil
@@ -2147,3 +2148,33 @@ def test_synthetic_fixture_shape_mutations_rejected(tmp_path, mutation):
     evidence = _mutate_synthetic_fixture(tmp_path, mutate)
     with pytest.raises(ScanError, match="synthetic positive"):
         build_scan(evidence, PREDECESSOR)
+
+
+@pytest.mark.parametrize(
+    ("extra", "accepted"),
+    [("exact_step_observation", True), ("profile_conformance", True), ("other_view", False)],
+)
+def test_stage3_report_check_admits_only_known_additive_views(extra, accepted, monkeypatch):
+    monkeypatch.syspath_prepend(str(REPO_ROOT / "scripts"))
+    stage3 = importlib.import_module("verify_machine_tv_stage3_measurement")
+    counts = {"checked_instruction_count": 1, "unchecked_instruction_count": 0, "mismatch_count": 0}
+    function = {
+        **counts,
+        "status": "checked_all",
+        "checked_forms": {"return": 1},
+        "unchecked_forms": [],
+        "mismatches": [],
+        extra: {},
+    }
+    report = {
+        **counts,
+        "mode": stage3.MODES["required"],
+        "status": "checked_all",
+        "unchecked_reasons": [],
+        "functions": {"helper": function},
+    }
+    if accepted:
+        stage3.verify_independent_report(report, "required")
+    else:
+        with pytest.raises(Exception, match="independent function"):
+            stage3.verify_independent_report(report, "required")

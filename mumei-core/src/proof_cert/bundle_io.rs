@@ -29,6 +29,17 @@ pub fn load_certificate(path: &Path) -> Result<ProofCertificate, String> {
     Ok(cert)
 }
 
+/// Parse and validate proof-certificate bytes using the normal loader checks.
+pub fn load_certificate_from_bytes(
+    path: &Path,
+    contents: &[u8],
+) -> Result<ProofCertificate, String> {
+    let cert =
+        serde_json::from_slice(contents).map_err(|e| parse_error(path, "certificate", &e))?;
+    validate_loaded_certificate(path, &cert)?;
+    Ok(cert)
+}
+
 fn validate_loaded_certificate(path: &Path, cert: &ProofCertificate) -> Result<(), String> {
     validate_certificate_translator_versions(cert)
         .map_err(|e| format!("Failed to validate {}: {}", path.display(), e))?;

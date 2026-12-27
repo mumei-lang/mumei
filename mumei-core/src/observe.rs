@@ -783,6 +783,8 @@ fn generator_param(variable: &PropertyVariable, prefix: &str) -> Param {
         is_ref_mut: false,
         fn_contract_requires: None,
         fn_contract_ensures: None,
+        fn_contract_resources: None,
+        fn_contract_termination: None,
     }
 }
 
@@ -987,6 +989,8 @@ fn observation_result_param(return_type: Option<&str>) -> Param {
         is_ref_mut: false,
         fn_contract_requires: None,
         fn_contract_ensures: None,
+        fn_contract_resources: None,
+        fn_contract_termination: None,
     }
 }
 

@@ -21,6 +21,7 @@ fn write_fixture(name: &str, source: &str) -> (PathBuf, PathBuf) {
 fn verify(name: &str, source: &str) -> (PathBuf, Output) {
     let (dir, fixture) = write_fixture(name, source);
     let output = Command::new(env!("CARGO_BIN_EXE_mumei"))
+        .env("MUMEI_ENABLE_VERIFICATION_METRICS", "1")
         .arg("verify")
         .arg(&fixture)
         .arg("--report-dir")

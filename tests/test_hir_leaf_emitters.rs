@@ -23,6 +23,8 @@ fn param(name: &str, type_name: Option<&str>, is_ref: bool, is_ref_mut: bool) ->
         is_ref_mut,
         fn_contract_requires: None,
         fn_contract_ensures: None,
+        fn_contract_resources: None,
+        fn_contract_termination: None,
     }
 }
 
@@ -49,6 +51,8 @@ fn rich_atom() -> Atom {
         forall_constraints: vec![],
         ensures: "result >= a && result >= amount".to_string(),
         body_expr: "a".to_string(),
+        body_span: None,
+        perform_effect_substitutions: Default::default(),
         consumed_params: vec![],
         resources: vec!["ledger".to_string()],
         is_async: true,

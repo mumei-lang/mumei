@@ -246,3 +246,8 @@ Consumers that do use it must apply these rules:
 Later integration may connect these projections to Claim Book upper summaries,
 but that composition must preserve the same per-edge boundaries rather than
 collapsing them into a single verified/not-verified badge.
+
+The separate [Refinement Claim Graph v1](REFINEMENT_CLAIM_GRAPH.md) composes
+disclosed source-HIR, verifier-encoding and chain-coverage edges as a
+read-only report; it does not promote a whole-chain verdict or establish
+semantic equivalence or compiler correctness.

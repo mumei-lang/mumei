@@ -17,6 +17,8 @@ description: "Generated exhaustive reference for visible Mumei commands, argumen
 | `mumei evidence accept-sidecar` | 17 | Evaluate a semantic-contract sidecar's hash binding and fresh source obligations into a bounded acceptance descriptor |
 | `mumei evidence accept-source` | 17 | Evaluate representation plus fresh same-profile source consistency into a bounded acceptance descriptor |
 | `mumei evidence verify-source` | 4 | Freshly verify one C03 pure-i64 source postcondition, not LLVM/artifacts or proof acceptance |
+| `mumei evidence export-smt-correspondence` | 1 | Export one narrow pure-i64 comparison/bitvector atom as a semantic-correspondence bundle; no validation, solver execution, Evidence or proof authority |
+| `mumei evidence diagnose-external-proof-candidate` | 2 | Core re-derives the single supported obligation from the caller's current source and compares it with the candidate's exact bytes and declared identities. `identity_matched` means only that the candidate names the current obligation: the obligation stays open, no proof artifact is examined, and no external checker is run. The result never changes a verdict, proof certificate, Claim Book, trust inventory, proof cache, Seal Grade or default routing. Exit 0: identity matched; 1: not matched, or the input could not be read; 2: the current source is outside the profile. |
 | `mumei evidence check-readonly-slice` | 0 | Check read-only i64 slice source obligations with Z3; emits a JSON diagnostic, not Evidence or LLVM |
 | `mumei evidence sign` | 5 | Detachably sign a bounded record's raw bytes with a declared ed25519 key into a producer-signature envelope; binds the declared key id only |
 | `mumei evidence keygen` | 1 | Generate a fresh ed25519 producer keypair; writes the 64-char hex secret to a new file and prints only the public key |
@@ -35,7 +37,9 @@ description: "Generated exhaustive reference for visible Mumei commands, argumen
 | `mumei native-bundle accept-evidence` | 2 | Evaluate a saved native consumer Evidence report against fresh pinned source/LLVM checks into a bounded acceptance descriptor |
 | `mumei native-bundle accept-artifact` | 2 | Evaluate pinned artifact reproduction under the recorded toolchain into a bounded acceptance descriptor |
 | `mumei native-bundle accept-object` | 7 | Evaluate reproduced object machine code against the verified source within the machine-code TV profile into a bounded acceptance descriptor |
-| `mumei native-bundle accept-link` | 1 | Report bounded semantic closure for a pinned multifile native link |
+| `mumei native-bundle build-unit` | 1 | Verify and compile one module as an independently built link unit |
+| `mumei native-bundle link-units` | 2 | Link independently built units into a pinned executable bundle |
+| `mumei native-bundle accept-link` | 2 | Report bounded semantic closure for a pinned multifile or linked-unit native bundle |
 | `mumei native-bundle recheck-evidence` | 2 | Replay a saved native consumer Evidence report against fresh pinned source/LLVM checks, without proof acceptance |
 | `mumei native-bundle recheck-object-acceptance` | 15 | Replay a saved accept-object descriptor against a fresh object acceptance, optionally pinning its detached producer signature |
 | `mumei native-bundle recheck-abi` | 4 | Recheck a pinned pure-i64 main bundle's static ABI prerequisites, not machine or runtime semantics |
@@ -46,7 +50,7 @@ description: "Generated exhaustive reference for visible Mumei commands, argumen
 | `mumei native-bundle check` | 4 | Check snapshot identities against an externally supplied build ID; does not execute or prove the artifact |
 | `mumei native-bundle recheck-artifact` | 2 | Recheck that the toolchain reproduces the pinned object and executable; does not execute or check runtime/ABI semantics |
 | `mumei native-bundle recheck-object` | 2 | Recheck object symbols, direct call edges and linked function placement/call targets; no instruction semantics, ABI or runtime claim |
-| `mumei native-bundle recheck-machine-tv` | 3 | Compare straight-line and acyclic-branch machine code, including conditional direct calls, with pure-i64 source models under assumed register conventions; no ABI or runtime claim |
+| `mumei native-bundle recheck-machine-tv` | 4 | Compare straight-line and acyclic-branch machine code, including conditional direct calls, with pure-i64 source models under assumed register conventions; no ABI or runtime claim |
 | `mumei native-bundle recheck-exit-status` | 1 | Execute the reproduced executable and compare its OS exit status with the record pin; no runtime/ABI semantics |
 | `mumei native-bundle accept-exit-status` | 2 | Accept the pinned artifact after the exit-status recheck; emits an anonymous acceptance descriptor, not reusable Evidence |
 | `mumei native-bundle recheck-stdout` | 1 | Execute the reproduced executable and compare its captured stdout digest with the record pin; no runtime/ABI semantics |
@@ -68,8 +72,9 @@ description: "Generated exhaustive reference for visible Mumei commands, argumen
 | `mumei erosion` | 4 | Compare candidate contracts with a baseline file |
 | `mumei init` | 0 | Generate a new Mumei project template |
 | `mumei inspect` | 2 | Inspect development environment (Z3, LLVM, std library) |
-| `mumei inspect-contract` | 1 | Inspect canonical elaborated contracts without running the solver |
+| `mumei inspect-contract` | 2 | Inspect canonical elaborated contracts without running the solver |
 | `mumei inspect-source-hir` | 1 | Check bounded source-to-HIR representation correspondence without running the solver |
+| `mumei inspect-claim-graph` | 5 | Inspect the read-only refinement claim graph without changing verification decisions |
 | `mumei setup` | 1 | Download and configure Z3 + LLVM toolchain into ~/.mumei/ |
 | `mumei add` | 4 | Add a dependency to mumei.toml, or install an emitter plugin |
 | `mumei publish` | 2 | Publish package to local registry (~/.mumei/packages/) |
@@ -80,7 +85,7 @@ description: "Generated exhaustive reference for visible Mumei commands, argumen
 | `mumei infer-effects` | 0 | Infer required effects for all atoms (JSON output, for MCP integration) |
 | `mumei infer-contracts` | 0 | Infer contracts (requires/ensures) for all atoms (JSON output, Plan 13) |
 | `mumei verify-cert` | 7 | Verify a proof certificate against current source |
-| `mumei claims` | 17 | Summarize atom evidence and its freshness in a Claim Book |
+| `mumei claims` | 19 | Summarize atom evidence and its freshness in a Claim Book |
 | `mumei controls` | 3 | Check whether atom contracts reject deterministic implementation mutations |
 | `mumei observe` | 2 | Check harvested examples, relations, rejections, and property tests against atom contracts |
 | `mumei charter` | 0 | Lock or check human-owned charter contracts |
@@ -272,6 +277,51 @@ Usage: mumei evidence verify-source [OPTIONS] <INPUT>
 | `--solver-timeout <SOLVER_TIMEOUT>` | 10000 | — | Solver timeout in milliseconds (1..=10000); no project/ambient policy loaded |
 | `--solver-resource-limit <SOLVER_RESOURCE_LIMIT>` | 1000000 | — | Solver resource units (1..=1000000); zero/unlimited is rejected |
 | `--produced-at <PRODUCED_AT>` | — | — | Declared RFC 3339 timestamp stamped on the emitted record; never read from the system clock |
+
+## `mumei evidence export-smt-correspondence`
+
+Export one narrow pure-i64 comparison/bitvector atom as a semantic-correspondence bundle; no validation, solver execution, Evidence or proof authority
+
+Usage:
+
+```text
+Usage: mumei evidence export-smt-correspondence --output-dir <OUTPUT_DIR> <INPUT>
+```
+
+### Positional arguments
+
+| Name | Required | Description |
+|---|---|---|
+| `INPUT` | Yes | Regular source at most 65,536 bytes; one pure-i64 comparison/conditional atom, explicit clauses, at most 16 parameters and literal true precondition |
+
+### Options
+
+| Option | Default | Possible values | Description |
+|---|---|---|---|
+| `--output-dir <OUTPUT_DIR>` | — | — | Empty output directory receiving exactly correspondence-manifest.json, source.mm, semantic-contract.json and solver-input.smt2; created if absent, never overwritten |
+
+## `mumei evidence diagnose-external-proof-candidate`
+
+Core re-derives the single supported obligation from the caller's current source and compares it with the candidate's exact bytes and declared identities. `identity_matched` means only that the candidate names the current obligation: the obligation stays open, no proof artifact is examined, and no external checker is run. The result never changes a verdict, proof certificate, Claim Book, trust inventory, proof cache, Seal Grade or default routing. Exit 0: identity matched; 1: not matched, or the input could not be read; 2: the current source is outside the profile.
+
+Usage:
+
+```text
+Usage: mumei evidence diagnose-external-proof-candidate [OPTIONS] --source <SOURCE> <INPUT>
+```
+
+### Positional arguments
+
+| Name | Required | Description |
+|---|---|---|
+| `INPUT` | Yes | Candidate directory holding exactly correspondence-manifest.json, source.mm, semantic-contract.json and solver-input.smt2; symlinks and extra members are rejected |
+
+### Options
+
+| Option | Default | Possible values | Description |
+|---|---|---|---|
+| `--source <SOURCE>` | — | — | Current regular source file (at most 65,536 bytes), selected by the caller rather than the candidate |
+| `--json` | false | — | Print the mumei.external-proof-candidate-diagnostic/v1 diagnostic, not Evidence or a certificate |
 
 ## `mumei evidence check-readonly-slice`
 
@@ -709,14 +759,52 @@ Usage: mumei native-bundle accept-object [OPTIONS] --expected-build-id <EXPECTED
 | `--produced-at <PRODUCED_AT>` | — | — | Optional declared production timestamp stamped into the signature envelope (RFC 3339, excluding leap seconds); unsigned like the key id |
 | `--signature-output <SIGNATURE_OUTPUT>` | — | — | Write a detached signature envelope for the exact JSON output without replacing a file |
 
-## `mumei native-bundle accept-link`
+## `mumei native-bundle build-unit`
 
-Report bounded semantic closure for a pinned multifile native link
+Verify and compile one module as an independently built link unit
 
 Usage:
 
 ```text
-Usage: mumei native-bundle accept-link --expected-build-id <EXPECTED_BUILD_ID> <BUNDLE> <SOURCE>
+Usage: mumei native-bundle build-unit --output <OUTPUT> <SOURCE>
+```
+
+### Positional arguments
+
+| Name | Required | Description |
+|---|---|---|
+| `SOURCE` | Yes | Module source; imports are resolved only for their contracts |
+
+### Options
+
+| Option | Default | Possible values | Description |
+|---|---|---|---|
+| `-o, --output <OUTPUT>` | — | — | New unit directory |
+
+## `mumei native-bundle link-units`
+
+Link independently built units into a pinned executable bundle
+
+Usage:
+
+```text
+Usage: mumei native-bundle link-units --unit <DIR> --output <OUTPUT>
+```
+### Options
+
+| Option | Default | Possible values | Description |
+|---|---|---|---|
+| `--unit <DIR>` | — | — | Unit directory produced by build-unit; repeat once per unit |
+| `-o, --output <OUTPUT>` | — | — | New bundle directory |
+
+## `mumei native-bundle accept-link`
+
+Report bounded semantic closure for a pinned multifile or linked-unit native bundle
+
+Usage:
+
+```text
+Usage: mumei native-bundle accept-link [OPTIONS] --expected-build-id <EXPECTED_BUILD_ID> <BUNDLE> <SOURCE>
 ```
 
 ### Positional arguments
@@ -730,7 +818,8 @@ Usage: mumei native-bundle accept-link --expected-build-id <EXPECTED_BUILD_ID> <
 
 | Option | Default | Possible values | Description |
 |---|---|---|---|
-| `--expected-build-id <EXPECTED_BUILD_ID>` | — | — | SHA-256 of native-bundle.json obtained through a separately trusted channel |
+| `--expected-build-id <EXPECTED_BUILD_ID>` | — | — | SHA-256 of native-bundle.json (native-unit-link.json for linked units) obtained through a separately trusted channel |
+| `--provider-contract <PATH>` | — | — | Trusted JSON contract for host/runtime providers and optional region isolation |
 
 ## `mumei native-bundle recheck-evidence`
 
@@ -1006,6 +1095,7 @@ Usage: mumei native-bundle recheck-machine-tv [OPTIONS] --expected-build-id <EXP
 | `--expected-build-id <EXPECTED_BUILD_ID>` | — | — | SHA-256 of native-bundle.json obtained through a separately trusted channel |
 | `--json` | false | — | Emit a mumei.machine-code-tv/v1 descriptor when outcomes are available, not reusable Evidence or a certificate; an untested linked Z3 leaves source-machine TV unchecked and exits 3 |
 | `--independent-semantics <INDEPENDENT_SEMANTICS>` | disabled | disabled, advisory, required | Opt-in double-check of covered lifted instructions against independent reference semantics: advisory exits 3 on a mismatch, required also exits 3 on any unchecked instruction; disabled keeps the default verdicts |
+| `--hardware-observation <HARDWARE_OBSERVATION>` | — | — | Replay a mumei.hardware-observation/v1 file recorded for this object against the independent reference; reported values are not authenticated, a mismatch exits 3, and it needs --independent-semantics |
 
 ## `mumei native-bundle recheck-exit-status`
 
@@ -1322,7 +1412,7 @@ Usage: mumei verify [OPTIONS] <INPUT>
 | Option | Default | Possible values | Description |
 |---|---|---|---|
 | `--json` | false | — | Output verification report as JSON to stdout |
-| `--emit <FORMAT>` | — | — | Emit format: "sarif" writes report.sarif; "loss-vector" prints P9-E Loss Vector JSON; "escalation-bundle" writes .escalation-bundle.json; "proof-graph" writes proof_graph.json for the interactive visualizer |
+| `--emit <FORMAT>` | — | — | Emit format: "sarif" writes report.sarif; "loss-vector" prints P9-E Loss Vector JSON; "escalation-bundle" writes .escalation-bundle.json; "proof-graph" writes proof_graph.json; "repro" writes counterexample replay artifacts |
 | `--no-emit <NO_EMIT>` | — | — | Disable verify-only output targets: escalation-metrics |
 | `--output <OUTPUT>` | — | — | Output path for proof certificate or escalation bundle |
 | `--report-dir <REPORT_DIR>` | — | — | Directory to write report.json into (default: current directory) |
@@ -1527,6 +1617,7 @@ Usage: mumei inspect-contract [OPTIONS] <INPUT>
 | Option | Default | Possible values | Description |
 |---|---|---|---|
 | `--format <FORMAT>` | text | text, json | Output format: text or json (default: text) |
+| `--baseline <PATH>` | — | — | Compare with a prior inspect-contract JSON report |
 
 ## `mumei inspect-source-hir`
 
@@ -1549,6 +1640,32 @@ Usage: mumei inspect-source-hir [OPTIONS] <INPUT>
 | Option | Default | Possible values | Description |
 |---|---|---|---|
 | `--format <FORMAT>` | text | text, json | Output format: text or json (default: text) |
+
+## `mumei inspect-claim-graph`
+
+Inspect the read-only refinement claim graph without changing verification decisions
+
+Usage:
+
+```text
+Usage: mumei inspect-claim-graph [OPTIONS] <INPUT>
+```
+
+### Positional arguments
+
+| Name | Required | Description |
+|---|---|---|
+| `INPUT` | Yes | Input .mm file |
+
+### Options
+
+| Option | Default | Possible values | Description |
+|---|---|---|---|
+| `--format <FORMAT>` | text | text, json | Output format: text or json (default: text) |
+| `--chain-coverage <PATH>` | — | — | Reference a chain-coverage matrix pinned by its SHA-256 |
+| `--proof-cert <PATH>` | — | — | Reference a proof certificate pinned by its SHA-256 |
+| `--native-bundle-record <PATH>` | — | — | Reference a native bundle record pinned by its build ID |
+| `--runtime-observation <PATH>` | — | — | Reference a runtime-observation descriptor pinned by its SHA-256 |
 
 ## `mumei setup`
 
@@ -1764,6 +1881,8 @@ Usage: mumei claims [OPTIONS] <INPUT>
 | `--require-complete` | false | — | Require non-empty claims with complete dependency coverage |
 | `--require-grade <REQUIRE_GRADE>` | — | G0, G1, G2, G3, G4, G5 | Require every claim to meet this Seal Grade |
 | `--require-evidence-acceptance <REQUIREMENT_LIST>` | — | — | Require a promotable acceptance triple: <requirement-list> <evidence> <acceptance> — the gate fails closed unless the mumei.evidence-requirement-list-acceptance/v1 descriptor pins these declared inputs with verdict accepted |
+| `--require-evidence-consumer-trust-inputs <TRUST_INPUTS>` | — | — | Require consumer-owned trust inputs for the corresponding evidence triple; repeatable once per --require-evidence-acceptance triple |
+| `--reference-time <RFC3339>` | — | — | Consumer-declared RFC 3339 reference time required by --require-evidence-consumer-trust-inputs; never read from the system clock |
 
 ## `mumei controls`
 

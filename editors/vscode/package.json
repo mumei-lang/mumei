@@ -51,6 +51,10 @@
       {
         "command": "mumei.showSpecCodeMapping",
         "title": "Mumei: Show Spec-Code Mapping"
+      },
+      {
+        "command": "mumei.showFailureExplainer",
+        "title": "Mumei: Show Failure Explainer"
       }
     ],
     "configuration": {

@@ -26,6 +26,7 @@ fn structured_feedback_json_roundtrip_preserves_schema() {
         violated_constraints: Vec::new(),
         failed_clause: None,
         failed_clause_label: None,
+        failure_triage: None,
     };
 
     let encoded = feedback.to_json().expect("serialize structured feedback");
@@ -51,6 +52,7 @@ fn structured_feedback_json_roundtrip_preserves_schema() {
     let old_feedback: StructuredFeedback = serde_json::from_value(old_payload).unwrap();
     assert_eq!(old_feedback.outcome_class, OutcomeClass::Unknown);
     assert!(old_feedback.raw_reason.is_none());
+    assert!(old_feedback.failure_triage.is_none());
 
     let schema = StructuredFeedback::json_schema();
     assert_eq!(schema["title"], "MumeiStructuredFeedback");

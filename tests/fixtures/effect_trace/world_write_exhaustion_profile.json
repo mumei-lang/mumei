@@ -1,0 +1,37 @@
+{
+  "schema_version": "mumei.effect-trace-profile/v1",
+  "profile_id": "line-write-world-exhaustion",
+  "effect_domain": "single_file_line_write.v1",
+  "operation": "write_all_lines",
+  "event_vocabulary": {
+    "request": "file_line_write_request",
+    "response": "file_line_write_response",
+    "internal": "internal_state_transition"
+  },
+  "always_invariants": [
+    "no_request_after_partial_write"
+  ],
+  "terminal_postconditions": [],
+  "assumptions": {
+    "os": [
+      "paths are opaque labels; filesystem durability is not modeled"
+    ],
+    "runtime": [
+      "the producer distinguishes observed commit, partial commit and resource exhaustion"
+    ],
+    "loader": [
+      "the consumer separately establishes artifact identity"
+    ]
+  },
+  "consumer_recheck": {
+    "state": "available",
+    "procedure": "mumei evidence check-effect-trace <trace> --profile <profile> --json",
+    "reason": "the deterministic checker can recheck the declared trace rules"
+  },
+  "boundary": "finite runtime observation only: checked means this trace satisfies the declared narrow profile, not that all executions satisfy it deductively; profile-external behavior, OS/filesystem semantics, runtime capture completeness, loader behavior and producer authenticity remain outside the check unless separately evidenced",
+  "world": {
+    "scheduler": "uninterrupted",
+    "resources": "exhaustible",
+    "service_response": "success_only"
+  }
+}

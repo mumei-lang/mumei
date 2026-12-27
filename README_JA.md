@@ -1,159 +1,154 @@
-# Mumei (無銘) [![GitHub](https://img.shields.io/github/stars/mumei-lang/mumei?style=social)](https://github.com/mumei-lang/mumei)
+# Mumei（無銘）
 
-[English](README.md)
+Mumei はモデル化された意味論に基づき `.mm` 契約を Z3 で検証し、machine-readable evidence を出力します。
 
-**`.mm`を書く前に、既存コードと仕様を形式手法で検証します。**
+[Docs site](https://mumei-lang.github.io/mumei/) · [Paper](https://mumei-lang.github.io/mumei/paper/)
 
-Mumei は、既存の外部言語コード、自然言語要件、または Mumei `.mm` モジュールから開始できる形式検証ツールチェーンです。Z3、proof certificate、AI-agent ワークフローでバグ、仕様ドリフト、矛盾を見つけ、重要なロジックを検査済みの `.mm` コードへ段階的に移行します。
+## 何が嬉しいか
 
-[Technical Paper](paper/) — verification-native engineering architecture、自律検証ループ、case study。
+- テストした入力だけでなく、モデル化された契約意味論をすべての入力に適用します。
+- 検証失敗時は、具体的で検証済みの反例を返します。
+- machine-readable certificate と report を CI や他の tool で再検査できます。
 
-[Verified Local Agents: When AI Code Generation Meets Formal Proof](https://medium.com/@a_t_mosphere/verified-local-agents-when-ai-code-generation-meets-formal-proof-c317f16a7242) — Mumei Forge・Z3/Lean パイプライン・ケーススタディの概要記事（Medium）。
-
-> existing code / natural language spec → MCP or mumei-agent → Z3-backed diagnostics → optional `.mm` migration → LLVM / proof artifacts
-
-## エコシステム概要
+## エコシステム
 
 ```mermaid
-flowchart LR
-    Input["existing code / NL spec / .mm"] --> Agent["mumei-agent"]
-    Input -->|.mm source only| Core["mumei + Z3"]
-    Agent -->|candidates and audit inputs| Core
-    Core -->|counterexamples| Agent
-    Core -->|unknown obligations, opt-in escalation| Lean["mumei-lean + Lean 4"]
-    Lean -->|kernel-audited certificates| Core
-    Core --> Evidence["proof / evidence artifacts"]
-    Evidence --> Demo["mumei-demo evaluation"]
+%%{init: {"flowchart": {"wrappingWidth": 240}}}%%
+flowchart TB
+  dev["<b>Developer or AI coding agent</b><br/>[Person]"]
+  subgraph eco["Mumei ecosystem [Software System]"]
+    agent["<b>mumei-agent</b><br/>[Container: Python CLI, MCP]<br/>Proposes: audit, extract-spec, migrate, heal"]
+    core["<b>mumei</b><br/>[Container: Rust CLI, Z3]<br/>Decides .mm contracts"]
+    lean["<b>mumei-lean</b><br/>[Container: Python, Lean 4]<br/>Decides selected Z3 unknowns"]
+    demo["<b>mumei-demo</b><br/>[Container: scenarios, benchmarks]<br/>Measures; never strengthens evidence"]
+  end
+  llm["<b>LLM provider</b><br/>[External System, optional]"]
+  ci["<b>Consumer or CI</b><br/>[External System]<br/>verify-cert, claims"]
+  dev -- "existing code or spec" --> agent
+  dev -- ".mm contracts" --> core
+  agent -- "candidate .mm" --> core
+  agent -. "generation, repair" .-> llm
+  core -- "unknown obligations" --> lean
+  lean -- "lean_verified" --> core
+  core -- "counterexample → heal" --> agent
+  core -- "proof certificate" --> ci
+  demo -. "measures" .-> core
+  classDef person fill:#08427b,stroke:#073b6f,color:#fff
+  classDef container fill:#438dd5,stroke:#3c7fc0,color:#fff
+  classDef ext fill:#999999,stroke:#8a8a8a,color:#fff
+  class dev person
+  class agent,core,lean,demo container
+  class llm,ci ext
+  style eco fill:none,stroke:#444,stroke-dasharray:5 5
 ```
 
-LLM と agent は候補を提案し、Mumei Core・Z3・Lean・明示的な evidence acceptance rule が何を証明として受け入れるかを決定します。正本となる ownership / acceptance boundary は [Verification-Native Architecture](docs/VERIFICATION_NATIVE.md) を参照してください。
+全体像から内部構成まで: [C4 の context / container / component 図](https://github.com/mumei-lang/mumei/blob/develop/docs/ARCHITECTURE.md#c4-views)
 
-## no-`.mm` の最前面導線
+agent は提案し、Core + Z3、Lean、明示的な受け入れ規則が判断します。demo は evidence を強化せずに測定します。正規の境界は [Verification-Native boundary](https://github.com/mumei-lang/mumei/blob/develop/docs/VERIFICATION_NATIVE.md) を参照してください。
 
-CLI の `uv run mumei-agent audit --code-file ... --auto-migrate --auto-heal` または MCP の `scan_and_fix` を使い、`.mm` 作成を求める前に既存コードを監査します。契約、固定語彙、V1-A〜E、Lean 昇格、PR evidence は [`docs/CROSS_PROJECT_ROADMAP.md`](docs/CROSS_PROJECT_ROADMAP.md)、[`docs/ROADMAP.md`](docs/ROADMAP.md)、[`docs/ONBOARDING.md`](docs/ONBOARDING.md) を参照してください。
+| リポジトリ | 役割 | 権限 | こんな場合に |
+| --- | --- | --- | --- |
+| **[`mumei`](https://github.com/mumei-lang/mumei)** | 言語、Z3 verifier、compiler、proof certificate、evidence check | 判断: Core + Z3 と明示的な受け入れ規則 | `.mm` 契約を書く、または検証するとき |
+| [`mumei-agent`](https://github.com/mumei-lang/mumei-agent) | 監査、仕様抽出、生成、修復、verifier orchestration (CLI と MCP) | 提案: 候補と観測のみ | 既存コードまたは自然言語仕様から始めるとき |
+| [`mumei-lean`](https://github.com/mumei-lang/mumei-lean) | Z3 が `unknown` を返す obligation 向け Lean 4 backend | 選択された obligation を判断: Lean kernel、その後 Mumei acceptance | Z3 が `unknown` を返したとき、または dual check を行うとき |
+| [`mumei-demo`](https://github.com/mumei-lang/mumei-demo) | 再現可能なシナリオ、benchmark lane、negative control | 測定のみ: evidence を強化しない | 何が機能し、何が機能しないかの evidence が必要なとき |
 
-最新の標準ライブラリと mumei-lean の同期ポイントは
-[Standard Library Reference](docs/STDLIB.md#cross-project-sync-points) を参照してください。
+## 信頼境界
 
-## `.mm`を書かずに始める（mumei-agent）
+**保証すること:** 対応する `.mm` 契約をモデル化された意味論に基づいて検査し、結果と制約を report と certificate に記録します。
 
-mumei-agent は、重要な contract を `.mm` へ移行する前に既存コードや仕様を検証します。詳細は [`docs/ONBOARDING.md`](docs/ONBOARDING.md) と mumei-agent の [Verification Workflow Guide](https://github.com/mumei-lang/mumei-agent/blob/develop/docs/VERIFICATION_WORKFLOW_GUIDE.md) を参照してください。
+**保証しないこと:** 任意のプログラムの正しさ、runtime/FFI の完全なモデル化、artifact や外部証明だけに基づく意味的同値性です。[acceptance contract](https://github.com/mumei-lang/mumei/blob/develop/docs/VERIFICATION_NATIVE.md) を参照してください。
 
-### インストール
+## 試してみる
+
+この `withdraw` 契約では `amount <= balance` の事前条件がありません。
+
+```mumei
+atom withdraw(balance: i64, amount: i64) -> i64
+    requires: balance >= 0 && amount >= 0;
+    ensures: result >= 0;
+    effects: [];
+    body: balance - amount;
+```
 
 ```bash
-git clone https://github.com/mumei-lang/mumei-agent
-cd mumei-agent
-cp .env.example .env  # Set LLM_BASE_URL / LLM_API_KEY / LLM_MODEL
-uv sync
-# After this, run commands as uv run mumei-agent <subcommand>
+mumei verify withdraw.mm
 ```
-
-### 3つのユースケース
-
-**1. 既存コードのバグ候補を見つける**
-
-```bash
-uv run mumei-agent validate-code --input src/payment.py
-```
-
-**2. 仕様↔コードのドリフトを検出する**
-
-```bash
-uv run mumei-agent validate-spec-to-code --spec docs/spec.txt --code src/payment.py
-```
-
-**3. 仕様単体の矛盾を見つける**
-
-```bash
-uv run mumei-agent validate-spec --input docs/spec.txt --format nl
-```
-
-## 段階的な移行パス
-
-1. **Step 0:** `.mm` なしで既存資産を監査する: `uv run mumei-agent audit --code-file src/payment.py --auto-migrate --auto-heal`
-2. **Step 1:** 重要な contract を書いて検証する: `mumei verify specs/payment.mm`
-3. **Step 2:** 新しい logic を `.mm` で実装する: `mumei build src/main.mm -o dist/output`
-
-MCP の `scan_and_fix` も同じ audit → migrate-suggest → heal ルートを使います。cross-spec artifact vocabulary と移行ガイダンスは [`docs/CROSS_SPEC_GUIDE.md`](docs/CROSS_SPEC_GUIDE.md) を参照してください。
-
-## P9 NLAE Integration
-
-Mumei は 4 リポジトリ NLAE pipeline の Module B (AR) として contract を Z3 obligation に再構築し、self-correction と Lean fidelity check に渡す Loss Vector を出力します。
 
 ```text
-mumei-agent → generated .mm → mumei → Loss Vector JSON → self-correct → mumei-lean → mumei-demo
+counter_example: {"amount": Number(1), "balance": Number(0)}
+❌ Verification: 0 passed, 1 failed, 0 unverifiable, 0 skipped (cached), 0 Lean escalation candidate(s)
 ```
 
-phase status、artifact、structured feedback field、E2E workflow は [`docs/CROSS_PROJECT_ROADMAP.md`](docs/CROSS_PROJECT_ROADMAP.md) § P9 を参照してください。
+`requires` に `amount <= balance` を追加して再実行します。
 
-## 分散トレーシング (OpenTelemetry)
+```text
+✅ Verification passed: 1 item(s) verified, 0 Lean escalation candidate(s)
+```
 
-`cargo build --features otel` と `OTEL_ENABLED=true` により、`mumei verify` は OTLP span を出力し、`TRACEPARENT` を mumei-agent → Rust → Z3 間で伝播します。無効時は zero-cost で、collector がなくても graceful に動作します。詳細と CI coverage は [`docs/ROADMAP.md`](docs/ROADMAP.md) § P15 と [`.github/workflows/otel-tracing.yml`](.github/workflows/otel-tracing.yml) を参照してください。
+`ensures: false;` は証明を試みる前に `ensures_unsat` として拒否されます。
+
+**既存コードのクラッシュを mumei-agent で見つける**（テスト・仕様・LLM キー不要。`mumei` と [`uv`](https://docs.astral.sh/uv/) が必要）。この Go 関数は最後の要素を返しますが、`values` が空だと `index out of range` で落ちます。
+
+```go
+// last.go
+package lists
+
+func last(values []int) int {
+	return values[len(values)-1]
+}
+```
+
+```bash
+uv tool install git+https://github.com/mumei-lang/mumei-agent   # once
+mumei-agent audit --code-file last.go --format text
+```
+
+```text
+verification_status: refuted
+verification_violations: ['Go function `last` can index `values[len(values)-1]` without a bounds contract (Z3 counterexample: len_values=0)']
+```
+
+- `refuted`: `last` が落ちる入力があります。
+- `len_values=0`: その入力は空のスライス（`last([]int{})`）です。
+- テストは書いた入力しか確かめませんが、audit はすべての入力を調べます。
+- `if len(values) == 0 { return 0 }` を追加して再実行すると `verification_status: verified` になります。
+
+[全体の流れ](https://github.com/mumei-lang/mumei-agent/blob/develop/README.md)も参照してください。
 
 ## インストール
 
+Pages workflow は `scripts/install.sh` を `/install.sh` として公開します。
+
 ```bash
 curl -fsSL https://mumei-lang.github.io/mumei/install.sh | bash
-brew install mumei-lang/mumei/mumei
-curl -fsSL https://mumei-lang.github.io/mumei/install.sh | bash -s -- --version v0.7.7
+curl -fsSL https://mumei-lang.github.io/mumei/install.sh | bash -s -- --version v0.7.8
 ```
 
-過去のバージョンは [Releases](https://github.com/mumei-lang/mumei/releases) を参照してください。Rust toolchain は不要で、OS/arch は自動検出されます。
-
-<details>
-<summary>ソースからビルド</summary>
+ソースから build する場合は LLVM 17 と Z3 をインストールし、Rust binding が使う LLVM path を設定します。
 
 ```bash
-brew install llvm@17 z3                 # macOS
-sudo apt-get install -y libz3-dev llvm-17-dev libclang-17-dev  # Linux
-cargo build --release
+export LLVM_SYS_170_PREFIX=/usr/lib/llvm-17
+export LIBCLANG_PATH=/usr/lib/x86_64-linux-gnu
 cargo install --path .
-mumei setup && source ~/.mumei/env
 ```
 
-</details>
+## 機能
 
-## ツールリファレンス
-
-完全な CLI command table は [`docs/TOOLCHAIN.md`](docs/TOOLCHAIN.md)、MCP tools と setup は [`docs/MCP.md`](docs/MCP.md)、project structure は [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) を参照してください。
+| 分野 | 機能 |
+| --- | --- |
+| 言語 | `atom` 契約、refinement/generic type、law を検査する trait、temporal effect、ownership、borrowing、structured concurrency。 |
+| 検証 | `mumei verify` は対応する obligation を Z3 で検査し、検証済み反例を返します。`unknown` は未確定のまま Lean に渡せます。 |
+| Evidence と acceptance | `mumei verify --proof-cert`、`--toolchain-pin` / `--evidence-pin` / `--runtime-policy` 付き `mumei verify-cert`、Claim Book と任意の `mumei claims --require-dual-checker <LEAN_CERT> <SHA256>`、読み取り専用 `mumei inspect-contract` / `mumei inspect-source-hir` / `mumei inspect-claim-graph`。 |
+| Native artifact | `mumei build --emit llvm-ir` / `--emit c-header`、制限付き pure-i64 `mumei native-bundle`、一般的な意味同値性を示さない bounded `mumei native-bundle recheck-machine-tv`。 |
+| Tooling | `mumei lsp`、`mumei repl`、MCP server、`mumei add`、`mumei publish`、`mumei doc`。 |
 
 ## ドキュメント
 
-| ドキュメント | 内容 |
-|--------------|------|
-| [CLI Option Reference](docs/CLI_REFERENCE.md) | command、argument、option、default、accepted value の網羅的な自動生成リファレンス |
-| [Environment Variable Reference](docs/ENV_REFERENCE.md) | environment variable の category、default、description の自動生成リファレンス |
-| [Verification Workflow Guide](https://github.com/mumei-lang/mumei-agent/blob/develop/docs/VERIFICATION_WORKFLOW_GUIDE.md) | 自然言語仕様の検証、外部コード検証、仕様↔コード整合性、人間向け操作ガイド |
-| [MCP Integration](docs/MCP.md) | MCP tools、setup、multi-agent collaboration |
-| [Language Reference](docs/LANGUAGE.md) | 型、generics、trait、ownership、async |
-| [Features](docs/FEATURES.md) | 以前この README に要約していた feature matrix |
-| [Standard Library](docs/STDLIB.md) | Option、Result、List、BoundedArray、sort |
-| [Examples & Tests](docs/EXAMPLES.md) | 検証 suite、`.mm` code sample、negative test |
-| [Architecture](docs/ARCHITECTURE.md) | compiler internals と repository structure |
-| [Report Schema](docs/REPORT_SCHEMA.md) | `report.json`、semantic feedback、rich diagnostics JSON |
-| [Cross-Spec Verification](docs/CROSS_SPEC_GUIDE.md) | system-wide contract consistency、invariant、dependency cycle |
-| [Toolchain](docs/TOOLCHAIN.md) | CLI command、package management、CI/release |
-| [Onboarding Guide](docs/ONBOARDING.md) | 既存コードと自然言語から `.mm` へ進む段階的パス |
-| [LSP Integration](docs/LSP_INTEGRATION.md) | Editor CodeLens、intent drift、spec-code mapping、`mumei-agent` spec/code diagnostics |
-| [Roadmap](docs/ROADMAP.md) | 戦略ロードマップ |
-| [Capability Security](docs/CAPABILITY_SECURITY.md) | effect-based capability security evaluation |
-| [Changelog](docs/CHANGELOG.md) | release history |
-| [Diagnostics](docs/DIAGNOSTICS.md) | multi-span diagnostics、compound constraint decomposition |
-| [Meta-Architect](docs/META_ARCHITECT.md) | contract conflict analysis と interface refactoring tool |
-| [Plugin Guide](docs/PLUGIN_GUIDE.md) | Emitter plugin development |
-| [Proof Certificate](docs/PROOF_CERTIFICATE.md) | proof certificate schema と usage |
-| [Spec Guide](docs/SPEC_GUIDE.md) | Z3-decidable fragment のための spec-writing guideline |
-| [FFI](docs/FFI.md) | foreign function interface（Rust/C） |
-| [Concurrency](docs/CONCURRENCY.md) | Async/await と deadlock-free resource hierarchy |
-| [Editors](docs/EDITORS.md) | VS Code と LSP editor integration |
-| [Patterns](docs/PATTERNS.md) | design pattern と idiom |
-| [Trusted Atoms](docs/TRUSTED_ATOMS.md) | trusted/unverified atom usage |
-| [Structured Feedback Schema](docs/STRUCTURED_FEEDBACK_SCHEMA.md) | P9-E structured feedback JSON schema |
-| [Cross-Project Roadmap](docs/CROSS_PROJECT_ROADMAP.md) | mumei + mumei-agent ecosystem roadmap |
-| [Claude Code Quickstart](docs/CLAUDE_CODE_QUICKSTART.md) | Claude Code users 向け quickstart guide |
-
+- **開始・利用:** [Onboarding](https://github.com/mumei-lang/mumei/blob/develop/docs/ONBOARDING.md) · [Adoption guide](https://github.com/mumei-lang/mumei/blob/develop/docs/ADOPTION_GUIDE.md) · [CLI](https://github.com/mumei-lang/mumei/blob/develop/docs/CLI.md) · [Examples](https://github.com/mumei-lang/mumei/blob/develop/docs/EXAMPLES.md) · [MCP](https://github.com/mumei-lang/mumei/blob/develop/docs/MCP.md)
+- **参照・信頼:** [Language](https://github.com/mumei-lang/mumei/blob/develop/docs/LANGUAGE.md) · [Generated CLI reference](https://github.com/mumei-lang/mumei/blob/develop/docs/CLI_REFERENCE.md) · [Verification-Native boundary](https://github.com/mumei-lang/mumei/blob/develop/docs/VERIFICATION_NATIVE.md) · [Proof certificates](https://github.com/mumei-lang/mumei/blob/develop/docs/PROOF_CERTIFICATE.md)
+- **プロジェクト:** [Roadmap](https://github.com/mumei-lang/mumei/blob/develop/docs/CROSS_PROJECT_ROADMAP.md) · [Changelog](https://github.com/mumei-lang/mumei/blob/develop/docs/CHANGELOG.md) · [全ガイド](https://github.com/mumei-lang/mumei/blob/develop/docs/README.md)
 
 ## ライセンス
 
-[Apache-2.0 license](LICENSE)
+[Apache-2.0](https://github.com/mumei-lang/mumei/blob/develop/LICENSE)

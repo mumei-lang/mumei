@@ -18,6 +18,7 @@ use object::{
     RelocationTarget, SectionKind, SymbolKind,
 };
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet, HashMap},
     fs,
     io::Write,
@@ -29,7 +30,9 @@ use std::{
 mod abi_recheck;
 pub(super) mod chain_coverage;
 mod evidence;
+mod hardware_observation;
 mod link_closure;
+mod link_units;
 mod loan_acceptance;
 mod object_acceptance;
 
@@ -63,7 +66,7 @@ const MAX_COMPONENT_BYTES: u64 = 32 * 1024 * 1024;
 /// The per-source byte bound the bounded recheck profile declares:
 /// consumer commands re-read `--source` (and each pinned multifile
 /// member) under this cap, not the loose component cap.
-const SOURCE_BYTES: u64 = 65_536;
+pub(super) const SOURCE_BYTES: u64 = 65_536;
 /// Bounded like the record, not the single-atom evidence size: a module
 /// report carries `1 + 2·atoms` records.
 const MAX_EVIDENCE_BYTES: u64 = 1024 * 1024;
@@ -902,6 +905,7 @@ struct LoadedBundle {
     object_build: ObjectBuild,
     link_build: LinkBuild,
     files: BTreeMap<BundleFile, Vec<u8>>,
+    record_bytes: Vec<u8>,
     source_text: Option<String>,
     record_profile: Option<String>,
 }
@@ -1899,6 +1903,7 @@ pub(crate) fn run(command: NativeBundleCommand) {
             expected_build_id,
             json,
             independent_semantics,
+            hardware_observation,
         } => match recheck_object_pipeline(
             Path::new(&bundle),
             Path::new(&source),
@@ -1916,10 +1921,28 @@ pub(crate) fn run(command: NativeBundleCommand) {
                 &expected_build_id,
                 json,
                 independent_semantics_mode(&independent_semantics),
+                hardware_observation.as_deref().map(Path::new),
             ),
         },
-        NativeBundleCommand::AcceptLink { bundle, source, expected_build_id } =>
-            link_closure::run(Path::new(&bundle), Path::new(&source), &expected_build_id),
+        NativeBundleCommand::BuildUnit { source, output } => {
+            link_units::build_unit(Path::new(&source), Path::new(&output)).map(|id| {
+                println!("Built native link unit.\nBuild ID: {id}");
+            })
+        }
+        NativeBundleCommand::LinkUnits { unit, output } => link_units::link_units(
+            &unit.iter().map(PathBuf::from).collect::<Vec<_>>(),
+            Path::new(&output),
+        )
+        .map(|id| {
+            println!("Linked native units.\nBuild ID: {id}");
+        }),
+        NativeBundleCommand::AcceptLink { bundle, source, expected_build_id, provider_contract } =>
+            link_closure::run(
+                Path::new(&bundle),
+                Path::new(&source),
+                &expected_build_id,
+                provider_contract.as_deref().map(Path::new),
+            ),
         NativeBundleCommand::AcceptObject {
             bundle, source, expected_build_id, output, caller_memory_store_lift: true,
         } => loan_acceptance::accept(
@@ -2513,6 +2536,7 @@ pub(crate) fn run(command: NativeBundleCommand) {
                     expected_exit_status,
                     expected_stdout_sha256,
                     expected_stderr_sha256,
+                    evidence_bytes,
                     pin_envelope,
                     stage,
                     ..
@@ -2541,7 +2565,7 @@ pub(crate) fn run(command: NativeBundleCommand) {
                             Outcome::EquivalentWithinProfile,
                             json,
                             acceptance,
-                            None,
+                            evidence_bytes.as_deref(),
                             Some(pin_envelope),
                             &mut std::io::stdout().lock(),
                         )
@@ -2869,7 +2893,7 @@ fn write_native_acceptance(
         // Optional binding: sha256 of the accepted record's bytes lets a
         // holder prove WHICH record this descriptor evaluated, without the
         // descriptor echoing any claim or digest it could replay as identity.
-        // Artifact acceptance has no record input, so the key stays absent.
+        // Routes without a pinned record leave the optional binding absent.
         if let Some(bytes) = evidence_bytes {
             use sha2::{Digest, Sha256};
             value["evidence_fingerprint"] = serde_json::json!(hex::encode(Sha256::digest(bytes)));
@@ -3151,7 +3175,10 @@ fn build_single(
             ..Default::default()
         },
     )
-    .map_err(|_| BundleError("source verification failed"))?;
+    .map_err(|error| {
+        print_source_verification_failure(&atom.name, &error);
+        BundleError("source verification failed")
+    })?;
     env.mark_verified(&atom.name);
     let reuse_policy = proof_cert::ReusePolicy::no_reuse();
     let permit = proof_cert::AcceptancePermit::fresh_z3(
@@ -3319,6 +3346,17 @@ fn emit_module(
     Ok((components(stage)?, object_build, link_build, build_time))
 }
 
+fn print_source_verification_failure(atom_name: &str, error: &verification::MumeiError) {
+    let message = match error {
+        verification::MumeiError::VerificationError { msg, .. }
+        | verification::MumeiError::CodegenError { msg, .. }
+        | verification::MumeiError::TypeError { msg, .. } => msg.as_str(),
+        verification::MumeiError::ContractMutation { .. } => "contract mutation",
+    };
+    let summary = message.lines().next().unwrap_or("verification failed");
+    eprintln!("source verification failed for atom '{atom_name}': {summary}");
+}
+
 fn emit_module_artifacts(
     atoms: &[parser::Atom],
     types: &[parser::RefinedType],
@@ -3368,7 +3406,10 @@ fn emit_module_artifacts(
                 ..Default::default()
             },
         )
-        .map_err(|_| BundleError("source verification failed"))?;
+        .map_err(|error| {
+            print_source_verification_failure(&atom.name, &error);
+            BundleError("source verification failed")
+        })?;
         env.mark_verified(&atom.name);
         lowered.push(hir_atom);
     }
@@ -3643,8 +3684,7 @@ fn inspect_single_writable_loan(
         .iter()
         .find(|atom| atom.name == loan.callee)
         .ok_or(BundleError("missing loan callee"))?;
-    let Ok(parser::Stmt::Block(body, _)) = parser::parse_body_expr_checked(&callee.body_expr)
-    else {
+    let Ok(parser::Stmt::Block(body, _)) = parser::parse_atom_body_checked(callee) else {
         return Err(BundleError("missing loan body"));
     };
     let mut post = loan.initial_elements.clone();
@@ -4430,6 +4470,7 @@ fn recheck_snapshot_inputs_with_options(
                 object_build: record.object_build.clone(),
                 link_build: record.link_build.clone(),
                 files,
+                record_bytes: record_bytes.clone(),
                 source_text: None,
                 record_profile: Some(record.profile.clone()),
             };
@@ -4499,6 +4540,7 @@ fn recheck_snapshot_inputs_with_options(
                 object_build: record.object_build.clone(),
                 link_build: record.link_build.clone(),
                 files,
+                record_bytes: record_bytes.clone(),
                 source_text: Some(source.clone()),
                 record_profile: Some(record.profile.clone()),
             };
@@ -4557,6 +4599,7 @@ fn recheck_snapshot_inputs_with_options(
                 object_build: record.object_build.clone(),
                 link_build: record.link_build.clone(),
                 files,
+                record_bytes: record_bytes.clone(),
                 source_text: Some(source.clone()),
                 record_profile: None,
             };
@@ -4720,6 +4763,7 @@ struct ArtifactRecheckResult {
     expected_exit_status: Option<u32>,
     expected_stdout_sha256: Option<String>,
     expected_stderr_sha256: Option<String>,
+    evidence_bytes: Option<Vec<u8>>,
     stage: Option<tempfile::TempDir>,
     source_text: Option<String>,
 }
@@ -4747,6 +4791,8 @@ struct ObjectRecheckData {
     object_translation: Option<ObjectTranslationRecord>,
     resolved_call_sites: usize,
     source_text: Option<String>,
+    /// LLVM IR of the other link units; empty for a whole-module bundle.
+    imported_ir: Vec<Vec<u8>>,
 }
 
 enum ObjectRecheckPipeline {
@@ -5077,6 +5123,14 @@ fn object_link_corresponds(
     object_bytes: &[u8],
     executable_bytes: &[u8],
 ) -> Result<Option<(bool, usize, ObjectTranslationRecord)>, ()> {
+    object_link_corresponds_with_providers(object_bytes, executable_bytes, None)
+}
+
+fn object_link_corresponds_with_providers(
+    object_bytes: &[u8],
+    executable_bytes: &[u8],
+    provided_undefined: Option<&BTreeSet<String>>,
+) -> Result<Option<(bool, usize, ObjectTranslationRecord)>, ()> {
     let object_file = object::File::parse(object_bytes).map_err(|_| ())?;
     let executable_file = object::File::parse(executable_bytes).map_err(|_| ())?;
     if object_file.format() != BinaryFormat::Elf
@@ -5092,8 +5146,18 @@ fn object_link_corresponds(
     let mut executable_symbols =
         BTreeMap::<String, Vec<(u64, u64, Option<object::SectionIndex>)>>::new();
     for symbol in executable_file.symbols() {
-        if symbol.is_global() && symbol.is_definition() && symbol.kind() == SymbolKind::Text {
+        if symbol.is_definition() && symbol.kind() == SymbolKind::Text {
             if let Ok(name) = symbol.name() {
+                // A static toolchain can localize its wide-arithmetic helper.
+                // In the provided-effects profile, admit only a named,
+                // modeled helper actually required by the object; its call
+                // relocation must still resolve to the unique linked target.
+                if !(symbol.is_global()
+                    || (machine_tv::is_ti3_libcall(name)
+                        && provided_undefined.is_some_and(|provided| provided.contains(name))))
+                {
+                    continue;
+                }
                 executable_symbols
                     .entry(name.to_owned())
                     .or_default()
@@ -5674,12 +5738,13 @@ fn recheck_object_pipeline(
     allow_uncheckable_object_link: bool,
 ) -> Result<ObjectRecheckPipeline, BundleError> {
     let recheck = recheck_artifact(bundle, source, expected_id)?;
-    recheck_object_artifacts(recheck, allow_uncheckable_object_link)
+    recheck_object_artifacts(recheck, allow_uncheckable_object_link, None)
 }
 
 fn recheck_object_artifacts(
     recheck: ArtifactRecheckResult,
     allow_uncheckable_object_link: bool,
+    provided_undefined: Option<&BTreeSet<String>>,
 ) -> Result<ObjectRecheckPipeline, BundleError> {
     let ArtifactRecheckResult {
         result,
@@ -5751,7 +5816,8 @@ fn recheck_object_artifacts(
         }
     };
     let (object_link_correspondence, link_corresponds, resolved_call_sites, object_translation) =
-        match object_link_corresponds(&object_bytes, &executable) {
+        match object_link_corresponds_with_providers(&object_bytes, &executable, provided_undefined)
+        {
             Ok(Some((corresponds, resolved, record))) => {
                 (true, corresponds, resolved, Some(record))
             }
@@ -5782,6 +5848,7 @@ fn recheck_object_artifacts(
             object_translation,
             resolved_call_sites,
             source_text,
+            imported_ir: Vec::new(),
         },
     )))
 }
@@ -6881,9 +6948,48 @@ fn production_admission_json(
     })
 }
 
+/// One judgment per instruction family of the function, as the narrow profile
+/// against every family the function uses.
+fn profile_conformance_json(report: &machine_tv::IndependentSemanticsReport) -> serde_json::Value {
+    let wide = machine_tv::observed_profile_families(report);
+    let families = wide
+        .iter()
+        .map(|family| {
+            let judgment = machine_tv::judge_observed_profile_extension(
+                report,
+                &BTreeSet::from([*family]),
+                &wide,
+            );
+            let conformance = &judgment.conformance;
+            (
+                family.as_str().to_owned(),
+                serde_json::json!({
+                    "instruction_count": judgment.narrow_instructions,
+                    "nondet_width": profile_nondet_width_json(conformance.narrow.nondet_width),
+                    "premise_evidence": conformance.narrow.premise_evidence.as_str(),
+                    "claim": conformance.claim.as_str(),
+                    "missing_side_conditions": conformance.missing_side_conditions,
+                    "program_in_narrow_scope": judgment.program_in_narrow_scope,
+                }),
+            )
+        })
+        .collect::<serde_json::Map<_, _>>();
+    serde_json::Value::Object(families)
+}
+
+fn profile_nondet_width_json(width: machine_tv::ProfileNondetWidth) -> serde_json::Value {
+    match width {
+        machine_tv::ProfileNondetWidth::Deterministic => serde_json::json!("deterministic"),
+        machine_tv::ProfileNondetWidth::Bounded(bound) => serde_json::json!({ "bounded": bound }),
+        machine_tv::ProfileNondetWidth::Unbounded => serde_json::json!("unbounded"),
+    }
+}
+
 fn independent_semantics_json(
     mode: machine_tv::IndependentSemanticsMode,
     reports: &BTreeMap<String, machine_tv::IndependentSemanticsReport>,
+    object_sha256: &str,
+    replays: &BTreeMap<String, machine_tv::HardwareReplay>,
 ) -> serde_json::Value {
     let (checked, unchecked, mismatches) = independent_semantics_totals(reports);
     let unchecked_reasons = reports
@@ -6897,8 +7003,12 @@ fn independent_semantics_json(
             for instruction in &report.checked {
                 *checked_forms.entry(instruction.family.as_str()).or_default() += 1;
             }
-            let exact = report.exact_step_observation();
-            let value = serde_json::json!({
+            let mut exact = report.exact_step_observation();
+            let replay = replays.get(function_name);
+            if let Some(replay) = replay {
+                replay.apply(&mut exact);
+            }
+            let mut value = serde_json::json!({
                 "status": report.status(),
                 "checked_instruction_count": report.checked.len(),
                 "unchecked_instruction_count": report.unchecked.len(),
@@ -6915,7 +7025,17 @@ fn independent_semantics_json(
                     "exact_steps": exact.exact_steps,
                     "unsupported_steps": exact.unsupported_steps,
                     "is_exact": exact.is_exact,
+                    "object_sha256": object_sha256,
+                    "observable_steps": report
+                        .hardware_observable_steps()
+                        .into_iter()
+                        .map(|(offset, instruction)| serde_json::json!({
+                            "offset": offset,
+                            "instruction": instruction,
+                        }))
+                        .collect::<Vec<_>>(),
                 },
+                "profile_conformance": profile_conformance_json(report),
                 "unchecked_forms": report.unchecked.iter().map(|unchecked| serde_json::json!({
                     "offset": unchecked.offset,
                     "instruction": independent_semantics_instruction(&unchecked.mnemonic, &unchecked.operands),
@@ -6928,6 +7048,10 @@ fn independent_semantics_json(
                     "observables": mismatch.observables,
                 })).collect::<Vec<_>>(),
             });
+            if let Some(replay) = replay {
+                value["exact_step_observation"]["hardware_replay"] =
+                    hardware_observation::replay_json(replay);
+            }
             (function_name.clone(), value)
         })
         .collect::<serde_json::Map<_, _>>();
@@ -6947,7 +7071,15 @@ fn write_machine_tv(
     expected_build_id: &str,
     json: bool,
     independent_semantics_mode: machine_tv::IndependentSemanticsMode,
+    hardware_observation: Option<&Path>,
 ) -> Result<(), BundleError> {
+    if hardware_observation.is_some()
+        && independent_semantics_mode == machine_tv::IndependentSemanticsMode::Disabled
+    {
+        return Err(BundleError(
+            "--hardware-observation requires --independent-semantics advisory or required",
+        ));
+    }
     let evaluation = match evaluate_machine_tv(&data, independent_semantics_mode) {
         Ok(evaluation) => evaluation,
         Err(message) => {
@@ -7018,6 +7150,31 @@ fn write_machine_tv(
             drop(data);
             std::process::exit(3);
         }
+    }
+    let object_sha256 = hardware_observation::object_sha256(&data.object_bytes);
+    let replays = match hardware_observation {
+        Some(path) if !unknown => hardware_observation::replay_file(
+            path,
+            &object_sha256,
+            &evaluation.independent_semantics,
+        )?,
+        _ => BTreeMap::new(),
+    };
+    if replays.values().any(|replay| !replay.mismatches.is_empty()) {
+        for (function_name, replay) in &replays {
+            for mismatch in &replay.mismatches {
+                eprintln!(
+                    "Hardware observation mismatch in {function_name} at offset {}: {}.",
+                    mismatch.offset,
+                    mismatch.observables.join(", ")
+                );
+            }
+        }
+        eprintln!(
+            "Machine-code TV inconclusive; a supplied hardware observation disagrees with the independent reference."
+        );
+        drop(data);
+        std::process::exit(3);
     }
     let result = if json {
         let mut checks_performed = vec![
@@ -7092,6 +7249,8 @@ fn write_machine_tv(
             descriptor["independent_semantics"] = independent_semantics_json(
                 independent_semantics_mode,
                 &evaluation.independent_semantics,
+                &object_sha256,
+                &replays,
             );
         }
         serde_json::to_vec_pretty(&descriptor)
@@ -7136,6 +7295,9 @@ fn write_machine_tv(
                 "Independent-semantics double-check ({}): {independent_semantics_status}; {checked} instructions checked, {unchecked} unchecked, {mismatches} mismatches.",
                 independent_semantics_mode.as_str(),
             );
+        }
+        if hardware_observation.is_some() {
+            println!("{}", hardware_observation::replay_line(&replays));
         }
         Ok(())
     };
@@ -8201,7 +8363,9 @@ fn llvm_ir_object_equivalence_results(
             "unsupported_signature"
         } else {
             if parsed.is_none() {
-                parsed = unsafe { tv::parse_ir_module_for_comparison(&data.llvm_bytes) }.ok();
+                parsed = linked_llvm_ir(&data.llvm_bytes, &data.imported_ir).and_then(|ir| {
+                    unsafe { tv::parse_ir_module_for_comparison(ir.as_bytes()) }.ok()
+                });
             }
             let encoded = parsed.as_ref().and_then(|module| unsafe {
                 module
@@ -8240,6 +8404,36 @@ fn llvm_ir_object_equivalence_results(
     Some(outcomes)
 }
 
+/// The IR whose call graph the per-atom comparisons follow. The encoders admit
+/// a call only to a defined function, so a link unit's imports are replaced by
+/// the definitions it is linked against; other bundles use their own IR.
+fn linked_llvm_ir<'a>(llvm_ir: &'a [u8], imported_ir: &[Vec<u8>]) -> Option<Cow<'a, str>> {
+    let own = std::str::from_utf8(llvm_ir).ok()?;
+    if imported_ir.is_empty() {
+        return Some(Cow::Borrowed(own));
+    }
+    let (header, mut members) = llvm_module_members(own);
+    for ir in imported_ir {
+        for (name, member) in llvm_module_members(std::str::from_utf8(ir).ok()?).1 {
+            members.entry(name).or_insert(member);
+        }
+    }
+    let mut linked: String = header
+        .lines()
+        .filter(|line| {
+            !line.starts_with("declare ")
+                || !line
+                    .split('@')
+                    .nth(1)
+                    .and_then(|rest| rest.split('(').next())
+                    .is_some_and(|name| members.contains_key(name))
+        })
+        .map(|line| format!("{line}\n"))
+        .collect();
+    linked.extend(members.into_values().map(|(text, _)| text));
+    Some(Cow::Owned(linked))
+}
+
 /// Per-atom `hir → llvm_ir` model-correspondence outcomes for the
 /// recheck descriptor (`docs/DESIGN_HIR_LLVM_CORRESPONDENCE.md`):
 /// each parsed atom is lowered against the same module env the emit
@@ -8262,7 +8456,8 @@ fn hir_llvm_atom_outcomes_with(
     z3_tested: bool,
 ) -> Option<BTreeMap<String, &'static str>> {
     let source = data.source_text.as_deref()?;
-    let llvm_ir = std::str::from_utf8(&data.llvm_bytes).ok()?;
+    let linked = linked_llvm_ir(&data.llvm_bytes, &data.imported_ir)?;
+    let llvm_ir = linked.as_ref();
     let mut env = verification::ModuleEnv::default();
     let mut atoms = Vec::new();
     let mut struct_defs = Vec::new();
@@ -8329,6 +8524,10 @@ fn hir_llvm_atom_outcomes_with(
         } else {
             (atom.name.clone(), atom.clone())
         };
+        // A link unit's imports are compared by their own unit.
+        if !data.imported_ir.is_empty() && !data.ir_surface.defined.contains(&member_name) {
+            continue;
+        }
         // `check_module` gates every member it sees; the per-atom
         // comparison only owes the atom's own call graph. Slice the
         // emitted module down to that closure so an unrelated member
@@ -9489,6 +9688,7 @@ impl ArtifactRecheckResult {
             expected_exit_status: None,
             expected_stdout_sha256: None,
             expected_stderr_sha256: None,
+            evidence_bytes: None,
             stage: None,
             source_text: None,
         }
@@ -9505,6 +9705,7 @@ impl ArtifactRecheckResult {
             expected_exit_status: None,
             expected_stdout_sha256: None,
             expected_stderr_sha256: None,
+            evidence_bytes: None,
             stage: None,
             source_text: None,
         }
@@ -9545,6 +9746,7 @@ fn recheck_artifact_loaded(
         object_build,
         link_build,
         files,
+        record_bytes,
         source_text,
         record_profile,
     } = loaded;
@@ -9642,6 +9844,7 @@ fn recheck_artifact_loaded(
         expected_stderr_sha256: pins_comparable
             .then(|| link_build.expected_stderr_sha256.clone())
             .flatten(),
+        evidence_bytes: Some(record_bytes),
         canonical_argv_hash: link_build.canonical_arguments_sha256,
         stage: Some(stage),
         source_text,
@@ -10266,6 +10469,7 @@ entry:
             object_translation: None,
             resolved_call_sites: 0,
             source_text: Some(source.to_owned()),
+            imported_ir: Vec::new(),
         };
 
         // IR edges agree with the machine code.
@@ -10353,6 +10557,7 @@ entry:
             object_translation: None,
             resolved_call_sites: 0,
             source_text: Some(source.to_owned()),
+            imported_ir: Vec::new(),
         };
         let default = evaluate_machine_tv_default(&data).unwrap();
         assert!(default.independent_semantics.is_empty());
@@ -10403,6 +10608,8 @@ entry:
         let descriptor = independent_semantics_json(
             machine_tv::IndependentSemanticsMode::Advisory,
             &advisory.independent_semantics,
+            "",
+            &BTreeMap::new(),
         );
         assert_eq!(descriptor["mode"], "opt_in_advisory");
         assert_eq!(descriptor["mismatch_count"], 0);
@@ -10411,11 +10618,11 @@ entry:
         let exact = &descriptor["functions"]["add"]["exact_step_observation"];
         assert_eq!(
             exact["profile"]["target_profile"],
-            "x86_64_finite_simple_v1"
+            "x86_64_finite_simple_v2"
         );
         assert_eq!(
             exact["profile"]["observation_granularity"],
-            "symbolic_registers_modeled_flags_and_step_location"
+            "symbolic_registers_modeled_flags_frame_slots_and_step_location"
         );
         assert_eq!(
             exact["replay"],
@@ -10428,6 +10635,21 @@ entry:
         assert_eq!(exact["hardware_observation"], "not_observed");
         assert_eq!(exact["is_exact"], false);
         assert!(exact["unsupported_steps"].as_u64().unwrap() > 0);
+        let profiles = &descriptor["functions"]["add"]["profile_conformance"];
+        assert_eq!(profiles["finite_alu"]["nondet_width"], "deterministic");
+        assert_eq!(profiles["finite_alu"]["premise_evidence"], "checked");
+        assert_eq!(
+            profiles["finite_alu"]["claim"],
+            "subset_sufficient_equivalence_on_narrow"
+        );
+        assert_eq!(profiles["call_boundary"]["claim"], "inclusion_only");
+        assert_eq!(
+            profiles["call_boundary"]["missing_side_conditions"],
+            serde_json::json!(["narrow_closed"])
+        );
+        let division = &descriptor["functions"]["quot"]["profile_conformance"]["finite_alu"];
+        assert_eq!(division["claim"], "inclusion_only", "{division}");
+        assert_eq!(division["premise_evidence"], "checked");
 
         // Required: signed and unsigned division, `add` and `diff` all stay
         // proved once the unsigned wide division boundary is covered.
@@ -10536,6 +10758,7 @@ entry:
             object_translation: None,
             resolved_call_sites: 0,
             source_text: Some(source.to_owned()),
+            imported_ir: Vec::new(),
         };
         let outcomes = hir_llvm_atom_outcomes_with(&data, true).unwrap();
         assert_eq!(outcomes.get("main"), Some(&"checked"));

@@ -1,0 +1,306 @@
+{
+  "schema": "mumei.assurance-rendering/v1",
+  "source_schema": "mumei.assurance-matrix/v1",
+  "audience": "adopter",
+  "subject_module": "examples/add.mm",
+  "source": {
+    "assurance_matrix_artifact": {
+      "id": "assurance-matrix",
+      "path": "claimbook.json",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "outcome_projection_schema": "mumei.evidence-outcome-projection/v1.3",
+    "field_effectiveness_schema": "mumei-agent.field-effectiveness/v1",
+    "producer_tool": {
+      "name": "mumei",
+      "version": "0.7.7"
+    },
+    "checker": {
+      "name": "z3",
+      "version": "4.14.1"
+    },
+    "verifier_policy": {
+      "name": "mumei.verifier-policy",
+      "version": "79"
+    },
+    "consumer_policy": {
+      "name": "example-consumer-policy",
+      "version": "v1"
+    },
+    "mapping_revision": "mumei.assurance-rendering-map/v1"
+  },
+  "trusted_base": {
+    "solver_version": "z3-4.14.1",
+    "mumei_version": "0.7.7",
+    "translator_versions": [],
+    "bridge_lemma_hashes": [],
+    "kernel_axioms": [],
+    "trusted_atoms": [],
+    "assumed_clauses": []
+  },
+  "by_state": {
+    "deductively_established": 1,
+    "bounded": 0,
+    "heuristic": 0,
+    "observational": 0,
+    "assumed": 0,
+    "identity_only": 0,
+    "inconsistent": 0,
+    "unknown": 1,
+    "unsupported": 1,
+    "stale": 0,
+    "unchecked": 1
+  },
+  "items": [
+    {
+      "subject": "add",
+      "claim": "source_to_solver_or_kernel_obligation",
+      "state": "deductively_established",
+      "detail": "current recorded solver discharge for the source contract only; not independent revalidation",
+      "scope": {
+        "established": [
+          "recorded source contract within the int/exact_rational profile"
+        ],
+        "non_established": [
+          "generated IR, object, native runtime, and host-language correspondence are not established by this row"
+        ],
+        "profile_summary": "integer_encoding=int; f64_model=exact_rational",
+        "bounds": []
+      },
+      "freshness": {
+        "state": "current",
+        "certificate_integrity": "match"
+      },
+      "assumptions": {
+        "assumed_clauses": [],
+        "limiting_premises": [],
+        "trusted_declaration": false
+      },
+      "provenance": [
+        {
+          "source": "assurance_matrix_row",
+          "id": "add/source_to_solver_or_kernel_obligation",
+          "path": "claimbook.json",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "presentation": {
+        "summary": "Recorded solver discharge establishes the source contract only within the recorded semantic profile.",
+        "next_actions": [
+          {
+            "kind": "none",
+            "reason": "No repair action is implied by this row."
+          }
+        ]
+      },
+      "semantic_profile": {
+        "schema": "mumei.evidence-generation/v1",
+        "semantic_model": {
+          "integer_encoding": "int",
+          "f64_model": "exact_rational"
+        },
+        "additional_checks": {
+          "fixed_width_overflow_check": false
+        },
+        "assurance_checks": {
+          "vacuity_check": false
+        },
+        "execution_envelope": {
+          "status": "deferred",
+          "detail": "operational envelope only"
+        }
+      },
+      "artifacts": [
+        {
+          "id": "proof-certificate",
+          "path": "add.proof.json",
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      ]
+    },
+    {
+      "subject": "module",
+      "claim": "machine_lift",
+      "state": "unknown",
+      "detail": "recorded machine translation validation returned unknown; not a counterexample or proof",
+      "scope": {
+        "established": [],
+        "non_established": [
+          "machine-code correspondence remains undecided within the recorded bounded profile"
+        ],
+        "bounds": [
+          "bounded_profile=sysv-scalar-demo",
+          "input_domain=i64 scalar fixture inputs"
+        ]
+      },
+      "freshness": {
+        "state": "current",
+        "certificate_integrity": "match"
+      },
+      "assumptions": {
+        "assumed_clauses": [],
+        "limiting_premises": [],
+        "trusted_declaration": false
+      },
+      "provenance": [
+        {
+          "source": "assurance_matrix_row",
+          "id": "module/machine_lift",
+          "path": "claimbook.json",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "source": "transformation_cell",
+          "id": "module/machine_lift",
+          "path": "claimbook.json",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "presentation": {
+        "summary": "Machine translation validation is undecided; unknown is preserved.",
+        "next_actions": [
+          {
+            "kind": "increase_solver_budget",
+            "reason": "The recorded machine check ended unknown."
+          }
+        ]
+      },
+      "correspondence": {
+        "status": "unchecked",
+        "relation_kind": "equivalence",
+        "from": "llvm",
+        "to": "machine",
+        "bounded_profile": "sysv-scalar-demo",
+        "input_domain": "i64 scalar fixture inputs",
+        "excluded_behavior": [
+          "memory-class aggregates"
+        ]
+      }
+    },
+    {
+      "subject": "module",
+      "claim": "solver_or_source_to_generated_ir",
+      "state": "unsupported",
+      "detail": "generated IR correspondence is outside the supported profile",
+      "scope": {
+        "established": [],
+        "non_established": [
+          "source-to-generated-IR correspondence is unsupported for this module"
+        ],
+        "bounds": []
+      },
+      "freshness": {
+        "state": "current",
+        "certificate_integrity": "match"
+      },
+      "assumptions": {
+        "assumed_clauses": [],
+        "limiting_premises": [],
+        "trusted_declaration": false
+      },
+      "provenance": [
+        {
+          "source": "assurance_matrix_row",
+          "id": "module/solver_or_source_to_generated_ir",
+          "path": "claimbook.json",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "presentation": {
+        "summary": "Source-to-IR correspondence is outside the supported profile.",
+        "next_actions": [
+          {
+            "kind": "reduce_unsupported_fragment",
+            "reason": "The row is unsupported, not absent evidence of correctness."
+          }
+        ]
+      }
+    },
+    {
+      "subject": "module",
+      "claim": "native_executable_to_runtime_observation",
+      "state": "unchecked",
+      "detail": "native executable to runtime observation correspondence is not yet established",
+      "scope": {
+        "established": [],
+        "non_established": [
+          "native executable behavior at runtime is unchecked"
+        ],
+        "bounds": []
+      },
+      "freshness": {
+        "state": "unchecked",
+        "certificate_integrity": "absent"
+      },
+      "assumptions": {
+        "assumed_clauses": [],
+        "limiting_premises": [],
+        "trusted_declaration": false
+      },
+      "provenance": [
+        {
+          "source": "assurance_matrix_row",
+          "id": "module/native_executable_to_runtime_observation",
+          "path": "claimbook.json",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "presentation": {
+        "summary": "Runtime correspondence for the native executable is unchecked.",
+        "next_actions": [
+          {
+            "kind": "supply_missing_evidence",
+            "reason": "No runtime observation evidence is linked for this stage."
+          }
+        ]
+      }
+    }
+  ],
+  "artifacts": [
+    {
+      "id": "input",
+      "path": "examples/add.mm",
+      "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    {
+      "id": "claimbook",
+      "path": "claimbook.json",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  ],
+  "boundary_notice": "Presentation projection only; canonical Assurance Matrix evidence remains authoritative. Not a proof grade, verdict, approval, production acceptance, host equivalence, semantic equivalence, or independent recheck.",
+  "adoption": {
+    "target_use_cases": [
+      "small scalar contracts in a controlled CI lane"
+    ],
+    "non_goals": [
+      "whole-program correctness",
+      "host-language semantic equivalence",
+      "production approval"
+    ],
+    "integration_cost": {
+      "level": "medium",
+      "detail": "requires proof-certificate generation and CI artifact retention"
+    },
+    "operational_burden": {
+      "level": "medium",
+      "detail": "requires refresh after source, dependency, translator, or policy changes"
+    },
+    "measured_effectiveness": [
+      {
+        "measurement": "field effectiveness pilot",
+        "classification": "discriminating",
+        "scope": "frozen scalar .mm projection pair only; host-language correspondence unchecked",
+        "detail": "measurement is not a proof grade",
+        "provenance": [
+          {
+            "source": "field_effectiveness_case",
+            "id": "go-binomial",
+            "path": "field-evidence/report.json",
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -20,6 +20,269 @@ Canonical harness vocabulary:
 
 The completed P11/P14 integration established docs-sync and harness-contract regression prevention as ongoing gates for the Verification-Native program below: keep the vocabulary above stable, keep local docs subordinate to this roadmap, and run the bridge/MCP/audit/spec regression gates whenever those contracts move. Manual review is now backed by the deterministic `scripts/check_contract_vocabulary.py` docs-sync gate — which checks docs, CLI help (`src/cli.rs`), and MCP tool docstrings (`mcp_server.py`) for forbidden aliases and `contradiction_type` drift. MCP docstring extraction uses `ast`-based parsing with a count assertion (decorator count vs extracted docstring count) to prevent silent false-negatives from decorator-argument or signature variations. Repository-local contract tests in `mumei-agent`, `mumei-lean`, and `mumei-demo` complement the central gate; `mumei-demo` extends its `scripts/check_scenario_contracts.py` to cover docs/README files for forbidden aliases in key-like contexts (backtick, code fence, JSON key style). `mumei-lean` extends its `tests/test_contract_vocabulary.py` beyond docs text to cover Python bridge code surfaces: `scripts/export_cert.py` constants (`TRANSLATOR_VERSION`, `BRIDGE_LEMMA_HASH`) are asserted against `docs/LEAN_HARNESS_CONTRACT.md` pinned values for bidirectional drift detection, and docstrings/argparse help/user-visible strings in `export_cert.py`, `bridge.py`, `ingest_cert.py`, `bridge_harness.py` are checked for Lean vocabulary alias drift in key-like contexts. All four repositories now symmetrically cover docs + code-surface contract vocabulary regression.
 
+## Strategic position and adoption priorities (2026-12-26)
+
+Mumei does not strategically compete as a general-purpose language on syntax,
+runtime breadth, package volume, hot update, or application-platform features.
+Its position is to be the **verification-native assurance substrate for agent-written
+software**: AI agents and adapters propose implementations, specifications,
+repairs and observations; Mumei's canonical contract layer, trusted checkers and
+explicit acceptance rules decide what becomes independently recheckable verified
+evidence. The scarce asset is not generated code but trustworthy specification,
+evidence and reviewable trust boundaries.
+
+This position keeps both established pillars central: mathematical verification /
+independently recheckable evidence, and the Specification Discovery → Validation →
+Refinement loop. Neither pillar may displace the other. Evidence packaging without
+useful specification discovery becomes precise bookkeeping for weak verification;
+specification discovery without checker-controlled evidence becomes generated prose.
+
+### Competitive interpretation without imitation
+
+The current language landscape separates into several mechanisms: practical
+developer experience and batteries-included platforms, state-machine and live-system
+model checking, repository-level architectural intent governance, and foundational
+end-to-end program verification. Mumei should not imitate any single category or
+rewrite itself into a monolithic verified compiler, live runtime, application
+platform or generic architecture-governance tool. Its differentiated ground is the
+combination of:
+
+1. `.mm` as the canonical implementation-contract and proof-obligation source of truth;
+2. Proof Certificates, Claim Book, Trust Inventory, freshness, dependency identity,
+   semantic-correspondence status and consumer-side rechecking;
+3. agent-proposed / checker-approved workflows for extraction, audit, migration,
+   healing and verification planning;
+4. honest separation of `proven`, `unknown`, bounded, finite, assumed, unchecked,
+   unsupported and inconclusive evidence; and
+5. an independent-kernel path for selected high-value obligations.
+
+The correct lesson from stronger foundational-verification efforts is semantic
+discipline, not wholesale imitation. Mumei should add foundational semantic depth
+incrementally while preserving the evidence chain, incremental adoption path and
+agent workflows.
+
+### Central product risk: practical field effectiveness
+
+The largest strategic risk is not a missing feature category. It is that Mumei can
+record evidence precisely while still failing to discover useful contracts from real
+code. Current practical-program measurements are small and are not statistical
+claims, but they already expose the right failure modes: generated contracts may
+describe buggy behavior, miss the target signature, be vacuous or weak, be
+overstrict, or fail to discriminate planted buggy implementations from fixed ones.
+Real-bug detection therefore remains an open effectiveness problem rather than a
+marketing claim.
+
+Before broadening external verifier adoption, language surface, runtime scope or
+platform claims, Mumei must improve the field loop:
+
+`discover -> extract -> validate -> refine -> verify -> heal -> measure`
+
+Success is not merely that generated atoms verify. A useful generated contract must
+preserve the intended signature and interface, be non-vacuous, avoid overstrictness
+where possible, reject known-bad behavior, accept known-good behavior, and expose
+the remaining human-review delta. `unknown` and inconclusive outcomes must remain
+explicit rather than being counted as failures or successes.
+
+### Beachhead selection
+
+The initial adoption beachhead should be security-sensitive deterministic logic in
+existing codebases, not greenfield general-purpose applications. Priority profiles
+are financial or accounting arithmetic, authorization and access decisions,
+state-transition guards, bounds/overflow/indexing checks, small validators, and
+pure or mostly pure protocol decision logic. These domains have high defect cost,
+compact obligations, measurable mutation behavior and a realistic path through the
+current scalar/memory/profile boundaries.
+
+Go and Rust pure or mostly pure functions are the preferred first implementation
+corpus because their type and call-structure information can support progressive
+semantic resolution. Python may remain useful for specification-discovery demos,
+but dynamic behavior must not be overclaimed. Smart-contract logic is valuable but
+requires a dedicated semantic profile before it can be treated as a primary
+beachhead. UI-heavy applications, broad actor runtimes, FFI/OS-heavy paths,
+distributed-system-wide liveness, hot update, and whole-compiler correctness are
+not initial beachheads.
+
+The [initial deterministic-logic adoption profile](BEACHHEAD_PROFILE.md) gives
+the five audit languages' measurement tiers, admission boundaries and Lane D
+evidence. Go and Rust are the primary baseline, not an exclusive language list.
+
+### Strategic work pillars
+
+| Pillar | Strategic role | Near-term requirement |
+| --- | --- | --- |
+| Evidence Chain | The durable moat: independently recheckable provenance, identity, freshness, acceptance and trust accounting | Every evidence object exposes semantics version, subject/obligation/artifact identity, checker/toolchain identity, checked/assumed/unchecked/unsupported correspondence, bounds, freshness and producer provenance where applicable |
+| Specification Discovery | The adoption wedge: existing code and natural-language intent become reviewable contracts | Extraction/generation must optimize signature fidelity, non-vacuity, behavioral discrimination and small human-review deltas, not only verification-pass count |
+| Independent Rechecking | The credibility layer: consumers can revalidate evidence without trusting a producer narrative | Consumer-side certificate/evidence checks, artifact binding, pinned policies and independent-kernel anchors come before broader backend adoption |
+| Semantic Depth | The mathematical-depth layer: what is proved and across which representations becomes explicit | Continue S1–S5 and claim-graph work without discarding evidence-centered architecture or attempting an all-at-once verified compiler rewrite |
+| Field Measurement | The truth mechanism: practical effectiveness is measured instead of asserted | Expand practical-program corpora, digest-pin raw artifacts, report failures and out-of-profile cases, and use mutation/vacuity discrimination as core evidence |
+
+### Product-layer framing
+
+The public architecture should remain explainable as five cooperating layers rather
+than as a single undifferentiated language tool:
+
+1. **Mumei Language** — `.mm` as the canonical contract and implementation layer;
+2. **Mumei Verifier** — obligation checking through the standard verifier and
+   selected independent-kernel paths;
+3. **Mumei Evidence** — certificates, Claim Book, correspondence, freshness,
+   Trust Inventory and TCB visibility;
+4. **Mumei Agent** — specification discovery, audit, migration, repair and
+   verification planning; and
+5. **Mumei Consumer** — independent CI, artifact, certificate and proof-bundle
+   rechecking.
+
+This framing preserves the language while making the assurance infrastructure
+legible. The target initial adopters are teams using AI agents to modify
+security-critical deterministic business logic, security reviewers who need
+recheckable evidence, and CI/agent workflows that consume verification as a
+machine-checkable gate rather than as prose.
+
+### Adoption horizons
+
+| Horizon | Focus | Exit expectation |
+| --- | --- | --- |
+| 0–3 months | Practical field effectiveness | A fixed real-world corpus measures extraction success, signature fidelity, non-vacuity, discrimination, human edits, verification time and out-of-profile cases. Zero false `proven` remains a hard invariant. |
+| 3–9 months | Semantic and evidence depth | Versioned semantics, canonical elaborated contracts, progress/vacuity/failure separation, refinement claim graph, high-value independent-kernel anchors and TCB inventory are consumable rather than only design text. |
+| 9–18 months | Assurance infrastructure | Stable evidence schemas, pinned policy/checker profiles, consumer CI gates, proof-bundle distribution and tightly scoped protocol/state-machine projections may expand only after the first two horizons demonstrate useful evidence. |
+
+These horizons do not replace or compete with the Verification-Native waves
+below. They clarify adoption expectations around that implementation order:
+practical contract usefulness and honest semantic depth gate expansion. A feature
+that increases claim breadth while weakening either field usefulness or evidence
+honesty is out of order.
+
+### Assurance matrix as product surface
+
+Mumei should expose a consistent assurance matrix across CLI, MCP, reports and
+future user interfaces. The matrix is not a dashboard decoration; it is the
+primary product surface for both humans and agents. For each subject and claim it
+must distinguish at least:
+
+- deductively established within a declared semantic profile;
+- bounded or finite evidence with exact bounds;
+- heuristic or observational findings;
+- assumptions and trusted boundaries;
+- unknown, unsupported, stale or unchecked areas; and
+- correspondence status across source, solver/kernel obligation, generated IR,
+  object/native artifact and runtime observation where relevant.
+
+No aggregate score may hide unknowns, stale evidence, unsupported constructs or
+semantic correspondence gaps. No consumer-facing summary may promote finite
+execution, hash identity, external-tool completion or model-checking evidence
+into unrestricted deductive proof.
+
+See [Assurance Matrix](ASSURANCE_MATRIX.md) for the versioned Claim Book
+projection and its CLI, MCP, and report consumer rules.
+
+### Persona-specific usability and adoption rendering
+
+The assurance matrix is the canonical evidence model, but it is not sufficient
+as the interface for every audience. Mumei should project the same evidence
+graph into consistent renderings for machine consumers, practitioners and
+adoption decision-makers:
+
+- machine consumers need stable schemas, exact status vocabulary, artifact
+  references, policy/checker identities and structured next actions;
+- practitioners need concise failure explanations, reproducible
+  counterexamples, repair direction and positive confirmation of what is now
+  established; and
+- adoption decision-makers need target use cases, non-goals, integration cost,
+  operational burden and measured effectiveness.
+
+These renderings are projections of one evidence model, not competing sources
+of truth. Human-facing summaries must not use a bare `verified` or pass label
+without the subject, semantic profile, verification scope and non-established
+boundaries. Detailed machine output remains available explicitly, while default
+human output is concise and does not expose internal debug representations,
+solver noise or unintended file-system side effects.
+
+The first adoption surface therefore requires structural work beyond rewritten
+explanations: smoke-tested `init -> verify` first-run integrity, progressive
+disclosure of the command surface, scope-qualified assurance cards, failure
+triage and repair guidance, counterexample replay or reproduction where
+available, and adopter-facing decision material. Later interfaces such as IDE
+panels, browser-based examples and pull-request assurance diffs should consume
+the same projection contract rather than introducing parallel summaries.
+
+### Non-goals
+
+The strategy explicitly rejects the following expansions unless a later,
+separately reviewed demand changes the roadmap:
+
+- competing as a batteries-included general-purpose application platform;
+- adding actor runtimes, hot update or live-system operation as core differentiators;
+- rewriting the toolchain as a monolithic verified compiler;
+- adopting unrestricted external-tool switching or majority-vote verification;
+- running every installed backend in parallel by default;
+- treating self-reported external success, finite replay, hash equality or a
+  completed checker process as proof acceptance;
+- claiming arbitrary program correctness rather than declared-scope assurance; and
+- expanding repository-level intent governance into implementation before the
+  function-level contract loop demonstrates practical usefulness.
+
+### Measurement gates
+
+The following are strategic gates, not predictions. They exist to prevent breadth
+from outrunning usefulness:
+
+1. **Hard integrity invariant:** zero false `proven`; unknown, timeout, partial,
+   stale or unsupported evidence is never promoted.
+2. **Initial field gate:** on a fixed in-profile corpus, report signature-match
+   rate, generation/verification outcome distribution, non-vacuity rate,
+   overstrictness rate, mutation discrimination, human-edit count and wall-clock
+   cost. The corpus and raw artifacts are digest-pinned.
+3. **Expansion gate:** before claiming a broader profile, show improved or stable
+   discrimination on the existing corpus and classify every newly admitted shape
+   as checked, assumed, unchecked or unsupported.
+4. **Independent rechecking gate:** certificates/evidence intended for consumers
+   must be independently recheckable with explicit freshness and toolchain pins.
+5. **Adoption gate:** practical value is measured by successful end-to-end use in
+   CI or agent workflows, not by the number of language features, adapters or
+   scenarios.
+6. **Usability gate:** measure time-to-first-result, time-to-understand,
+   repair progression, schema-valid agent completion and whether adopters can
+   correctly state both established and non-established boundaries. Regression
+   checks cover the documented `init -> verify` path and representative success,
+   refuted, unknown, unsupported, stale and unchecked states.
+
+### Immediate strategic actions
+
+The immediate actions are tracked as implementation issues and must remain small:
+
+1. define the initial deterministic-logic beachhead profile and exclusion rules
+   ([#3231](https://github.com/mumei-lang/mumei/issues/3231)). **Step 1 — Merged:**
+   [#3237](https://github.com/mumei-lang/mumei/pull/3237) documents the
+   [beachhead profile](BEACHHEAD_PROFILE.md): Go/Rust are the evidence baseline;
+   TypeScript/Python/Solidity have narrower, conditional scopes.
+2. turn generated-contract weakness into a first-class field-effectiveness gate
+   ([mumei-agent#1790](https://github.com/mumei-lang/mumei-agent/issues/1790)).
+   **Step 2A — Merged:** [mumei-agent#1796](https://github.com/mumei-lang/mumei-agent/pull/1796)
+   adds the paired buggy/fixed gate and refinement feedback; proof alone does
+   not establish discrimination.
+3. expose the assurance matrix as a consistent CLI/MCP/reporting contract
+   ([#3230](https://github.com/mumei-lang/mumei/issues/3230)). **Step 2B — Merged:**
+   [#3241](https://github.com/mumei-lang/mumei/pull/3241) ships the
+   [Assurance Matrix v1](ASSURANCE_MATRIX.md) without adding proof grades.
+4. implement one end-to-end reference flow from existing code through reviewable
+   specification refinement, verification, proof certificate generation and
+   independent consumer rechecking
+   ([mumei-demo#997](https://github.com/mumei-lang/mumei-demo/issues/997)).
+   **Step 3 — Merged:** [mumei-demo#999](https://github.com/mumei-lang/mumei-demo/pull/999)
+   records the Go `mayDebit` workflow and independent recheck of the reviewed
+   `.mm` projection; correspondence to the Go source remains unchecked.
+5. design, but do not yet implement, repository-level intent/evidence binding for
+   component boundaries and state-transition rules
+   ([#3232](https://github.com/mumei-lang/mumei/issues/3232)); and
+6. implement the first persona-specific usability/adoption surface
+   ([#3239](https://github.com/mumei-lang/mumei/issues/3239)), using the analysis
+   in [#3238](https://github.com/mumei-lang/mumei/issues/3238) as its source.
+   **U0/U1 implementation:** [#3242](https://github.com/mumei-lang/mumei/pull/3242)
+   pins the first-run UX baseline and [#3243](https://github.com/mumei-lang/mumei/pull/3243)
+   implements the initial first-run and output-hygiene slice.
+   **U2 implementation:** [#3245](https://github.com/mumei-lang/mumei/pull/3245)
+   defines the `assurance_rendering/v1` persona projection contract over canonical
+   Assurance Matrix evidence.
+
 ## Verification-Native program: ordered implementation
 
 Mumei will evolve from primarily Z3-backed verification toward a small common
@@ -38,7 +301,7 @@ this file remains the sole authority for cross-project implementation order.
 | 3 | C05 CFG/dataflow and C08 evidence-bound native bundles | Preserve Go facts and source provenance; independently check artifact identity, freshness and build conditions without claiming semantic correctness. |
 | 4 | C06/C07 language/interprocedural analysis; C09 limited LLVM translation validation; individual C11 feasibility pilots | Expand one supported domain at a time, preserving assumptions, bounds and unsupported cases. |
 | 5 | C10 consumer-side executable checks; demand-driven C12 authority correspondence | Recheck required evidence and display unverified runtime, ABI, linking and authority connections. |
-| Deferred | C14 WASM; additional solvers; dynamic capability stages | Revisit only with explicit demand and the native/runtime/evidence prerequisites. |
+| Deferred | C14 WASM; additional solver adoption; dynamic capability stages | Revisit only with explicit demand and the native/runtime/evidence prerequisites. Bounded feasibility pilots may run under C11 only within explicit non-promotable scope, without becoming adoption or default routing. |
 
 Wave 1 is the initial foundation delivery, not completion of C02/C03/C13 or
 the later waves. Existing logic-fragment tags, HIR/MIR, Translator IR,
@@ -76,11 +339,246 @@ hide semantic loss in a universal IR, or run every backend in parallel by
 default. Purpose-driven comparisons require permitted policy, budget and
 result-reconciliation rules.
 
+A verifier that can be scheduled or whose output can be accepted as Evidence is
+still only a pilot or evidence producer. Before any external verifier may be
+adopted as a compiler-native proof backend, it must satisfy the
+[external proof-backend adoption gate](VERIFICATION_NATIVE.md#external-proof-backend-adoption-gate):
+semantic correspondence that is validated or explicitly classified as a trust
+assumption, an offline machine-checkable proof artifact or independent checker,
+artifact and producer trust policy, typed Core acceptance authority, negative
+controls and adoption review. Default routing remains a separate opt-in
+decision. This is an adoption prerequisite. It neither commits to any candidate
+nor creates a solver-adoption work item or a requirement to run backends in
+parallel.
+
+The [Core external proof acceptance authority design](analysis/2026-12-24-core-external-proof-acceptance-authority.md)
+defines how future Core acceptance would bind proof records to the checked
+obligation without implicitly enabling reuse or Seal Grade promotion. The
+[canonical exporter](SEMANTIC_CORRESPONDENCE_FORMAT.md) completes only the
+export slice; it neither checks proofs nor grants Core acceptance. The
+[non-promoting candidate diagnostic](SEMANTIC_CORRESPONDENCE_FORMAT.md#non-promoting-candidate-diagnostic)
+completes Slice 2: it compares a candidate with the current obligation and
+leaves that obligation open. The design adopts no backend.
+
+### External verifier layer policy
+
+External verifier work is ordered by the assurance layer being produced. This
+taxonomy is an evaluation order, not an adoption decision.
+
+| Layer | Examples | Policy |
+| --- | --- | --- |
+| Implementation-contract solving | Mumei's existing Z3 path; cvc5 CPC + Ethos pilot infrastructure | Z3 remains the standard static verifier. cvc5 work is bounded evidence about artifact production, transport, rechecking and solver diversity; it is not solver adoption, a default route or proof-grade promotion. Additional solver adoption remains deferred behind C02/C03/C10 and the external proof-backend adoption gate. |
+| Independent proof checking | Lean 4 through `mumei-lean`; future checker lanes such as Logos | Lean remains the principal independent proof backend for Mumei obligations. A solver proof artifact or checker result does not replace the Lean bridge, proof-certificate acceptance, kernel-axiom audits, freshness gates or trust inventory. Logos may be evaluated only as a consumer-side checker candidate after the relevant artifact transport exists. |
+| Artifact and evidence consumer validation | artifact capture, external artifact recheck, semantic-correspondence validation, composite consumer gate | These lanes validate byte identity, digest bindings, correspondence status, checker results and consumer policy over the same artifact package. They do not establish producer authenticity, freshness, claim truth, Core typed acceptance, Seal Grade promotion or default routing. |
+| State-machine/protocol design verification | Veil, TLA+, Quint | Evaluate only when a concrete temporal-effect/session-protocol use case exists. The first task is a projection contract naming the source of truth, generated export, unsupported cases and validation method. Model-checking or protocol proof results are design evidence, not implementation-contract proof. If a Lean-aligned protocol pilot is demanded, assess Veil first; use TLA+/Quint as specification/model-checking candidates where their fit is stronger. |
+| General-purpose program verifiers | Dafny, Verus, Kani, Why3 | Treat as demand-driven C11 feasibility candidates, not replacements for Mumei. A candidate must bring independent semantics or proof infrastructure plus an offline-recheckable artifact/checker before it can enter adoption review. |
+
+Sharing Z3 or cvc5 across layers is not harmful duplication. Harmful
+duplication is writing the same property by hand in two specification systems
+without a generated projection and correspondence status. Every projection
+must identify its source of truth, transformation, unsupported cases and
+validation method. Hand-duplicated invariants are out of scope.
+
+The [state-machine and protocol projection policy](analysis/2026-12-25-state-machine-protocol-projection-policy.md)
+defines that contract for Veil, TLA+ and Quint: the owner of each fact, the
+projection fields, rejected input, freshness keys and pilot admission criteria.
+It concludes that no external tool pilot is justified now and names the
+conditions for revisiting that decision.
+
+Current design records already own parts of this policy:
+[solver measurement debt](https://github.com/mumei-lang/mumei/issues/2517),
+[external artifact recheck](https://github.com/mumei-lang/mumei/issues/2519),
+[semantic correspondence validation](https://github.com/mumei-lang/mumei/issues/2527),
+and [session protocol extraction](https://github.com/mumei-lang/mumei/issues/2694).
+This section fixes their relative order only. No external verifier is adopted;
+default routing, Seal Grade promotion and Core typed acceptance remain
+separate adoption-gate decisions.
+
+#### Layer switching and CLI interface policy
+
+Tool selection is bounded by assurance layer and fixed-policy profiles rather
+than unconstrained CLI switching:
+
+| Layer | Switching policy | Rationale |
+| --- | --- | --- |
+| Implementation contracts (Mumei `.mm` / Core) | Not swappable | Mumei is the source of truth for `.mm` contracts, Proof Certificates, Claim Book, Seal Grade and Trust Inventory. Replacing this layer breaks provenance and invites specification duplication. |
+| SMT solving and external proof checkers (Z3 / cvc5, Ethos / Logos) | Opt-in `--policy` / `--checker-profile` only | Switch only through versioned policy profiles that pin tool identity, binary/manifest digests, supported fragments and time/memory limits. Do not expose unconstrained `--tool=<name>` flags. |
+| State-machine / protocol verifiers (Veil, TLA+, Quint, Ivy) | Deferred behind `mumei.protocol-projection/v1` | Keep `.mm` and Mumei-generated versioned projections as the sole source of truth. Add tool-specific exporters under the projection contract only when a concrete use case justifies it; never hand-maintain duplicate models across tools. |
+| Proof kernels (Lean 4 / Coq / Isabelle) | Deferred; no empty abstraction | `mumei-lean` is tightly coupled to Lean 4 translation, kernel-axiom audits and certificate schemas. Do not add generic kernel-switching CLI flags without a concrete, offline-recheckable backend. |
+
+External tool outputs remain pilot-only and fail-closed: selecting an alternate
+policy or checker profile never alters default routing or promotes results into
+Core typed acceptance, Proof Certificates, Claim Book, Seal Grade or Trust
+Inventory.
+
 The initial C03 scalar implementation is an opt-in library profile over the
 existing parser/HIR/MIR, with a real Z3/LLVM/native finite-regression slice.
 It does not complete general obligation decomposition, default producer/consumer
 integration, stable IR interchange or translation validation; see the
 [supported scope](VERIFICATION_NATIVE.md#first-supported-scalar-slice).
+
+### Foundational semantic depth program
+
+Mumei's evidence-centered architecture (proof certificates, dependency
+freshness, Claim Book, Trust Inventory, consumer-side rechecking and
+agent-proposed / checker-approved workflows) establishes provenance, integrity
+and reproducibility, but evidence packaging alone does not answer what
+mathematical meaning is proved or across which compilation layers that meaning
+is preserved.
+
+Mumei therefore adds foundational semantic depth incrementally **without**
+abandoning its evidence-centered design or rewriting the toolchain into a
+monolithic verified compiler. The stages below deepen existing C02, C03, C08,
+C09, C10 and C13 work rather than introducing a competing priority order:
+
+| Stage | Primary owner | Anchored work | Scope | Exit condition |
+| --- | --- | --- | --- | --- |
+| **S1: Versioned Core Source Semantics** | `mumei` | C03 | Define a versioned mathematical semantics specification for a declared `.mm` core subset (integer widths, overflow, division, casts, array bounds, `requires`/`ensures`/`cover`, effect state transitions, panic and nontermination). | The declared subset is pinned by a semantics version identifier, and constructs outside the subset are separated fail-closed. |
+| **S2: Canonical Elaborated Contract Exposure** | `mumei` | C02 / C03 | Emit the canonical elaborated contract actually checked by the verifier after resolution, monomorphization, effect expansion and lowering, bound to the surface contract by digest and correspondence metadata. | Reviewers and consumers can audit that the checked obligation matches the human-read contract and detect drift automatically. |
+| **S3: First-Class Progress, Vacuity and Failure Semantics** | `mumei`, `mumei-demo` | C02 / C13 | Record partial-verification satisfaction separately from termination, `cover` reachability, vacuity, panic/abort and resource exhaustion, backed by negative-control regressions. | Vacuous, unreachable or immediately aborting implementations cannot be conflated with useful progress in evidence or regression gates. |
+| **S4: End-to-End Refinement Claim Graph** | `mumei` | C03 / C08 / C09 / C10 | Represent semantic preservation across `source -> HIR -> solver/kernel obligation` and `HIR -> LLVM IR -> object -> runtime observation` as an explicit claim graph whose edges are classified `checked`, `assumed`, `unchecked` or `unsupported`. See the [read-only Refinement Claim Graph v1](REFINEMENT_CLAIM_GRAPH.md). | Evidence schemas expose semantic depth explicitly: consumers can read which layer transitions are checked and where trusted assumptions begin. |
+| **S5: Independent Kernel Semantic Anchor (High-Value Profiles First)** | `mumei-lean`, `mumei` | C03 / C09 | Extend `mumei-lean` beyond Z3 `unknown` escalation toward an independent semantic anchor for high-value profiles (financial arithmetic, authorization/capability checks, state transitions and boundary calculations), pairing bridge lemmas with explicit translator-correspondence boundaries. | High-value profiles document both encoding/translator correspondence and independent kernel checking without overclaiming on uncovered domains. |
+
+**Guardrails and non-goals**:
+- Do not discard Mumei's evidence chain, incremental adoption path or agent
+  workflows in favor of an all-at-once verified compiler rewrite.
+- Do not claim zero assumptions: keep the trusted computing base (proof
+  checker, formalized semantics, OS/hardware model and environment hypotheses)
+  small, explicit and machine-inspectable.
+- Do not relax existing Proof Certificate, Claim Book, Seal Grade, Trust
+  Inventory or default-routing promotion gates.
+
+#### Semantic depth follow-up stages
+
+S1–S5 deliver the first slice of each stage. The follow-ups below deepen the
+same stages and the same C02/C03/C08/C09/C10/C13 anchors; they introduce no
+competing priority order. Items marked as parallelizable may run alongside the
+ordered `mumei` work because they touch only `mumei-demo` evidence.
+
+| Order | Item | Primary owner | Deepens | Scope | Exit condition |
+| --- | --- | --- | --- | --- | --- |
+| 1a (parallel) | **Real external-checker re-recording of the extended negative controls** | `mumei-demo` | S3 / C13 | Re-record the 16 external-verifier negative-control cases added after the original 16 with the pinned real checker instead of the substitute checker, pinning raw artifact digests. | All 32 adoption-review cases have real-checker records, or each remaining gap is listed with its reason. |
+| 1b (parallel) | **Lane D: practical-program field measurement** | `mumei-demo` | C13 | Add a measurement lane over practical, non-planted programs that reports defect detection, contract/specification generation rate, human edits required and verification time, separately from Lanes A–C and with no combined score. | Reports pin raw artifacts by digest and state corpus selection, failures and out-of-profile cases explicitly. |
+| 2 | **Core source semantics v2 and correspondence profile expansion** | `mumei`, `mumei-agent` | S1 / S2 / C03 | Admit guarded division/remainder (divisor non-zero and `i64::MIN / -1` excluded by `requires`) and make 64-bit overflow explicit as obligations, versioned as a new semantics revision; extend the independent source/solver correspondence profile beyond `pure-i64-comparison` in the same order (add/sub with overflow, guarded division, then calls). | v1 admissions are unchanged; newly admitted shapes carry explicit overflow/division obligations and the independent correspondence check covers them or classifies them `unsupported`. |
+| 3 | **Mechanical solver-obligation to kernel-theorem correspondence** | `mumei-lean`, `mumei` | S5 / S4 / C09 | Check, for high-value profiles, that the Lean theorem produced by the translator corresponds structurally to the solver obligation, so the claim-graph kernel edge can move from `assumed` to `checked` only within the checked profile. | Outside the checked profile the kernel edge stays `assumed` or `unchecked`; no certificate verdict or promotion gate changes. |
+| 4 | **Atom- and object-bound runtime observation** | `mumei` | S4 / C08 / C10 | Bind runtime observations to an atom and the native-bundle object digest/symbol so the `object_code -> runtime_observation` edge can consume them as finite observations. | Unbound, stale or mismatched observations keep the edge `unchecked`; a consumed observation is never reported as a deductive proof. |
+| 5 | **Trusted computing base inventory and reduction** | `mumei`, `mumei-agent` | Guardrails / C01 / C02 | Publish a machine-readable inventory of the verification-infrastructure code trusted by each claim-graph edge, and pair any new schema, policy or validator family with consolidation or retirement of an existing one. | The trusted base per edge is inspectable and its size is tracked over releases. |
+
+**Status (2026-12-26)**: all follow-up items 1a–5 are landed —
+1a [mumei-demo#984](https://github.com/mumei-lang/mumei-demo/pull/984),
+1b [mumei-demo#983](https://github.com/mumei-lang/mumei-demo/pull/983),
+2 [#3135](https://github.com/mumei-lang/mumei/pull/3135) /
+[#3136](https://github.com/mumei-lang/mumei/pull/3136) /
+[mumei-agent#1780](https://github.com/mumei-lang/mumei-agent/pull/1780),
+3 [#3137](https://github.com/mumei-lang/mumei/pull/3137) /
+[mumei-lean#205](https://github.com/mumei-lang/mumei-lean/pull/205),
+4 [#3138](https://github.com/mumei-lang/mumei/pull/3138),
+5 [#3139](https://github.com/mumei-lang/mumei/pull/3139) /
+[mumei-agent#1781](https://github.com/mumei-lang/mumei-agent/pull/1781);
+the S3 abort-vacuity negative control is
+[mumei-demo#985](https://github.com/mumei-lang/mumei-demo/pull/985).
+
+#### Semantic depth follow-up stages: round 2
+
+Round 2 closes the known gaps the round-1 items recorded. Each item kept its
+round-1 anchor and bumped `VERIFIER_POLICY_VERSION` where a verdict changed.
+
+| Order | Item | Primary owner | Deepens | Result | Status |
+| --- | --- | --- | --- | --- | --- |
+| R2-1 | **Signed division overflow obligation** | `mumei` | S1 / C03 | `--check-i64-overflow` now rejects reachable `i64::MIN / -1` in bodies (`%` stays defined by the emitter; contract clauses stay unbounded `Int`); policy 97. | Landed: [#3152](https://github.com/mumei-lang/mumei/pull/3152) |
+| R2-2 | **Fail-closed higher-order contract clauses** | `mumei` | S2 / S3 / C02 | Callback/callee contract strings use the checked parser (`Inconclusive` on parse failure); inspection rows carry `query_status` (`mumei.higher-order-contract/v2`, v1 rows still accepted); policy 98. | Landed: [#3177](https://github.com/mumei-lang/mumei/pull/3177) (closes #3089) |
+| R2-3 | **Branch-joined and helper-propagated must-noreturn** | `mumei` | S3 / C13 | All-branch `if`/exhaustive `match` joins and verified non-recursive helper atoms propagate must-noreturn; loops, short-circuit RHS, guards and recursion stay conservative; policy 100. | Landed: [#3178](https://github.com/mumei-lang/mumei/pull/3178) |
+| R2-4 | **Chained comparison lowering for kernel correspondence** | `mumei-lean` | S5 / C09 | `a <= x < b` lowers to the explicit conjunction the Core desugars to, so N2 kernel statement correspondence no longer reports `unchecked` for chains. | Landed: [mumei-lean#206](https://github.com/mumei-lang/mumei-lean/pull/206) |
+| R2-5 | **Lane D opt-in LLM arm** | `mumei-demo` | C13 | Same 6 pairs / 12 variants, separate from the deterministic arm: real-bug detection 0/6 (unchanged), standalone `extract-spec` 12/12 (was 0/12), 440.9 s and 73,550 tokens; digest-pinned. | Landed: [mumei-demo#987](https://github.com/mumei-lang/mumei-demo/pull/987) |
+
+#### Semantic depth follow-up stages: round 3
+
+| Order | Item | Primary owner | Deepens | Result | Status |
+| --- | --- | --- | --- | --- | --- |
+| R3-1 | **Lane D automatic `.mm` generation arm** | `mumei-demo` | C13 | Opt-in `--llm-generate` runs `extract-spec --generate`: 10/12 variants emit `.mm`; direct `mumei verify` 9 proven / 1 inconclusive / 0 refuted. `proven` checks an LLM-authored reimplementation, not the original code; transplanting generated contracts onto handwritten projections was 0/4 (signature mismatch), real-bug detection stays 0/6; digest-pinned. | Landed: [mumei-demo#989](https://github.com/mumei-lang/mumei-demo/pull/989) |
+| R3-2 | **`expr_to_z3` stack frame** | `mumei` | S1 (verifier robustness) | Heavy arms moved to `#[inline(never)]` helpers: debug frame 281,608 → 63,624 B, nonlinear test minimum stack 2,013,760 → 662,592 B (debug); no verdict change, no policy bump. Public `mumei-core` verification APIs document that they run on the caller's stack (CLI uses a 256 MiB worker). | Landed: [#3213](https://github.com/mumei-lang/mumei/pull/3213) |
+| R3-3 | **Lane D signature-anchored generation** | `mumei-agent` + `mumei-demo` | C13 | `extract-spec --generate --target-signature` fails closed with `signature_mismatch` when the generated atom's signature differs. In-profile projections grew from 2 to 4 pairs (`go-binomial`, `cpython-calendar` added; `go-slices-clone` and `cpython-dedent` stay out-of-profile because aliasing/lifetime and variable-length string scanning are not expressible faithfully). With `--anchor-signature`: generation, signature match and transplantation 8/8; contracts discriminate (buggy refuted / fixed proven) for 2/8 origins (0/4 extracted from buggy source, 2/4 from fixed source), 2/4 cases; 4 `vacuous_or_weak`, 2 `overstrict`; handwritten contracts discriminate 4/4. Small sample, not a statistical claim; digest-pinned. | Landed: [mumei-agent#1787](https://github.com/mumei-lang/mumei-agent/pull/1787), [mumei-demo#992](https://github.com/mumei-lang/mumei-demo/pull/992) |
+| R3-4 | **Lane D intent-origin generation** | `mumei-demo` | C13 | `--intent-origin` generates one signature-anchored contract per in-profile case from pre-fix upstream documentation only (no source; revision pinned to the buggy revision). 4/4 generated, matched and transplanted; discriminates 1/4 (`go-binomial`), 3 `overstrict` (2 of them buggy proven / fixed refuted), 0 `vacuous_or_weak`. Same run: buggy-source origins 0/4, fixed-source origins 2/4. A secondary projection-domain-restricted recheck (generated `requires` conjoined with the projection's; frozen modules re-verified offline) moves only `go-div32`'s intent origin from `overstrict` to `discriminates` (2/4); code-origin counts are unchanged. For 3/4 cases the pre-fix documentation did not specify the fixed behavior (`date-fns` documented floor rounding, `Div32` called overflow undefined, `formatweekday` gave no selection rule), so missing intent, not only code-derived extraction, limits automatic detection. Small sample; digest-pinned. | Merged 2026-12-26: [mumei-demo#996](https://github.com/mumei-lang/mumei-demo/pull/996) |
+
+**Contract-clause arithmetic (design decision, not scheduled)**: In the
+default `Int` mode, contract clauses use unbounded mathematical `Int`; the
+opt-in bitvector mode uses fixed-width semantics. Spec validation rejects
+contract-clause division whose divisor may be zero under `requires`
+(`division_by_zero`), and in bitvector mode also rejects signed
+`i64::MIN / -1` (`division_overflow`). `--check-i64-overflow` intentionally
+covers body arithmetic only. The claim graph keeps
+`signed_division_no_overflow` as an assumption because it cannot establish
+which verification flags were used.
+
+**Next candidates (not yet scheduled)**:
+- Lane D weak contracts — 5/8 code-derived origins are `vacuous_or_weak`.
+  Measure whether vacuity/mutation feedback during `--generate` strengthens
+  them without using the fixed variant. This does not address contracts that
+  encode the buggy behavior: strengthening a buggy-source contract makes it
+  describe the bug more precisely. Mutation here perturbs one atom body and
+  checks whether the contract still proves; it belongs to the SMT /
+  implementation-contract layer and does not trigger the deferred
+  state-machine / protocol verifiers (Veil, TLA+, Quint, Ivy). All Lane D
+  in-profile cases are stateless functions. That layer becomes relevant
+  only when the corpus gains multi-call state, concurrency or protocol-order
+  defects, and then starts with a `mumei.protocol-projection/v1` contract,
+  not a tool adoption.
+- Lane D buggy behavior encoded as intent — independent intent helps only
+  where it was written before the fix (R3-4: 1/4). Candidates are surfacing
+  `underspecified_intent` when the documentation is silent on a behavior the
+  contract fixes, and enlarging the corpus with cases whose pre-fix
+  documentation states the intended behavior.
+
+Already covered elsewhere: state-machine analyses that exceed their state
+bound fail closed as inconclusive rather than exiting successfully;
+specification validity is handled by the `mumei-demo` formalization-support
+gate and recorded human judgment; developer-facing summaries remain under the
+Claim Book and existing developer-experience items.
+
+#### Nested datatype and indexed-invariant research candidates (not yet scheduled)
+
+The [nested datatype literature review](analysis/2026-12-27-nested-datatypes.md)
+is relevant to Semantic Depth, but it does not create a new implementation
+wave. Its immediate use is conceptual: recursive structure often needs an
+indexed family of invariants rather than one global contract, and kernel-side
+checking often becomes easier when non-uniform recursive structure is
+elaborated into an indexed inductive representation the kernel already
+accepts. This is design input to S1/S2/S5, not a
+request to add polymorphic recursion, generalized nested datatypes or a new
+surface type system now.
+
+If this line is revisited, evaluate it in this order:
+
+| Priority | Candidate | Primary owner | Purpose | Boundary |
+| ---: | --- | --- | --- | --- |
+| 1 | Indexed invariant-family probe | `mumei`, `mumei-lean` | Test whether one small recursive or syntax-shaped obligation can be represented as an indexed invariant family and elaborated into existing solver/kernel obligations. | Design memo only; no syntax, schema, verdict or proof-grade change. |
+| 2 | Kernel elimination feasibility | `mumei-lean` | Assess whether eliminators or induction principles for that indexed encoding can be generated or reused inside the independent-kernel path. | No certificate promotion, kernel-backend expansion or claim-graph upgrade. |
+| 3 | Well-scoped syntax and substitution profiles | `mumei-demo`, `mumei-lean` | Evaluate binder/syntax-shaped examples as a later field corpus where capture, scope and substitution invariants matter. | Deferred until the deterministic scalar beachhead demonstrates useful discrimination. |
+| 4 | Structure-invariant data profiles | `mumei-demo` | Evaluate balanced/persistent data-structure examples whose shape invariants are part of the specification. | Deferred; not an initial beachhead and not a broad data-structure library commitment. |
+| 5 | Structure-preserving optimization claims | `mumei` | Consider whether future fold/fusion-style transformations can expose explicit `checked` / `assumed` / `unchecked` claim-graph edges. | Do not rewrite the toolchain as a verified compiler or prioritize optimization before semantic depth is consumable. |
+
+After the initial Mumei applicability probe, this ordering preserves the
+review's application priority: kernel/proof-assistant automation first, then
+well-scoped syntax and compiler verification, structure-invariant data profiles
+and structure-preserving optimization.
+Numerical, cyclic/shared, hardware and parallel uses remain exploratory rather
+than scheduled adoption targets.
+
+Guardrails for that future review:
+
+- Do not treat nested datatypes as a replacement for dependent or refinement
+  types, or as a general-purpose language expansion.
+- Do not assume that generated elimination or induction principles make proof
+  search automatic; finding sufficiently strong generalized lemmas remains a
+  human/agent problem.
+- Do not claim runtime performance benefits from type-level structure alone;
+  erasure, specialization, allocation and memory layout need separate evidence.
+- Do not expose raw index encodings in user-facing contracts unless the
+  surface-to-index correspondence is checked, versioned and reflected in the
+  claim graph.
+- Numerical self-similar structures, cyclic/shared structures, hardware and
+  parallel DSL applications remain exploratory and are not adoption
+  beachheads.
 
 ### Wave 2 explicit result-contract routing follow-up
 

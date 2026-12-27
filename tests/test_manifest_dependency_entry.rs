@@ -2,6 +2,9 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
+#[cfg(unix)]
+use std::{os::unix::fs::PermissionsExt, process::Output};
+
 const ROOT: &str = "atom main() -> i64
   requires: true;
   ensures: result == 0;
@@ -209,4 +212,193 @@ fn missing_dependency_entry_keeps_existing_warning() {
         text.contains("Dependency 'fixture': no entry file found"),
         "{text}"
     );
+}
+
+#[cfg(unix)]
+const GIT_SENTINEL: &str = "FAKE_GIT_CREDENTIAL_SENTINEL";
+
+#[cfg(unix)]
+const FAKE_GIT: &str = r#"#!/bin/sh
+printf '%s\n' "$EXPECTED_GIT_URL" "$GIT_TEST_SENTINEL"
+printf '%s\n' "$EXPECTED_GIT_URL" "$GIT_TEST_SENTINEL" >&2
+case "$1" in
+  clone)
+    found=
+    for arg; do
+      if [ "$arg" = "$EXPECTED_GIT_URL" ]; then found=yes; fi
+    done
+    [ "$found" = yes ] || exit 23
+    if [ "$GIT_TEST_CLONE_SUCCEEDS" != yes ]; then exit 128; fi
+    /bin/mkdir "$arg"
+    ;;
+  checkout)
+    [ "$2" = fake-revision ] || exit 24
+    : > checkout-ran
+    exit 1
+    ;;
+  *) exit 25 ;;
+esac
+"#;
+
+#[cfg(unix)]
+fn git_dependency_command(root: &Path, url: &str, clone_succeeds: bool) -> Command {
+    let git = root.join("git");
+    fs::write(&git, FAKE_GIT).unwrap();
+    fs::set_permissions(&git, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_mumei"));
+    command
+        .current_dir(root)
+        .env("HOME", root)
+        .env("PATH", root)
+        .env("EXPECTED_GIT_URL", url)
+        .env("GIT_TEST_SENTINEL", GIT_SENTINEL)
+        .env(
+            "GIT_TEST_CLONE_SUCCEEDS",
+            if clone_succeeds { "yes" } else { "no" },
+        )
+        .env_remove("MUMEI_PROOF_BUNDLE");
+    command
+}
+
+#[cfg(unix)]
+fn git_diagnostics(output: &Output) -> String {
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !stdout.contains(GIT_SENTINEL),
+        "Git credential leaked to stdout"
+    );
+    assert!(
+        !stderr.contains(GIT_SENTINEL),
+        "Git credential leaked to stderr"
+    );
+    format!("{stdout}\n{stderr}")
+}
+
+#[cfg(unix)]
+#[test]
+fn git_clone_failures_only_report_safe_diagnostics() {
+    for (url, safe_url) in [
+        (
+            format!("https://user:{GIT_SENTINEL}@example.invalid/repo.git"),
+            "https://example.invalid/repo.git",
+        ),
+        (
+            format!("https://user:pass/{GIT_SENTINEL}@example.invalid/repo.git"),
+            "https://example.invalid/repo.git",
+        ),
+        (
+            "https://example.invalid/@org/repo.git".to_owned(),
+            "https://example.invalid/@org/repo.git",
+        ),
+        (
+            "https://example.invalid:8443/@org/repo.git".to_owned(),
+            "https://example.invalid:8443/@org/repo.git",
+        ),
+        (
+            "https://[::1]:8443/@org/repo.git".to_owned(),
+            "https://[::1]:8443/@org/repo.git",
+        ),
+        (
+            format!("ssh://{GIT_SENTINEL}@example.invalid/repo.git"),
+            "ssh://example.invalid/repo.git",
+        ),
+        (
+            format!("https://example.invalid/repo.git?token={GIT_SENTINEL}"),
+            "https://example.invalid/repo.git",
+        ),
+        (
+            format!("https://example.invalid/repo.git#{GIT_SENTINEL}"),
+            "https://example.invalid/repo.git",
+        ),
+        (format!("{GIT_SENTINEL}@example.invalid:repo.git"), ""),
+        (String::new(), ""),
+    ] {
+        let workspace = tempfile::tempdir().unwrap();
+        let root = workspace.path();
+        project(root, &format!(r#"{{ git = "{url}" }}"#));
+        let output = git_dependency_command(root, &url, false)
+            .args(["verify", "--strict-imports", "--json", "main.mm"])
+            .output()
+            .unwrap();
+        let diagnostics = git_diagnostics(&output);
+        assert_ne!(output.status.code(), Some(0), "{diagnostics}");
+        let message = if safe_url.is_empty() {
+            "git clone failed for dependency 'fixture':".to_owned()
+        } else {
+            format!("git clone failed for dependency 'fixture' ({safe_url}):")
+        };
+        assert!(diagnostics.contains(&message), "{diagnostics}");
+        assert!(diagnostics.contains("exit status: 128"), "{diagnostics}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn git_checkout_does_not_pipe_through_remote_credentials() {
+    let workspace = tempfile::tempdir().unwrap();
+    let root = workspace.path();
+    let url = format!("https://user:{GIT_SENTINEL}@example.invalid/repo.git");
+    project(
+        root,
+        &format!(r#"{{ git = "{url}", rev = "fake-revision" }}"#),
+    );
+    let output = git_dependency_command(root, &url, true)
+        .args(["verify", "--json", "main.mm"])
+        .output()
+        .unwrap();
+    let diagnostics = git_diagnostics(&output);
+    assert!(output.status.success(), "{diagnostics}");
+    assert!(
+        diagnostics.contains("Dependency 'fixture': cloned"),
+        "{diagnostics}"
+    );
+    assert!(
+        diagnostics.contains("no entry file found in cloned repo"),
+        "{diagnostics}"
+    );
+    assert!(root.join(".mumei/packages/fixture/checkout-ran").is_file());
+}
+
+#[cfg(unix)]
+#[test]
+fn git_add_keeps_the_original_url_in_the_manifest_but_not_in_diagnostics() {
+    let workspace = tempfile::tempdir().unwrap();
+    let root = workspace.path();
+    project(root, r#"{ path = "dep" }"#);
+    let url = format!("https://user:{GIT_SENTINEL}@example.invalid/repo.git?token=other/{GIT_SENTINEL}#{GIT_SENTINEL}");
+    let output = git_dependency_command(root, &url, false)
+        .args(["add", &url])
+        .output()
+        .unwrap();
+    let diagnostics = git_diagnostics(&output);
+    assert!(output.status.success(), "{diagnostics}");
+    assert!(
+        diagnostics.contains("Cloning https://example.invalid/repo.git..."),
+        "{diagnostics}"
+    );
+    assert!(diagnostics.contains("git clone failed"), "{diagnostics}");
+    let manifest = fs::read_to_string(root.join("mumei.toml")).unwrap();
+    assert!(manifest.contains(&format!(r#"repo = {{ git = "{url}" }}"#)));
+}
+
+#[cfg(unix)]
+#[test]
+fn git_add_strips_scp_style_userinfo_from_the_dependency_name() {
+    let workspace = tempfile::tempdir().unwrap();
+    let root = workspace.path();
+    project(root, r#"{ path = "dep" }"#);
+    let url = format!("user:{GIT_SENTINEL}@example.invalid:repo.git");
+    let output = git_dependency_command(root, &url, false)
+        .args(["add", &url])
+        .output()
+        .unwrap();
+    let diagnostics = git_diagnostics(&output);
+    assert!(output.status.success(), "{diagnostics}");
+    assert!(
+        diagnostics.contains("Adding git dependency: repo\n"),
+        "{diagnostics}"
+    );
+    let manifest = fs::read_to_string(root.join("mumei.toml")).unwrap();
+    assert!(manifest.contains(&format!(r#"repo = {{ git = "{url}" }}"#)));
 }

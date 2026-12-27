@@ -3,7 +3,7 @@
   "bundle_schema_version": 2,
   "timestamp": "2026-12-22T18:34:44Z",
   "file": "golden.mm",
-  "mumei_version": "0.7.7",
+  "mumei_version": "0.7.8",
   "summary": {
     "total_atoms": 2,
     "candidate_count": 1,
@@ -27,7 +27,7 @@
       "z3_result_class": "unknown",
       "status": "escalation_candidate",
       "content_hash": "b2453fc8f7232e99ddb714b5d5d7a278fa01577cc0f57f33d8ebf8bfd1d0d32f",
-      "proof_hash": "af4164d9ccf68430caa3b91fd48f551a155a0b5cb60f7875db209d8aba67f1f6",
+      "proof_hash": "cae873801643587d84e9099e6ee712a8835b7866083654942a3b75818a9c51f0",
       "dependencies": [],
       "effects": [],
       "requires": "x > 0 && y > 0 && z > 0",
@@ -35,6 +35,23 @@
       "body_expr": "{ 0 }",
       "body_summary": "{ 0 }",
       "encoding": "int",
+      "evidence_generation": {
+        "schema": "mumei.evidence-generation/v1",
+        "semantic_model": {
+          "integer_encoding": "int",
+          "f64_model": "exact_rational"
+        },
+        "additional_checks": {
+          "fixed_width_overflow_check": false
+        },
+        "assurance_checks": {
+          "vacuity_check": false
+        },
+        "execution_envelope": {
+          "status": "deferred",
+          "detail": "execution-envelope provenance is operational policy, not semantic evidence identity; solver timeout/resource bounds are not represented as semantic evidence strength in v1"
+        }
+      },
       "escalation_reason": "nonlinear_arithmetic",
       "logic_fragment_tag": "nonlinear_arithmetic",
       "logic_fragment_tags": [

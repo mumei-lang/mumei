@@ -1,5 +1,9 @@
 # 📄 Mumei Examples & Test Suite Reference
 
+## Shareable Scalar Beachhead Examples
+
+Start with the four self-contained scalar pairs (`withdraw`, `safe_div`, `clamp`, `contradictory_spec`) in [`examples/scalar_beachhead/`](../examples/scalar_beachhead/README.md) or browse them interactively at the [Scalar Beachhead Examples page](https://mumei-lang.github.io/mumei/docs/scalar-examples/). To edit and share them, use the [Browser Playground](https://mumei-lang.github.io/mumei/docs/playground/); `python3 scripts/playground_local_server.py` adds live local verification.
+
 ## Introductory `.mm` Samples
 
 These samples were previously shown in the README. They are useful after the no-`.mm` workflow has identified contracts worth migrating into Mumei source.

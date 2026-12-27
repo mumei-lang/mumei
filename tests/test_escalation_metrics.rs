@@ -28,6 +28,7 @@ fn candidate(
         body_expr: "{ 0 }".to_string(),
         body_summary: "0".to_string(),
         encoding: ProofEncoding::Int,
+        evidence_generation: None,
         escalation_reason: reason,
         logic_fragment_tag: Some(LogicFragment::NonlinearArithmetic),
         logic_fragment_tags: tags.iter().map(|tag| tag.to_string()).collect(),

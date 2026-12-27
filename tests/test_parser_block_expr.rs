@@ -87,6 +87,7 @@ fn total_constraints(file: &str) -> usize {
             uncached.to_str().expect("UTF-8 fixture path"),
         ])
         .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .env("MUMEI_ENABLE_VERIFICATION_METRICS", "1")
         .output()
         .unwrap_or_else(|err| panic!("failed to run mumei verify --json {file}: {err}"));
     let _ = fs::remove_dir_all(&report_dir);

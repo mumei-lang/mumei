@@ -1,9 +1,11 @@
 use crate::cli::{EvidenceCommand, SignatureArgs};
 use mumei_core::adapter_manifest;
 use mumei_core::attempt_schedule;
+use mumei_core::correspondence_export;
 use mumei_core::effect_trace;
 use mumei_core::evidence_acceptance::{self, Verdict};
 use mumei_core::evidence_check_acceptance;
+use mumei_core::external_proof_candidate;
 use mumei_core::native_bundle::{self, SourceRecheck};
 use mumei_core::object_acceptance;
 use mumei_core::producer_signature::{self, PRODUCER_SIGNATURE_SCHEMA};
@@ -266,6 +268,23 @@ pub(crate) fn run(command: EvidenceCommand) {
                 .and_then(|options| verify_source(Path::new(&input), json, options, &mut output)),
             "Source evidence check failed",
         ),
+        EvidenceCommand::ExportSmtCorrespondence { input, output_dir } => (
+            export_smt_correspondence(Path::new(&input), Path::new(&output_dir), &mut output),
+            "Semantic correspondence export failed",
+        ),
+        EvidenceCommand::DiagnoseExternalProofCandidate {
+            input,
+            source,
+            json,
+        } => (
+            diagnose_external_proof_candidate(
+                Path::new(&input),
+                Path::new(&source),
+                json,
+                &mut output,
+            ),
+            "External proof candidate diagnosis failed",
+        ),
         EvidenceCommand::CheckReadonlySlice { input } => (
             check_readonly_slice(Path::new(&input), &mut output),
             "Read-only slice check failed",
@@ -326,6 +345,12 @@ pub(crate) fn run(command: EvidenceCommand) {
                 }
                 ("Read-only slice check failed", _) => {
                     "Read-only slice obligation refuted; see JSON diagnostic"
+                }
+                ("External proof candidate diagnosis failed", 2) => {
+                    "Current source is outside the external proof candidate profile; see diagnostic"
+                }
+                ("External proof candidate diagnosis failed", _) => {
+                    "External proof candidate does not match the current obligation; see diagnostic"
                 }
                 ("Effect trace check failed", 2) => {
                     "Effect trace unsupported by the declared profile; see diagnostic"
@@ -1048,6 +1073,152 @@ Scope: pin the public key over a separately trusted channel; no key authenticity
             .as_bytes(),
         )
         .map_err(|_| "cannot write producer public key")
+}
+
+fn export_smt_correspondence(
+    input: &Path,
+    output_dir: &Path,
+    output: &mut impl Write,
+) -> Result<i32, &'static str> {
+    let bytes = super::input::read_regular_no_symlinks(
+        input,
+        correspondence_export::MAX_SOURCE_BYTES as u64,
+    )?;
+    let source = String::from_utf8(bytes).map_err(|_| "source is not UTF-8")?;
+    let bundle = correspondence_export::export_source(&source).map_err(|_| {
+        "source outside semantic-correspondence export profile or cannot encode bundle"
+    })?;
+    prepare_empty_output_dir(output_dir)?;
+    write_new_bundle_member(
+        output_dir,
+        correspondence_export::SOURCE_MEMBER,
+        &bundle.source,
+    )?;
+    write_new_bundle_member(
+        output_dir,
+        correspondence_export::CONTRACT_MEMBER,
+        &bundle.semantic_contract,
+    )?;
+    write_new_bundle_member(
+        output_dir,
+        correspondence_export::SOLVER_INPUT_MEMBER,
+        &bundle.solver_input,
+    )?;
+    write_new_bundle_member(
+        output_dir,
+        correspondence_export::MANIFEST_MEMBER,
+        &bundle.manifest,
+    )?;
+    output
+        .write_all(
+            b"Semantic correspondence bundle exported.\nScope: canonical export only; no validation, solver execution, proof artifact, Evidence acceptance or proof authority.\n",
+        )
+        .map_err(|_| "cannot write semantic correspondence export result")?;
+    Ok(0)
+}
+
+fn diagnose_external_proof_candidate(
+    input: &Path,
+    source: &Path,
+    json: bool,
+    output: &mut impl Write,
+) -> Result<i32, &'static str> {
+    use external_proof_candidate::{Outcome, MEMBERS};
+
+    let [manifest, candidate_source, semantic_contract, solver_input] =
+        super::input::read_closed_directory(input, &MEMBERS)?;
+    let current = super::input::read_regular_no_symlinks(
+        source,
+        correspondence_export::MAX_SOURCE_BYTES as u64,
+    )?;
+    let diagnostic = external_proof_candidate::diagnose(
+        &current,
+        &correspondence_export::CorrespondenceBundle {
+            manifest,
+            source: candidate_source,
+            semantic_contract,
+            solver_input,
+        },
+    );
+    let mut bytes = if json {
+        serde_json::to_vec_pretty(&diagnostic)
+            .map_err(|_| "cannot encode external proof candidate diagnostic")?
+    } else {
+        let mut text = format!(
+            "External proof candidate: {}\n",
+            match diagnostic.outcome {
+                Outcome::IdentityMatched =>
+                    "names the current obligation; the obligation stays open",
+                Outcome::NotMatched => "does not match the current obligation",
+                Outcome::CurrentSourceUnsupported => "not compared; current source outside profile",
+            }
+        );
+        for (name, status) in diagnostic.checks.entries() {
+            text.push_str(&format!("  {name}: {}\n", status.as_str()));
+        }
+        text.push_str(&format!(
+            "Not covered: {}\nNot established: {}\nScope: identity comparison only; no solver, proof artifact, validator or checker executed. No verdict, certificate, Claim Book, trust, reuse, grade or routing change.",
+            diagnostic.coverage.obligations_not_covered.join(", "),
+            diagnostic.promotion_requirements_not_established.join(", "),
+        ));
+        text.into_bytes()
+    };
+    bytes.push(b'\n');
+    output
+        .write_all(&bytes)
+        .map_err(|_| "cannot write external proof candidate diagnostic")?;
+    Ok(match diagnostic.outcome {
+        Outcome::IdentityMatched => 0,
+        Outcome::NotMatched => 1,
+        Outcome::CurrentSourceUnsupported => 2,
+    })
+}
+
+fn prepare_empty_output_dir(path: &Path) -> Result<(), &'static str> {
+    for ancestor in path.ancestors() {
+        if let Ok(metadata) = std::fs::symlink_metadata(ancestor) {
+            if metadata.file_type().is_symlink() {
+                return Err("output directory path must not contain symlinks");
+            }
+        }
+    }
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) => {
+            if !metadata.is_dir() {
+                return Err("output path is not a directory");
+            }
+            if std::fs::read_dir(path)
+                .map_err(|_| "cannot inspect output directory")?
+                .next()
+                .is_some()
+            {
+                return Err("output directory is not empty");
+            }
+        }
+        Err(_) => {
+            std::fs::create_dir(path).map_err(|_| "cannot create output directory")?;
+        }
+    }
+    Ok(())
+}
+
+fn write_new_bundle_member(path: &Path, name: &str, bytes: &[u8]) -> Result<(), &'static str> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .mode(0o600);
+    }
+    let mut file = options
+        .open(path.join(name))
+        .map_err(|_| "cannot create correspondence bundle member")?;
+    file.write_all(bytes)
+        .map_err(|_| "cannot write correspondence bundle member")?;
+    file.sync_all()
+        .map_err(|_| "cannot finish correspondence bundle member")
 }
 
 fn verify_source(

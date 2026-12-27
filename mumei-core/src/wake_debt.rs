@@ -2,6 +2,12 @@
 
 use serde::Serialize;
 
+mod extern_blocking;
+mod trace;
+
+pub use extern_blocking::{classify_extern, ExternBlocking, ExternWaitContract};
+pub use trace::{reconcile_trace, TraceError, TracedWait, WAIT_TRACE_SCHEMA};
+
 pub const ENVIRONMENT_PREMISE_IDS: &[&str] = &[
     "concurrency.runtime-resources",
     "concurrency.waiter-scheduling",
@@ -14,6 +20,10 @@ pub enum WaitPoint {
     ChannelSend,
     GroupAny,
     TaskJoin,
+    /// The mutex acquisition that enters an `acquire` section.
+    ResourceLock,
+    /// A foreign call listed by [`classify_extern`].
+    ExternCall,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -24,6 +34,8 @@ pub enum WakeSource {
     WinnerPublished,
     CooperativeCancellation,
     ChildExited,
+    ResourceUnlocked,
+    ExternReturned,
 }
 
 #[derive(Debug, Serialize)]
@@ -77,13 +89,37 @@ const JOIN: &[WakeRule] = &[WakeRule {
         "The target thread actually exits in finite steps and join returns successfully.",
 }];
 
+const RESOURCE_LOCK: &[WakeRule] = &[WakeRule {
+    source: WakeSource::ResourceUnlocked,
+    notification: "holder unlocks the named resource mutex; no cooperative cancellation wakeup",
+    finite_progress_condition:
+        "Every holder ahead of this waiter unlocks in finite steps and this waiter is given the mutex.",
+}];
+
+const EXTERN_CALL: &[WakeRule] = &[WakeRule {
+    source: WakeSource::ExternReturned,
+    notification: "foreign function returns; no cooperative cancellation wakeup",
+    finite_progress_condition:
+        "The return condition of the classified extern contract occurs in finite steps.",
+}];
+
 impl WaitPoint {
+    /// Whether an intermediate wake with a false predicate can be observed.
+    fn rechecks(self) -> bool {
+        matches!(
+            self,
+            Self::ChannelReceive | Self::ChannelSend | Self::GroupAny
+        )
+    }
+
     fn rules(self) -> &'static [WakeRule] {
         match self {
             Self::ChannelReceive => RECEIVE,
             Self::ChannelSend => SEND,
             Self::GroupAny => GROUP_ANY,
             Self::TaskJoin => JOIN,
+            Self::ResourceLock => RESOURCE_LOCK,
+            Self::ExternCall => EXTERN_CALL,
         }
     }
 }
@@ -107,6 +143,8 @@ pub enum WaitEvent {
 pub enum WaitScope {
     OutsideAcquire,
     InsideAcquire,
+    /// The observer cannot tell whether a named guard is held.
+    Unobserved,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -132,6 +170,7 @@ pub enum ReleaseLiveness {
     BlockedInsideAcquire,
     UnlockNotObserved,
     Released,
+    ScopeUnobserved,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -175,7 +214,7 @@ pub fn account_wait(
                 debt = WakeDebt::Outstanding;
             }
             WaitEvent::RecheckedPending
-                if wait_point != WaitPoint::TaskJoin && debt == WakeDebt::Outstanding =>
+                if wait_point.rechecks() && debt == WakeDebt::Outstanding =>
             {
                 rechecked_pending += 1;
             }
@@ -201,6 +240,7 @@ pub fn account_wait(
 
     let release_liveness = match (scope, released, debt) {
         (WaitScope::OutsideAcquire, _, _) => ReleaseLiveness::OutsideAcquire,
+        (WaitScope::Unobserved, _, _) => ReleaseLiveness::ScopeUnobserved,
         (_, true, _) => ReleaseLiveness::Released,
         (_, _, WakeDebt::Outstanding) => ReleaseLiveness::BlockedInsideAcquire,
         _ => ReleaseLiveness::UnlockNotObserved,
@@ -238,6 +278,8 @@ mod tests {
             (ChannelSend, &[ChannelDrained, CooperativeCancellation]),
             (GroupAny, &[WinnerPublished, CooperativeCancellation]),
             (TaskJoin, &[ChildExited]),
+            (WaitPoint::ResourceLock, &[WakeSource::ResourceUnlocked]),
+            (WaitPoint::ExternCall, &[WakeSource::ExternReturned]),
         ] {
             let pending =
                 account_wait(point, OutsideAcquire, LockOrder::NotChecked, &[Blocked]).unwrap();
@@ -352,6 +394,46 @@ mod tests {
         let released = account_wait(GroupAny, InsideAcquire, LockOrder::Failed, &events).unwrap();
         assert_eq!(released.release_liveness, ReleaseLiveness::Released);
         assert_eq!(released.lock_order, LockOrder::Failed);
+    }
+
+    #[test]
+    fn non_cancellable_points_reject_cancellation_and_rechecks() {
+        for point in [TaskJoin, WaitPoint::ResourceLock, WaitPoint::ExternCall] {
+            for events in [
+                &[Blocked, Exited(CooperativeCancellation)][..],
+                &[Blocked, RecheckedPending],
+            ] {
+                assert!(
+                    account_wait(point, OutsideAcquire, LockOrder::NotChecked, events).is_err(),
+                    "{point:?} {events:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn unobserved_scope_claims_nothing_about_the_guard() {
+        for events in [
+            &[Blocked][..],
+            &[Blocked, Exited(ChannelFilled)],
+            &[Exited(ChannelFilled)],
+        ] {
+            let report = account_wait(
+                ChannelReceive,
+                WaitScope::Unobserved,
+                LockOrder::NotChecked,
+                events,
+            )
+            .unwrap();
+            assert_eq!(report.release_liveness, ReleaseLiveness::ScopeUnobserved);
+        }
+        assert!(account_wait(
+            ChannelReceive,
+            WaitScope::Unobserved,
+            LockOrder::NotChecked,
+            &[Exited(ChannelFilled), GuardReleased],
+        )
+        .is_err());
     }
 
     #[test]
