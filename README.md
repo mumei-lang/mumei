@@ -31,7 +31,7 @@ mumei verify withdraw.mm
 ## Go deeper
 
 - [CLI guide](docs/CLI.md) · [Full command and option reference](docs/CLI_REFERENCE.md)
-- [Language guide](docs/LANGUAGE.md) · [Examples](docs/EXAMPLES.md) · [Evidence and trust boundary](docs/VERIFICATION_NATIVE.md)
+- [Language guide](docs/LANGUAGE.md) · [Scalar examples](https://mumei-lang.github.io/mumei/docs/scalar-examples/) · [Examples](docs/EXAMPLES.md) · [Evidence and trust boundary](docs/VERIFICATION_NATIVE.md)
 - [Ecosystem and documentation index](docs/README.md) · [Docs site](https://mumei-lang.github.io/mumei/) · [Paper](https://mumei-lang.github.io/mumei/paper/)
 
 [Apache-2.0](LICENSE)
