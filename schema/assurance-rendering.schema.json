@@ -1,0 +1,777 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mumei-lang.org/schema/assurance-rendering.schema.json",
+  "title": "Persona-specific assurance rendering projection",
+  "description": "Versioned presentation projection of canonical Assurance Matrix evidence. This schema validates rendering shape only. It does not create a proof grade, evidence verdict, approval, production acceptance, host-language semantics, semantic equivalence, or independent evidence recheck.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "source_schema",
+    "audience",
+    "subject_module",
+    "source",
+    "trusted_base",
+    "by_state",
+    "items",
+    "boundary_notice"
+  ],
+  "properties": {
+    "schema": {
+      "const": "mumei.assurance-rendering/v1"
+    },
+    "source_schema": {
+      "const": "mumei.assurance-matrix/v1"
+    },
+    "audience": {
+      "enum": [
+        "machine",
+        "practitioner",
+        "adopter"
+      ]
+    },
+    "subject_module": {
+      "type": "string",
+      "minLength": 1
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "assurance_matrix_artifact",
+        "producer_tool",
+        "mapping_revision"
+      ],
+      "properties": {
+        "assurance_matrix_artifact": {
+          "$ref": "#/$defs/artifact"
+        },
+        "outcome_projection_schema": {
+          "enum": [
+            "mumei.evidence-outcome-projection/v1",
+            "mumei.evidence-outcome-projection/v1.1",
+            "mumei.evidence-outcome-projection/v1.2",
+            "mumei.evidence-outcome-projection/v1.3"
+          ]
+        },
+        "field_effectiveness_schema": {
+          "type": "string",
+          "minLength": 1
+        },
+        "producer_tool": {
+          "$ref": "#/$defs/toolIdentity"
+        },
+        "checker": {
+          "$ref": "#/$defs/toolIdentity"
+        },
+        "verifier_policy": {
+          "$ref": "#/$defs/toolIdentity"
+        },
+        "consumer_policy": {
+          "$ref": "#/$defs/toolIdentity"
+        },
+        "mapping_revision": {
+          "const": "mumei.assurance-rendering-map/v1"
+        }
+      }
+    },
+    "trusted_base": {
+      "type": "object"
+    },
+    "by_state": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "deductively_established",
+        "bounded",
+        "heuristic",
+        "observational",
+        "assumed",
+        "identity_only",
+        "inconsistent",
+        "unknown",
+        "unsupported",
+        "stale",
+        "unchecked"
+      ],
+      "properties": {
+        "deductively_established": {
+          "$ref": "#/$defs/count"
+        },
+        "bounded": {
+          "$ref": "#/$defs/count"
+        },
+        "heuristic": {
+          "$ref": "#/$defs/count"
+        },
+        "observational": {
+          "$ref": "#/$defs/count"
+        },
+        "assumed": {
+          "$ref": "#/$defs/count"
+        },
+        "identity_only": {
+          "$ref": "#/$defs/count"
+        },
+        "inconsistent": {
+          "$ref": "#/$defs/count"
+        },
+        "unknown": {
+          "$ref": "#/$defs/count"
+        },
+        "unsupported": {
+          "$ref": "#/$defs/count"
+        },
+        "stale": {
+          "$ref": "#/$defs/count"
+        },
+        "unchecked": {
+          "$ref": "#/$defs/count"
+        }
+      }
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/item"
+      }
+    },
+    "artifacts": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/artifact"
+      }
+    },
+    "adoption": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "target_use_cases",
+        "non_goals",
+        "integration_cost",
+        "operational_burden",
+        "measured_effectiveness"
+      ],
+      "properties": {
+        "target_use_cases": {
+          "$ref": "#/$defs/nonEmptyStringList"
+        },
+        "non_goals": {
+          "$ref": "#/$defs/nonEmptyStringList"
+        },
+        "integration_cost": {
+          "$ref": "#/$defs/adoptionAssessment"
+        },
+        "operational_burden": {
+          "$ref": "#/$defs/adoptionAssessment"
+        },
+        "measured_effectiveness": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "measurement",
+              "classification",
+              "scope",
+              "provenance"
+            ],
+            "properties": {
+              "measurement": {
+                "type": "string",
+                "minLength": 1
+              },
+              "classification": {
+                "enum": [
+                  "discriminating",
+                  "vacuous_or_weak",
+                  "overstrict",
+                  "non_discriminating",
+                  "unsupported",
+                  "inconclusive",
+                  "not_measured"
+                ]
+              },
+              "scope": {
+                "type": "string",
+                "minLength": 1
+              },
+              "detail": {
+                "type": "string"
+              },
+              "provenance": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "$ref": "#/$defs/evidenceRef"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "boundary_notice": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "audience": {
+            "const": "machine"
+          }
+        },
+        "required": [
+          "audience"
+        ]
+      },
+      "then": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "provenance": {
+                  "minItems": 1
+                }
+              }
+            }
+          },
+          "source": {
+            "required": [
+              "checker"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "audience": {
+            "const": "practitioner"
+          }
+        },
+        "required": [
+          "audience"
+        ]
+      },
+      "then": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "presentation": {
+                  "properties": {
+                    "next_actions": {
+                      "minItems": 1
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "audience": {
+            "const": "adopter"
+          }
+        },
+        "required": [
+          "audience"
+        ]
+      },
+      "then": {
+        "required": [
+          "adoption"
+        ]
+      }
+    }
+  ],
+  "$defs": {
+    "count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "nonEmptyStringList": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "toolIdentity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "version"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "artifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "schema_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "description": {
+          "type": "string"
+        }
+      }
+    },
+    "evidenceRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "id"
+      ],
+      "properties": {
+        "source": {
+          "enum": [
+            "assurance_matrix_row",
+            "claimbook_row",
+            "proof_certificate",
+            "outcome_projection_row",
+            "transformation_cell",
+            "trust_inventory",
+            "external_check",
+            "field_effectiveness_case",
+            "audit_finding",
+            "adoption_context",
+            "artifact"
+          ]
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "subject",
+        "claim",
+        "state",
+        "detail",
+        "scope",
+        "freshness",
+        "assumptions",
+        "provenance",
+        "presentation"
+      ],
+      "properties": {
+        "subject": {
+          "type": "string",
+          "minLength": 1
+        },
+        "claim": {
+          "type": "string",
+          "minLength": 1
+        },
+        "state": {
+          "enum": [
+            "deductively_established",
+            "bounded",
+            "heuristic",
+            "observational",
+            "assumed",
+            "identity_only",
+            "inconsistent",
+            "unknown",
+            "unsupported",
+            "stale",
+            "unchecked"
+          ]
+        },
+        "detail": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "established",
+            "non_established",
+            "bounds"
+          ],
+          "properties": {
+            "established": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "non_established": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "bounds": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "profile_summary": {
+              "type": "string"
+            }
+          }
+        },
+        "freshness": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "state"
+          ],
+          "properties": {
+            "state": {
+              "enum": [
+                "current",
+                "stale",
+                "unchecked",
+                "not_applicable"
+              ]
+            },
+            "certificate_integrity": {
+              "enum": [
+                "match",
+                "mismatch",
+                "incomparable_version",
+                "absent"
+              ]
+            },
+            "detail": {
+              "type": "string"
+            }
+          }
+        },
+        "assumptions": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "assumed_clauses",
+            "limiting_premises",
+            "trusted_declaration"
+          ],
+          "properties": {
+            "assumed_clauses": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "limiting_premises": {
+              "type": "array",
+              "items": {
+                "type": "object"
+              }
+            },
+            "trusted_declaration": {
+              "type": "boolean"
+            }
+          }
+        },
+        "semantic_profile": {
+          "type": "object"
+        },
+        "correspondence": {
+          "type": "object"
+        },
+        "observation": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "status",
+            "supporting",
+            "contradicting",
+            "neutral"
+          ],
+          "properties": {
+            "status": {
+              "type": "string",
+              "minLength": 1
+            },
+            "supporting": {
+              "$ref": "#/$defs/count"
+            },
+            "contradicting": {
+              "$ref": "#/$defs/count"
+            },
+            "neutral": {
+              "$ref": "#/$defs/count"
+            }
+          }
+        },
+        "negative_controls": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "status",
+            "detail",
+            "tested",
+            "killed",
+            "survived",
+            "unanalyzable",
+            "surviving"
+          ],
+          "properties": {
+            "status": {
+              "type": "string",
+              "minLength": 1
+            },
+            "detail": {
+              "type": "string"
+            },
+            "tested": {
+              "$ref": "#/$defs/count"
+            },
+            "killed": {
+              "$ref": "#/$defs/count"
+            },
+            "survived": {
+              "$ref": "#/$defs/count"
+            },
+            "unanalyzable": {
+              "$ref": "#/$defs/count"
+            },
+            "surviving": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "external_check": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "check",
+            "reported_outcome"
+          ],
+          "properties": {
+            "check": {
+              "type": "string",
+              "minLength": 1
+            },
+            "reported_outcome": {
+              "enum": [
+                "passed",
+                "failed",
+                "inconclusive"
+              ]
+            },
+            "changed_dimensions": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "provenance": {
+              "type": "object"
+            }
+          }
+        },
+        "failure_context": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "outcome_class"
+          ],
+          "properties": {
+            "outcome_class": {
+              "enum": [
+                "passed",
+                "refuted",
+                "contradictory_spec",
+                "vacuous",
+                "timeout",
+                "resource_limit",
+                "unsupported_fragment",
+                "encoding_error",
+                "unknown"
+              ]
+            },
+            "failure_type": {
+              "type": "string"
+            },
+            "failed_clause": {
+              "type": "string"
+            },
+            "location": {
+              "type": "object"
+            },
+            "counterexample": {
+              "type": "object"
+            },
+            "counterexample_fidelity": {
+              "enum": [
+                "exact",
+                "bounded",
+                "approximate"
+              ]
+            },
+            "counterexample_provenance": {
+              "type": "object"
+            },
+            "counterexample_artifact": {
+              "$ref": "#/$defs/artifact"
+            },
+            "replay_command": {
+              "type": "string"
+            },
+            "repair_hint": {
+              "type": "string"
+            }
+          }
+        },
+        "provenance": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/evidenceRef"
+          }
+        },
+        "artifacts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/artifact"
+          }
+        },
+        "presentation": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "summary",
+            "next_actions"
+          ],
+          "properties": {
+            "summary": {
+              "type": "string",
+              "minLength": 1
+            },
+            "counterexample_summary": {
+              "type": "string"
+            },
+            "repair_direction": {
+              "type": "string"
+            },
+            "next_actions": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kind",
+                  "reason"
+                ],
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "none",
+                      "inspect_counterexample",
+                      "repair_contract_or_body",
+                      "reduce_unsupported_fragment",
+                      "increase_solver_budget",
+                      "refresh_evidence",
+                      "supply_missing_evidence",
+                      "inspect_correspondence",
+                      "run_consumer_recheck",
+                      "review_trust_boundary",
+                      "human_review"
+                    ]
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "target": {
+                    "type": "string"
+                  },
+                  "command": {
+                    "type": "string"
+                  },
+                  "artifact": {
+                    "$ref": "#/$defs/artifact"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "adoptionAssessment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "level",
+        "detail"
+      ],
+      "properties": {
+        "level": {
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "unknown"
+          ]
+        },
+        "detail": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  }
+}

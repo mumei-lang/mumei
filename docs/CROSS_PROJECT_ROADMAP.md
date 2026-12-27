@@ -279,6 +279,9 @@ The immediate actions are tracked as implementation issues and must remain small
    **U0/U1 implementation:** [#3242](https://github.com/mumei-lang/mumei/pull/3242)
    pins the first-run UX baseline and [#3243](https://github.com/mumei-lang/mumei/pull/3243)
    implements the initial first-run and output-hygiene slice.
+   **U2 implementation:** [#3245](https://github.com/mumei-lang/mumei/pull/3245)
+   defines the `assurance_rendering/v1` persona projection contract over canonical
+   Assurance Matrix evidence.
 
 ## Verification-Native program: ordered implementation
 
