@@ -1,14 +1,19 @@
 # v0.7.8 release-readiness checklist
 
-This is a checklist for preparing the next patch release, not a release
-decision. The [v0.7.7 release](https://github.com/mumei-lang/mumei/releases/tag/v0.7.7)
+This is a checklist for the release candidate, not a release decision.
+The [v0.7.8 changelog](CHANGELOG.md#078) records the candidate scope.
+**Recommendation: no-go for tagging until the prerequisites below are
+complete and a maintainer explicitly approves the release.** This checklist
+does not create a tag.
+
+The [v0.7.7 release](https://github.com/mumei-lang/mumei/releases/tag/v0.7.7)
 was tagged on 2026-12-23 UTC and published on GitHub on 2026-12-24 UTC.
 Its scope is recorded in the [changelog](CHANGELOG.md#v077-release).
 
-## Current `develop` status
+## Candidate scope
 
-`develop` still reports version `0.7.7` in [Cargo.toml](../Cargo.toml);
-the v0.7.8 candidate and changelog have not been finalized.
+The candidate reports version `0.7.8` in [Cargo.toml](../Cargo.toml).
+This metadata does not signify a published release.
 
 - The first slices of [S1–S5](CROSS_PROJECT_ROADMAP.md#foundational-semantic-depth-program)
   are complete. The post-v0.7.7 work includes versioned core source semantics,
@@ -30,11 +35,10 @@ the v0.7.8 candidate and changelog have not been finalized.
   private key. The tag gate reads the allowlist from `origin/main`, not from
   the tagged commit alone; missing or untrusted keys fail closed. The public
   allowlist is on `main`; it does not establish current key custody.
-- [ ] **Release candidate preparation.** Confirm the candidate scope before
-  finalizing the changelog, bumping the root package and versioned workspace
-  members, updating the lockfile and version-pinned examples/fixtures, and
-  synchronizing the candidate to `main` via reviewed PRs. For v0.7.7, the
-  [version bump](https://github.com/mumei-lang/mumei/pull/2341) went to
+- [ ] **Release candidate preparation.** Review the candidate scope, changelog,
+  root package and versioned workspace members, lockfile, and version-pinned
+  examples/fixtures. Synchronize the candidate to `main` via reviewed PRs.
+  For v0.7.7, the [version bump](https://github.com/mumei-lang/mumei/pull/2341) went to
   `develop` before the [initial `main` sync](https://github.com/mumei-lang/mumei/pull/2342).
 - [ ] **Release candidate validation.** Confirm the candidate commit is on
   `main`, reports version `0.7.8`, and passes the required CI checks. Run

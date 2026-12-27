@@ -20,7 +20,7 @@ For environments without Homebrew, the Pages workflow publishes `scripts/install
 
 ```bash
 curl -fsSL https://mumei-lang.github.io/mumei/install.sh | bash
-curl -fsSL https://mumei-lang.github.io/mumei/install.sh | bash -s -- --version v0.7.7
+curl -fsSL https://mumei-lang.github.io/mumei/install.sh | bash -s -- --version v0.7.8
 ```
 
 To build from source, install LLVM 17 and Z3, then set the LLVM paths used by the Rust bindings:

@@ -1,6 +1,6 @@
 {
   "schema": "mumei.refinement-claim-graph/v1",
-  "version": "0.7.7",
+  "version": "0.7.8",
   "file": "scalar.mm",
   "boundary": "read-only claim-graph projection of disclosed per-layer evidence; it does not rerun or upgrade verification, establish semantic equivalence or compiler correctness, validate certificates, or promote Proof Certificates, Claim Book entries, Seal Grade, Trust Inventory or routing",
   "trusted_base": [

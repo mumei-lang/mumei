@@ -1,5 +1,25 @@
 ## Unreleased
 
+## [0.7.8]
+
+### Verification and evidence
+
+- **Scoped results and repair triage** (#3241, #3243–#3249): verification
+  reports separate outcomes from their evidence limits. Structured
+  `failure_triage` and bounded scalar repair suggestions are additive to
+  the existing JSON; candidates that weaken the contract are marked for review.
+  Opt-in `mumei verify --emit repro` exports replay artifacts for supported
+  scalar counterexamples. A finite replay is not a proof.
+- **Source semantics and correspondence** (#2511, #3053, #3069, #3121,
+  #3134–#3139, #3216): versioned source profiles support canonical-contract
+  binding and drift detection. The read-only refinement claim graph records
+  scoped correspondence, external-checker outcomes, and object-bound runtime
+  observations, with a per-edge trusted-base inventory. These records do not
+  establish end-to-end correctness.
+- **Fail-closed contract checks** (#3015, #3131, #3152, #3164, #3177):
+  fail closed on malformed higher-order contracts, invalid temporal effect
+  state machines, and unconditional no-return FFI calls. Detect signed
+  division overflow with `--check-i64-overflow`.
 - **Wider exact steps and hardware observation replay** (#2116): the
   independent-semantics exact slice (`x86_64_finite_simple_v2`) now also covers
   moves, extensions, `lea`, flag consumers, conditional branches and frame
@@ -37,6 +57,19 @@
   reported as unresolved, and baseline readers continue accepting v1 rows.
   Verifier policy version 98 invalidates verdicts affected by the stricter
   contract handling.
+
+### Getting started
+
+- **CLI and editor** (#3250, #3253): top-level CLI help groups existing
+  commands by workflow. The language server exposes scoped status, a Failure
+  Explainer CodeLens, and code actions for repair candidates.
+- **Examples and CI** (#3251, #3252, #3255, #3257, #3258, #3260, #3261):
+  the L0–L4 learning path leads to an adopter decision pack, shareable scalar
+  examples, CI-checked tutorials and starter templates, and model
+  interoperability guidance. The browser Playground shows recorded results;
+  its optional local runner verifies edits.
+
+## Earlier releases
 
 ### v0.7.7 release
 
