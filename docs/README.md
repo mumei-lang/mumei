@@ -60,6 +60,7 @@ This index assigns every top-level Markdown document in `docs/` to one category.
 ## Getting started
 
 - [Documentation hub](https://github.com/mumei-lang/mumei/blob/develop/docs/README.md) — This categorized index of the Mumei documentation.
+- [Adopter Decision Pack](https://github.com/mumei-lang/mumei/blob/develop/docs/ADOPTER_DECISION_PACK.md) — Fit, costs, evidence limits, and a 10-minute pilot.
 - [Adoption Guide](https://github.com/mumei-lang/mumei/blob/develop/docs/ADOPTION_GUIDE.md) — Minimal safe defaults, first-contract selection, and cross-repository adoption options.
 - [Initial Deterministic-Logic Adoption Profile](https://github.com/mumei-lang/mumei/blob/develop/docs/BEACHHEAD_PROFILE.md) — Candidate domains, audit-language tiers, exclusion rules, and the Lane D measurement baseline.
 - [Claude Code Quickstart](https://github.com/mumei-lang/mumei/blob/develop/docs/CLAUDE_CODE_QUICKSTART.md) — Setup and usage guidance for Claude Code.
