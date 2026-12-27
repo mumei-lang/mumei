@@ -23,6 +23,7 @@
     button:disabled { opacity:.5; cursor:not-allowed; }
     button[aria-pressed="true"] { border-color:var(--accent); background:var(--accent); color:#fff; }
     .row { display:flex; flex-wrap:wrap; gap:.5rem; align-items:center; margin:.6rem 0; }
+    #notice { min-width:0; overflow-wrap:anywhere; }
     .banner { border:1px solid var(--border); border-radius:.4rem; padding:.55rem .8rem; background:var(--surface); }
     .grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%, 460px), 1fr)); gap:1rem; }
     .card { border:1px solid var(--border); border-radius:.6rem; padding:1rem; min-width:0; }
@@ -555,6 +556,13 @@
 <script id="codec">
   const PlaygroundCodec = (() => {
     const MAX_BYTES = 16384;
+    const PUBLIC_URL = "https://mumei-lang.github.io/mumei/docs/playground/";
+    // Local addresses only work on this machine, so links from them point at the public page.
+    function shareUrl(page) {
+      const url = new URL(page);
+      const local = url.protocol === "file:" || ["127.0.0.1", "localhost"].includes(url.hostname);
+      return local ? PUBLIC_URL + url.hash : url.href;
+    }
     function encodeSource(source) {
       const bytes = new TextEncoder().encode(source);
       if (bytes.length > MAX_BYTES) return null;
@@ -581,7 +589,7 @@
       }
       return raw ? { invalid: true } : {};
     }
-    return { encodeSource, decodeSource, parseHash };
+    return { encodeSource, decodeSource, parseHash, shareUrl };
   })();
 </script>
 
@@ -835,11 +843,12 @@
       $("notice").textContent = "Source is too large to share in a link.";
       return;
     }
+    const link = PlaygroundCodec.shareUrl(location.href);
     try {
-      await navigator.clipboard.writeText(location.href);
+      await navigator.clipboard.writeText(link);
       $("notice").textContent = "Link copied.";
     } catch (_) {
-      $("notice").textContent = "Copy the address bar to share this source.";
+      $("notice").textContent = "Copy this link to share the source: " + link;
     }
   });
   window.addEventListener("hashchange", loadHash);

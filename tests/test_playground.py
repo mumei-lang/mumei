@@ -167,6 +167,9 @@ const out = {
     .map((h) => PlaygroundCodec.parseHash(h)),
   big: PlaygroundCodec.encodeSource("x".repeat(16385)),
   empty: PlaygroundCodec.parseHash(""),
+  shared: ["file:///tmp/index.html", "http://127.0.0.1:8765/?port=9#code=YQ",
+           "http://localhost:8000/docs/playground/#code=YQ", "https://example.org/p/#code=YQ"]
+    .map((u) => PlaygroundCodec.shareUrl(u.includes("#") ? u : u + "#code=YQ")),
 };
 console.log(JSON.stringify(out));
 """
@@ -178,6 +181,8 @@ console.log(JSON.stringify(out));
     assert out["bad"] == [{"invalid": True}] * 4
     assert out["big"] is None
     assert out["empty"] == {}
+    public = "https://mumei-lang.github.io/mumei/docs/playground/#code=YQ"
+    assert out["shared"] == [public] * 3 + ["https://example.org/p/#code=YQ"]
 
 
 @pytest.mark.parametrize(
