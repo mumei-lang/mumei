@@ -14,6 +14,35 @@ environment variables; this page remains the narrative guide. For adoption
 ordering, CI maturity, and the cross-repository option-risk taxonomy, see the
 [Cross-Repo Adoption Guide](ADOPTION_GUIDE.md).
 
+## Installation
+
+For environments without Homebrew, the Pages workflow publishes `scripts/install.sh` to `/install.sh`:
+
+```bash
+curl -fsSL https://mumei-lang.github.io/mumei/install.sh | bash
+curl -fsSL https://mumei-lang.github.io/mumei/install.sh | bash -s -- --version v0.7.7
+```
+
+To build from source, install LLVM 17 and Z3, then set the LLVM paths used by the Rust bindings:
+
+```bash
+export LLVM_SYS_170_PREFIX=/usr/lib/llvm-17
+export LIBCLANG_PATH=/usr/lib/x86_64-linux-gnu
+cargo install --path .
+```
+
+For the release and platform requirements, see [Toolchain setup](TOOLCHAIN.md).
+
+## Capabilities
+
+| Area | Capabilities |
+| --- | --- |
+| Language | `atom` contracts, refinement and generic types, traits with checked laws, temporal effects, ownership, borrowing, and structured-concurrency checks. |
+| Verification | `mumei verify` uses Z3 for supported obligations; counterexamples are validated, while `unknown` stays inconclusive and can escalate to Lean. |
+| Evidence & acceptance | `mumei verify --proof-cert`; `mumei verify-cert` with `--toolchain-pin`, `--evidence-pin`, `--runtime-policy`; Claim Book via `mumei claims` and opt-in `--require-dual-checker <LEAN_CERT> <SHA256>`; read-only `mumei inspect-contract`, `mumei inspect-source-hir`, and `mumei inspect-claim-graph`. |
+| Native artifacts | `mumei build --emit llvm-ir` and `--emit c-header`; restricted pure-i64 `mumei native-bundle`; bounded `mumei native-bundle recheck-machine-tv`, not a verified compiler or general equivalence proof. |
+| Tooling | `mumei lsp`, `mumei repl`, the MCP server, `mumei add`, `mumei publish`, and `mumei doc`. |
+
 ## `mumei run`
 
 ```bash
