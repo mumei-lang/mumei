@@ -296,6 +296,7 @@
         </div>
         <span class="badge" id="status-badge"></span>
         <button type="button" class="action-btn" id="copy-code-btn">Copy .mm</button>
+        <button type="button" class="action-btn" id="download-code-btn">Download .mm</button>
         <button type="button" class="action-btn" id="copy-cmd-btn">Copy command</button>
       </div>
 
@@ -337,7 +338,7 @@
     "label": "1. Balance guard (withdraw)",
     "title": "Balance guard — withdraw(balance, amount)",
     "summary": "Missing overdraft precondition lets balance - amount drop below zero; solver reports a validated counterexample and repair candidate.",
-    "reproCommand": "mumei verify examples/scalar_beachhead/withdraw_refuted.mm --emit repro",
+    "reproCommand": "mumei verify withdraw_refuted.mm --emit repro",
     "reproNote": "Emits withdraw_refuted.repro.json and withdraw_refuted.repro.mm with minimized inputs (amount = 1, balance = 0). Finite counterexample replay reproduces one failing input under the recorded model profile and is never a deductive proof.",
     "refuted": {
       "file": "examples/scalar_beachhead/withdraw_refuted.mm",
@@ -389,7 +390,7 @@
     "label": "3. Bounds guard (clamp)",
     "title": "Interval bounds — clamp(x, lo, hi)",
     "summary": "Without lo <= hi, clamping an inverted interval returns lo > hi; solver produces an exact counterexample and suggests lo <= hi.",
-    "reproCommand": "mumei verify examples/scalar_beachhead/clamp_refuted.mm --emit repro",
+    "reproCommand": "mumei verify clamp_refuted.mm --emit repro",
     "reproNote": "Emits clamp_refuted.repro.json and clamp_refuted.repro.mm with minimized inputs (hi = -1, lo = 0, x = -1). Finite replay reproduces the failing input only; it is never a deductive proof.",
     "refuted": {
       "file": "examples/scalar_beachhead/clamp_refuted.mm",
@@ -457,6 +458,7 @@
       const btnRefuted = document.getElementById("btn-refuted");
       const btnVerified = document.getElementById("btn-verified");
       const copyCodeBtn = document.getElementById("copy-code-btn");
+      const downloadCodeBtn = document.getElementById("download-code-btn");
       const copyCmdBtn = document.getElementById("copy-cmd-btn");
       const copyLinkBtn = document.getElementById("copy-link-btn");
 
@@ -527,11 +529,15 @@
         });
       }
 
+      function fileBasename(relPath) {
+        return relPath.split("/").pop() || relPath;
+      }
+
       function render() {
         updateTabs();
         const ex = examples.find((e) => e.id === activeId) || examples[0];
         const state = ex[activeMode];
-        const cmd = "mumei verify " + state.file;
+        const cmd = "mumei verify " + fileBasename(state.file);
 
         titleEl.textContent = ex.title;
         summaryEl.textContent = ex.summary;
@@ -581,9 +587,24 @@
         copyText(ex[activeMode].code, copyCodeBtn, "Copied .mm");
       });
 
+      downloadCodeBtn.addEventListener("click", () => {
+        const ex = examples.find((e) => e.id === activeId) || examples[0];
+        const state = ex[activeMode];
+        const blob = new Blob([state.code], { type: "text/plain;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = fileBasename(state.file);
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        URL.revokeObjectURL(url);
+        flashButton(downloadCodeBtn, "Downloaded");
+      });
+
       copyCmdBtn.addEventListener("click", () => {
         const ex = examples.find((e) => e.id === activeId) || examples[0];
-        copyText("mumei verify " + ex[activeMode].file, copyCmdBtn, "Copied command");
+        copyText("mumei verify " + fileBasename(ex[activeMode].file), copyCmdBtn, "Copied command");
       });
 
       copyLinkBtn.addEventListener("click", () => {
