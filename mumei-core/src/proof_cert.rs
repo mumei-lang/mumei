@@ -28,8 +28,8 @@ pub use authority::{
 pub(crate) use bundle_io::load_certificate_unvalidated;
 pub use bundle_io::{
     compare_loaded_certificate, compare_loaded_escalation_bundle, load_bundle, load_certificate,
-    lookup_bundle_certificate, module_key_from_source, save_certificate, save_escalation_bundle,
-    save_human_review_queue,
+    load_certificate_from_bytes, lookup_bundle_certificate, module_key_from_source,
+    save_certificate, save_escalation_bundle, save_human_review_queue,
 };
 
 pub(crate) use evidence::validate_current_evidence_generation;
@@ -51,13 +51,15 @@ pub use models::{
     CoreBuildIdentity, CostSuccessMetrics, CounterexampleValidationMetadata, EscalationBundle,
     EscalationBundleSummary, EscalationCandidate, HarnessCertificateMetadata, HumanReviewEntry,
     HumanReviewPriority, HumanReviewQueue, IntentFidelity, IntentFidelityMetadata,
-    LeanResultMetadata, ProofBundle, ProofCertificate, ProofEncoding, QuantifierConstraint,
-    SelfCorrectionMetadata, SelfCorrectionSummary, SolverProcessMetadata, TacticSearchMetadata,
-    UnusedHypothesisMetadata, VerificationReuse, ESCALATION_BUNDLE_SCHEMA_VERSION,
+    LeanResultMetadata, ObligationBinding, ProofBundle, ProofCertificate, ProofEncoding,
+    QuantifierConstraint, SecondCheckerOutcome, SecondCheckerRefutation, SelfCorrectionMetadata,
+    SelfCorrectionSummary, SolverProcessMetadata, TacticSearchMetadata, UnusedHypothesisMetadata,
+    VerificationReuse, ESCALATION_BUNDLE_SCHEMA_VERSION,
 };
 
 pub use review::{generate_escalation_bundle, generate_human_review_queue};
 pub use toolchain_pin::{ObservedToolchain, ToolchainPin, ToolchainPinMismatch};
+pub(crate) use validation::{lean_dual_check_audit_passed, lean_result_translator_is_current};
 
 pub fn pin_reproducible_timestamp(cert: &mut ProofCertificate) -> String {
     let original_timestamp = std::mem::replace(
@@ -118,6 +120,8 @@ mod tests {
             forall_constraints: vec![],
             ensures: ensures.to_string(),
             body_expr: body.to_string(),
+            body_span: None,
+            perform_effect_substitutions: Default::default(),
             consumed_params: vec![],
             resources: vec![],
             is_async: false,
@@ -798,7 +802,7 @@ mod tests {
         let (_, root, env) = enum_dependency_fixture("enum E { A(v: i64), B }");
         assert_eq!(
             crate::resolver::compute_proof_hash(&root, &env),
-            "f786f4b69547ea7f36a835158ff853cedc517452fcf967eed74a5de7cfa6fddb"
+            "e61b9254d0d5df4a78e01990f3a4b61b4ac23105f53c8e99d6eb5bd38f4e757d"
         );
     }
 
@@ -1545,6 +1549,8 @@ mod tests {
             consume: false,
             fn_contract_requires: None,
             fn_contract_ensures: None,
+            fn_contract_resources: None,
+            fn_contract_termination: None,
         });
         let mut b = a.clone();
         b.params[0].type_name = Some("u8".to_string());

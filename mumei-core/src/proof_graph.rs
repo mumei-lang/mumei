@@ -554,6 +554,8 @@ mod tests {
             forall_constraints: vec![],
             ensures: ensures.to_string(),
             body_expr: String::new(),
+            body_span: None,
+            perform_effect_substitutions: Default::default(),
             consumed_params: vec![],
             resources: vec![],
             is_async: false,

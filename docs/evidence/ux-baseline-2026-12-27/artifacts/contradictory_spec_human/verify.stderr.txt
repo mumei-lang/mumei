@@ -1,0 +1,14 @@
+  ? Counterexample unvalidated for atom 'identity'
+[31mmumei::verification[0m
+
+  [31m×[0m Verification Error: Spec contradiction in atom 'identity': requires clause is unsatisfiable before proof attempt
+   ╭─[[36;1;4minput.mm:1:1[0m]
+ [2m1[0m │ atom identity(x: i64) -> i64
+   · [35;1m──┬─[0m
+   ·   [35;1m╰── [35;1mverification failed here[0m[0m
+ [2m2[0m │ requires: x > 0 && x < 0;
+   ╰────
+[36m  help: [0mSpecValidation failed before proof attempt (kind: requires_unsat, constraints: ["x > 0 && x < 0"]). The preconditions for atom 'identity' cannot all be true at the same time: x > 0 && x < 0.
+        requires clause is unsatisfiable before proof attempt. Suggested fix: Relax or remove one of the preconditions so the input domain is non-empty. Review: x > 0 && x < 0
+
+❌ Verification: 0 passed, 1 failed, 0 unverifiable, 0 skipped (cached), 0 Lean escalation candidate(s)

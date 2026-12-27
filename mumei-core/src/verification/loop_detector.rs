@@ -1,4 +1,4 @@
-use crate::parser::{parse_body_expr, Atom, Expr, Op, Stmt};
+use crate::parser::{parse_atom_body, Atom, Expr, Op, Stmt};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
@@ -29,7 +29,7 @@ pub struct LoopContext {
 
 /// Detect loops in an atom that may benefit from CEGIS-generated invariants.
 pub fn detect_loops_needing_invariants(atom: &Atom) -> Vec<LoopInfo> {
-    let parsed_body = parse_body_expr(&atom.body_expr);
+    let parsed_body = parse_atom_body(atom);
     let mut loops = Vec::new();
     detect_loops_in_stmt(&parsed_body, &mut loops, atom);
     detect_recursive_loop(atom, &mut loops);

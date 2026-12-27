@@ -280,4 +280,5 @@ pub struct SpannedToken {
     pub line: usize,
     pub col: usize,
     pub len: usize,
+    pub(crate) byte_range: std::ops::Range<usize>,
 }

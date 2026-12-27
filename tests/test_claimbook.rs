@@ -1,5 +1,6 @@
 use mumei_core::proof_cert::{
-    refresh_certificate_integrity, status, LeanResultMetadata, ProofCertificate,
+    refresh_certificate_integrity, status, LeanResultMetadata, ObligationBinding, ProofCertificate,
+    SecondCheckerOutcome, SecondCheckerRefutation,
 };
 use mumei_core::verification;
 use serde_json::{json, Value};
@@ -81,8 +82,313 @@ fn json_report(path: &Path) -> Value {
         .expect("parse claimbook JSON")
 }
 
+fn matrix_row<'a>(matrix: &'a Value, subject: &str, claim: &str) -> &'a Value {
+    matrix["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["subject"] == subject && row["claim"] == claim)
+        .expect("matrix row")
+}
+
+#[test]
+fn assurance_matrix_reports_current_stale_unknown_and_missing_evidence() {
+    let dir = fresh_dir("assurance_matrix");
+    let source = copy_fixture(&dir, "claimbook_upper_states.mm", "main.mm");
+    let report = || {
+        let output = claims(&dir, &source, &["--out-dir", "report"]);
+        assert!(output.status.success(), "{output:?}");
+        let matrix = json_report(&dir.join("report/claimbook.json"))["assurance_matrix"].clone();
+        let markdown = std::fs::read_to_string(dir.join("report/CLAIMBOOK.md")).unwrap();
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(matrix["schema"], "mumei.assurance-matrix/v1");
+        for (state, count) in matrix["by_state"].as_object().unwrap() {
+            assert!(markdown.contains(&format!("{state}={count}")));
+            assert!(stdout.contains(&format!("{state}={count}")));
+            assert_eq!(
+                count.as_u64().unwrap() as usize,
+                matrix["rows"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|row| row["state"] == *state)
+                    .count()
+            );
+        }
+        matrix
+    };
+    let proof_row = "source_to_solver_or_kernel_obligation";
+    let matrix = report();
+    assert_eq!(
+        matrix_row(&matrix, "verified_value", proof_row)["state"],
+        "unchecked"
+    );
+    assert_eq!(
+        matrix_row(
+            &matrix,
+            "module",
+            "native_executable_to_runtime_observation"
+        )["state"],
+        "unchecked"
+    );
+
+    certify(&dir, &source);
+    let matrix = report();
+    let verified = matrix_row(&matrix, "verified_value", proof_row);
+    assert_eq!(verified["state"], "deductively_established");
+    assert_eq!(
+        verified["semantic_profile"]["semantic_model"]["integer_encoding"],
+        "int"
+    );
+    assert_eq!(
+        matrix_row(&matrix, "unsupported_semantics", proof_row)["state"],
+        "unsupported"
+    );
+    assert_eq!(
+        matrix_row(&matrix, "trusted_value", proof_row)["state"],
+        "assumed"
+    );
+
+    let source_text = std::fs::read_to_string(&source).unwrap();
+    std::fs::write(&source, source_text.replacen("body: x;", "body: x + 1;", 1)).unwrap();
+    let matrix = report();
+    let stale = matrix_row(&matrix, "verified_value", proof_row);
+    assert_eq!(stale["state"], "stale");
+    assert!(stale.get("semantic_profile").is_none());
+
+    std::fs::write(
+        &source,
+        "atom increment(x: i64) -> i64 ensures: result == x + 1; body: x + 1;
+         atom refuted(x: i64) -> i64 ensures: result == x; body: increment(x);",
+    )
+    .unwrap();
+    let output = run_in(&dir, &["verify", "--proof-cert", "main.mm"]);
+    assert!(!output.status.success(), "{output:?}");
+    let matrix = report();
+    assert_eq!(
+        matrix_row(&matrix, "refuted", proof_row)["state"],
+        "inconsistent"
+    );
+    assert_eq!(
+        matrix_row(&matrix, "increment", proof_row)["state"],
+        "deductively_established"
+    );
+    let output = claims(
+        &dir,
+        &source,
+        &["--format", "md", "--out-dir", "markdown-only"],
+    );
+    assert!(output.status.success(), "{output:?}");
+    let markdown_dir = dir.join("markdown-only");
+    assert!(!markdown_dir.join("claimbook.json").exists());
+    let markdown = std::fs::read_to_string(markdown_dir.join("CLAIMBOOK.md")).unwrap();
+    let established = markdown
+        .lines()
+        .find(|line| line.starts_with("| increment | source_to_solver_or_kernel_obligation |"))
+        .unwrap();
+    assert!(established.contains("integer encoding: int"));
+    assert!(established.contains("f64 model: exact_rational"));
+    assert!(!markdown.contains("See the JSON matrix"));
+
+    std::fs::write(
+        &source,
+        "atom increment(x: i64) -> i64 ensures: result == x + 1; body: x + 1;
+         atom limited(x: i64) -> i64 ensures: result == x + 1; body: increment(x);",
+    )
+    .unwrap();
+    let output = run_in(
+        &dir,
+        &[
+            "verify",
+            "--proof-cert",
+            "--verifier-resource-limit",
+            "1",
+            "main.mm",
+        ],
+    );
+    assert!(!output.status.success(), "{output:?}");
+    let matrix = report();
+    assert_eq!(
+        matrix_row(&matrix, "limited", proof_row)["state"],
+        "unknown"
+    );
+    assert_eq!(
+        matrix_row(&matrix, "increment", proof_row)["state"],
+        "unknown"
+    );
+}
+
+#[test]
+fn assurance_matrix_does_not_count_missing_samples_or_skipped_controls() {
+    let dir = fresh_dir("matrix_observations");
+    let source = copy_fixture(&dir, "claimbook_atoms.mm", "main.mm");
+    write_harvest(&dir, "harvest.json", "verified_value", 3);
+    let output = claims(
+        &dir,
+        &source,
+        &[
+            "--observations",
+            "harvest.json",
+            "--controls",
+            "--out-dir",
+            "report",
+        ],
+    );
+    assert!(output.status.success(), "{output:?}");
+    let matrix = &json_report(&dir.join("report/claimbook.json"))["assurance_matrix"];
+    let observed = matrix_row(matrix, "verified_value", "runtime_observation");
+    assert_eq!(observed["state"], "observational");
+    assert_eq!(observed["observation"]["supporting"], 1);
+    let missing = matrix_row(matrix, "failing_value", "runtime_observation");
+    assert_eq!(missing["state"], "unchecked");
+    assert_eq!(missing["observation"]["status"], "not_observed");
+    let skipped = matrix_row(matrix, "trusted_value", "negative_controls");
+    assert_eq!(skipped["state"], "unchecked");
+    assert_eq!(skipped["negative_controls"]["status"], "not_checked");
+    assert_eq!(skipped["negative_controls"]["tested"], 0);
+    assert_eq!(matrix["by_state"]["heuristic"], 0);
+}
+
 fn dual_checker_pin(path: &Path) -> String {
     mumei_core::native_bundle::sha256(&std::fs::read(path).expect("read bridge output"))
+}
+
+#[test]
+fn dual_checker_release_compares_explicit_outcomes_bound_to_the_original_obligation() {
+    use SecondCheckerOutcome::{Discharged, Nondecision, Refuted};
+
+    for primary_refuted in [false, true] {
+        let dir = fresh_dir("dual_checker_explicit");
+        let source = copy_fixture(&dir, "dual_checker_release.mm", "dual_checker_release.mm");
+        if primary_refuted {
+            let text = std::fs::read_to_string(&source).unwrap();
+            std::fs::write(&source, text.replace("body: { x + 1 }", "body: { x + 2 }")).unwrap();
+        }
+        let cert_path = certify(&dir, &source);
+        let original: ProofCertificate = serde_json::from_value(json_report(&cert_path)).unwrap();
+        let atom = &original.atoms[0];
+        assert_eq!(
+            atom.z3_check_result,
+            if primary_refuted {
+                status::Z3_SAT
+            } else {
+                status::Z3_UNSAT
+            }
+        );
+        let bridge_path = dir.join("bridge.json");
+        let cases: &[_] = if primary_refuted {
+            &[(Some(Refuted), false, "agreement", "both_refuted")]
+        } else {
+            &[
+                (None, false, "agreement", "both_discharged"),
+                (Some(Discharged), false, "agreement", "both_discharged"),
+                (Some(Refuted), false, "disagreement", "opposite_decisions"),
+                (
+                    Some(Nondecision),
+                    false,
+                    "incomparable",
+                    "second_checker_nondecision",
+                ),
+                (
+                    Some(Discharged),
+                    true,
+                    "incomparable",
+                    "obligation_binding_mismatch",
+                ),
+                (
+                    Some(Refuted),
+                    true,
+                    "incomparable",
+                    "obligation_binding_mismatch",
+                ),
+                (
+                    Some(Nondecision),
+                    true,
+                    "incomparable",
+                    "obligation_binding_mismatch",
+                ),
+            ]
+        };
+        for &(outcome, different, comparison, reason) in cases {
+            let mut checked_atom = atom.clone();
+            if different {
+                checked_atom.name.push_str("_different");
+            }
+            let binding = outcome.map(|_| ObligationBinding::for_atom(&checked_atom));
+            let mut bridge = original.clone();
+            bridge.atoms[0].lean_dual_check = Some(LeanResultMetadata {
+                status: if outcome == Some(Refuted) {
+                    "refuted"
+                } else {
+                    status::LEAN_STATUS_VERIFIED
+                }
+                .into(),
+                theorem_name: "increment_correct".into(),
+                translator_version: verification::LEAN_TRANSLATOR_VERSION.into(),
+                bridge_lemma_hash: verification::LEAN_BRIDGE_LEMMA_HASH.into(),
+                axiom_audit: Some("passed".into()),
+                kernel_axioms: Some(vec![]),
+                known_witness_used: Some(false),
+                outcome,
+                obligation_binding: binding,
+                refutation: (outcome == Some(Refuted)).then(|| SecondCheckerRefutation {
+                    assignments: [("x".into(), "0".into())].into(),
+                    violated_clause: Some("ensures".into()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            });
+            std::fs::write(&bridge_path, serde_json::to_vec(&bridge).unwrap()).unwrap();
+            let output = claims(
+                &dir,
+                &source,
+                &[
+                    "--require-dual-checker",
+                    bridge_path.to_str().unwrap(),
+                    &dual_checker_pin(&bridge_path),
+                ],
+            );
+            let accepted = reason == "both_discharged";
+            assert_eq!(
+                output.status.code(),
+                Some(i32::from(!accepted)),
+                "{reason}: {output:?}"
+            );
+            let report = &json_report(&dir.join("claimbook.json"))["dual_checker_release"];
+            let atom_report = &report["atoms"][0];
+            let bound = outcome.is_some() && !different;
+            assert_eq!(report["accepted"], accepted);
+            assert_eq!(report["blockers"], json!([]));
+            assert_eq!(report["agreement"], u32::from(comparison == "agreement"));
+            assert_eq!(
+                report["comparable"],
+                u32::from(comparison != "incomparable")
+            );
+            assert_eq!(
+                report["incomparable"],
+                u32::from(comparison == "incomparable")
+            );
+            assert_eq!(atom_report["comparison"], comparison);
+            assert_eq!(atom_report["reason"], reason);
+            assert_eq!(atom_report["obligation_bound"], bound);
+            if let Some(outcome) = outcome {
+                let wire_outcome = match outcome {
+                    Discharged => "discharged",
+                    Refuted => "refuted",
+                    Nondecision => "nondecision",
+                };
+                assert_eq!(atom_report["second_checker_outcome"], wire_outcome);
+                let markdown = std::fs::read_to_string(dir.join("CLAIMBOOK.md")).unwrap();
+                let binding_text = if bound { "yes" } else { "no" };
+                assert!(markdown.contains(&format!(
+                    "| `increment` | `{comparison}` | `{reason}` | `{wire_outcome}` | {binding_text} |"
+                )));
+            } else {
+                assert!(atom_report.get("second_checker_outcome").is_none());
+            }
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }
 
 #[test]
@@ -386,6 +692,22 @@ fn external_check_claim_reports_freshness_without_upgrading_verdict() {
             .unwrap()
             .remove("external_check")
             .unwrap();
+        let matrix = &mut value["assurance_matrix"];
+        let expected_state = if projection["status"] == "stale" {
+            "stale"
+        } else {
+            "identity_only"
+        };
+        assert_eq!(
+            matrix_row(matrix, "module", "external_check")["state"],
+            expected_state
+        );
+        matrix["rows"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|row| row["claim"] != "external_check");
+        matrix["by_state"][expected_state] =
+            baseline["assurance_matrix"]["by_state"][expected_state].clone();
         assert_eq!(value, baseline);
         let markdown = std::fs::read_to_string(dir.join("report/CLAIMBOOK.md")).unwrap();
         (
@@ -648,6 +970,12 @@ fn without_discrimination(mut report: Value) -> Value {
         .as_object_mut()
         .expect("summary object")
         .remove("by_discrimination");
+    let matrix = &mut report["assurance_matrix"];
+    matrix["rows"]
+        .as_array_mut()
+        .expect("assurance matrix rows")
+        .retain(|row| row["claim"] != "negative_controls");
+    matrix["by_state"]["heuristic"] = json!(0);
     report
 }
 
@@ -1595,6 +1923,14 @@ fn controls_results_attach_to_claims_and_render_summary() {
 
     let report = json_report(&out_dir.join("claimbook.json"));
     assert_eq!(without_discrimination(report.clone()), plain_report);
+    for name in ["strong", "weak"] {
+        let row = matrix_row(&report["assurance_matrix"], name, "negative_controls");
+        assert_eq!(row["state"], "heuristic");
+        assert_eq!(
+            row["negative_controls"],
+            atom(&report, name)["discrimination"]
+        );
+    }
     let strong = atom(&report, "strong")["discrimination"].clone();
     assert_eq!(strong["status"], "discriminating");
     assert_eq!(strong["survived"], 0);
@@ -3757,16 +4093,24 @@ fn unparsable_certificate_and_input_return_exit_four() {
 /// `mumei.evidence-requirement-list/v1`, run `evidence accept
 /// --requirement-list` and return (requirement_list, evidence, acceptance).
 fn acceptance_triple(dir: &Path) -> (PathBuf, PathBuf, PathBuf) {
+    acceptance_triple_with_produced_at(dir, Some("2026-12-24T00:00:00Z"))
+}
+
+fn acceptance_triple_with_produced_at(
+    dir: &Path,
+    produced_at: Option<&str>,
+) -> (PathBuf, PathBuf, PathBuf) {
     let source = copy_fixture(dir, "semantic_contract_clamp.mm", "ev.mm");
-    let verify = run_in(
-        dir,
-        &[
-            "evidence",
-            "verify-source",
-            source.to_str().expect("UTF-8 path"),
-            "--json",
-        ],
-    );
+    let mut args = vec![
+        "evidence",
+        "verify-source",
+        source.to_str().expect("UTF-8 path"),
+        "--json",
+    ];
+    if let Some(produced_at) = produced_at {
+        args.extend(["--produced-at", produced_at]);
+    }
+    let verify = run_in(dir, &args);
     assert!(verify.status.success());
     let record = dir.join("record.json");
     std::fs::write(&record, &verify.stdout).expect("write record");
@@ -3954,5 +4298,578 @@ fn require_evidence_acceptance_gates_every_declared_triple() {
         Some(0),
         "gate rejected two promotable triples\nstderr:\n{}",
         String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[derive(Clone)]
+struct TrustFixtureSpec {
+    wrong_signing_key: bool,
+    revoke_key: bool,
+    envelope_produced_at: Option<String>,
+    policy_tool_name: Option<String>,
+    revocation_version: u64,
+}
+
+impl Default for TrustFixtureSpec {
+    fn default() -> Self {
+        Self {
+            wrong_signing_key: false,
+            revoke_key: false,
+            envelope_produced_at: None,
+            policy_tool_name: None,
+            revocation_version: 2,
+        }
+    }
+}
+
+fn write_consumer_trust_fixture(dir: &Path, record: &Path, spec: &TrustFixtureSpec) -> PathBuf {
+    use mumei_core::producer_signature::{decode_secret_key, sign};
+
+    // Obviously fake sentinel key material (AGENTS.md: never a real-looking secret).
+    const PRODUCER_SECRET: &str =
+        "1111111111111111111111111111111111111111111111111111111111111111";
+    const WRONG_PRODUCER_SECRET: &str =
+        "3333333333333333333333333333333333333333333333333333333333333333";
+    const ROOT_SECRET: &str = "2222222222222222222222222222222222222222222222222222222222222222";
+    const REVOCATION_ROOT_SECRET: &str =
+        "4444444444444444444444444444444444444444444444444444444444444444";
+
+    let record_bytes = std::fs::read(record).expect("read evidence record");
+    let record_json: Value = serde_json::from_slice(&record_bytes).expect("parse evidence record");
+    let producer_key = decode_secret_key(PRODUCER_SECRET).expect("decode producer key");
+    let producer_public = hex::encode(producer_key.verifying_key().as_bytes());
+    let signing_secret = if spec.wrong_signing_key {
+        WRONG_PRODUCER_SECRET
+    } else {
+        PRODUCER_SECRET
+    };
+    let signing_key = decode_secret_key(signing_secret).expect("decode signing key");
+    let produced_at = spec
+        .envelope_produced_at
+        .as_deref()
+        .unwrap_or("2026-12-24T00:00:00Z");
+    let envelope = serde_json::to_value(
+        sign(&record_bytes, &signing_key, "producer-a", Some(produced_at)).expect("sign evidence"),
+    )
+    .expect("serialize envelope");
+    let envelope_bytes = serde_json::to_vec_pretty(&envelope).expect("encode envelope");
+
+    let root_key = decode_secret_key(ROOT_SECRET).expect("decode root key");
+    let root_public = hex::encode(root_key.verifying_key().as_bytes());
+    let registry_bytes = serde_json::to_vec_pretty(&json!({
+        "schema_version": "mumei.producer-key-registry/v1",
+        "registry": {
+            "producer-a": {
+                "principal": "producer-principal",
+                "not_before": "2026-01-01T00:00:00Z",
+                "not_after": "2027-01-01T00:00:00Z"
+            }
+        }
+    }))
+    .expect("encode registry");
+    let registry_signature = serde_json::to_value(
+        sign(&registry_bytes, &root_key, "root", None).expect("sign registry"),
+    )
+    .expect("serialize registry signature");
+    let registry_signature_bytes =
+        serde_json::to_vec_pretty(&registry_signature).expect("encode registry signature");
+
+    let revoked_keys = if spec.revoke_key {
+        json!(["producer-a"])
+    } else {
+        json!([])
+    };
+    let revocation_bytes = serde_json::to_vec_pretty(&json!({
+        "schema_version": "mumei.key-revocation-list/v2",
+        "list_version": spec.revocation_version,
+        "issued_at": "2026-12-23T00:00:00Z",
+        "not_after": "2026-12-25T00:00:00Z",
+        "revoked_keys": revoked_keys
+    }))
+    .expect("encode revocation list");
+    let revocation_root_key =
+        decode_secret_key(REVOCATION_ROOT_SECRET).expect("decode revocation root key");
+    let revocation_root_public = hex::encode(revocation_root_key.verifying_key().as_bytes());
+    let revocation_signature = serde_json::to_value(
+        sign(&revocation_bytes, &revocation_root_key, "root", None).expect("sign revocation list"),
+    )
+    .expect("serialize revocation signature");
+    let revocation_signature_bytes =
+        serde_json::to_vec_pretty(&revocation_signature).expect("encode revocation signature");
+
+    let provenance = &record_json["provenance"];
+    let adapter = &provenance["adapter"];
+    let tool = &provenance["tool"];
+    let tool_name = spec
+        .policy_tool_name
+        .clone()
+        .unwrap_or_else(|| tool["name"].as_str().expect("tool name string").to_owned());
+    let policy_bytes = serde_json::to_vec_pretty(&json!({
+        "schema_version": "mumei.evidence-consumer-trust-policy/v1",
+        "producer_key_id": "producer-a",
+        "producer_public_key": producer_public,
+        "registry_root_public_key": root_public,
+        "revocation_root_public_key": revocation_root_public,
+        "max_age_seconds": 7200,
+        "min_revocation_list_version": 2,
+        "required_provenance": {
+            "adapter_id": adapter["id"],
+            "adapter_version": adapter["version"],
+            "adapter_protocol_version": adapter["protocol_version"],
+            "tool_name": tool_name,
+            "tool_version": tool["version"],
+            "configuration_fingerprint": provenance["configuration_fingerprint"]
+        }
+    }))
+    .expect("encode policy");
+
+    let trust_dir = dir.join("trust");
+    std::fs::create_dir_all(&trust_dir).expect("create trust directory");
+    let files = [
+        ("policy.json", &policy_bytes),
+        ("evidence.sig.json", &envelope_bytes),
+        ("registry.json", &registry_bytes),
+        ("registry.sig.json", &registry_signature_bytes),
+        ("revocation.json", &revocation_bytes),
+        ("revocation.sig.json", &revocation_signature_bytes),
+    ];
+    for (name, bytes) in files {
+        std::fs::write(trust_dir.join(name), bytes).expect("write trust artifact");
+    }
+    let pin = |path: &str, bytes: &[u8]| {
+        json!({
+            "path": path,
+            "sha256": mumei_core::native_bundle::sha256(bytes)
+        })
+    };
+    let manifest = json!({
+        "schema_version": "mumei.evidence-consumer-trust-inputs/v1",
+        "consumer_trust_policy": pin("trust/policy.json", &policy_bytes),
+        "producer_signature": pin("trust/evidence.sig.json", &envelope_bytes),
+        "key_registry": pin("trust/registry.json", &registry_bytes),
+        "registry_signature": pin("trust/registry.sig.json", &registry_signature_bytes),
+        "revocation_list": pin("trust/revocation.json", &revocation_bytes),
+        "revocation_signature": pin("trust/revocation.sig.json", &revocation_signature_bytes)
+    });
+    let manifest_path = dir.join("consumer-trust-inputs.json");
+    std::fs::write(
+        &manifest_path,
+        serde_json::to_vec_pretty(&manifest).expect("encode trust inputs"),
+    )
+    .expect("write trust inputs");
+    manifest_path
+}
+
+fn claims_with_consumer_trust_paths(
+    dir: &Path,
+    source: &Path,
+    requirement_list: &Path,
+    record: &Path,
+    acceptance: &Path,
+    manifest: &Path,
+    reference_time: &str,
+) -> Output {
+    claims(
+        dir,
+        source,
+        &[
+            "--require-evidence-acceptance",
+            requirement_list.to_str().expect("UTF-8 path"),
+            record.to_str().expect("UTF-8 path"),
+            acceptance.to_str().expect("UTF-8 path"),
+            "--require-evidence-consumer-trust-inputs",
+            manifest.to_str().expect("UTF-8 path"),
+            "--reference-time",
+            reference_time,
+        ],
+    )
+}
+
+fn run_claims_with_consumer_trust(spec: TrustFixtureSpec, reference_time: &str) -> Output {
+    let dir = fresh_dir("consumer-trust");
+    let source = copy_fixture(&dir, "claimbook_atoms.mm", "main.mm");
+    let (requirement_list, record, acceptance) = acceptance_triple(&dir);
+    let manifest = write_consumer_trust_fixture(&dir, &record, &spec);
+    claims_with_consumer_trust_paths(
+        &dir,
+        &source,
+        &requirement_list,
+        &record,
+        &acceptance,
+        &manifest,
+        reference_time,
+    )
+}
+
+#[test]
+fn require_evidence_consumer_trust_inputs_accepts_signed_single_evidence() {
+    let output =
+        run_claims_with_consumer_trust(TrustFixtureSpec::default(), "2026-12-24T01:00:00Z");
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "consumer trust gate rejected a valid signed input\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn require_evidence_consumer_trust_inputs_accepts_every_corresponding_triple() {
+    let dir = fresh_dir("consumer-trust-multi");
+    let source = copy_fixture(&dir, "claimbook_atoms.mm", "main.mm");
+    let (requirement_list, record, acceptance) = acceptance_triple(&dir);
+    let manifest = write_consumer_trust_fixture(&dir, &record, &TrustFixtureSpec::default());
+    let (req, ev, acc, trust) = (
+        requirement_list.to_str().expect("UTF-8 path"),
+        record.to_str().expect("UTF-8 path"),
+        acceptance.to_str().expect("UTF-8 path"),
+        manifest.to_str().expect("UTF-8 path"),
+    );
+    let relative_trust = "consumer-trust-inputs.json";
+    let output = claims(
+        &dir,
+        &source,
+        &[
+            "--require-evidence-acceptance",
+            req,
+            ev,
+            acc,
+            "--require-evidence-acceptance",
+            req,
+            ev,
+            acc,
+            "--require-evidence-consumer-trust-inputs",
+            trust,
+            "--require-evidence-consumer-trust-inputs",
+            relative_trust,
+            "--reference-time",
+            "2026-12-24T01:00:00Z",
+        ],
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "consumer trust gate rejected two corresponding triples\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn require_evidence_consumer_trust_inputs_do_not_echo_input_bytes() {
+    let sentinel = "UNTRUSTED_INPUT_SENTINEL";
+    let dir = fresh_dir("consumer-trust-no-echo");
+    let source = copy_fixture(&dir, "claimbook_atoms.mm", "main.mm");
+    let (requirement_list, record, acceptance) = acceptance_triple(&dir);
+    let manifest = write_consumer_trust_fixture(&dir, &record, &TrustFixtureSpec::default());
+    let policy_path = dir.join("trust/policy.json");
+    let mut policy: Value =
+        serde_json::from_slice(&std::fs::read(&policy_path).expect("read policy"))
+            .expect("parse policy");
+    policy["schema_version"] = json!(sentinel);
+    let policy_bytes = serde_json::to_vec_pretty(&policy).expect("encode invalid policy");
+    std::fs::write(&policy_path, &policy_bytes).expect("write invalid policy");
+    let mut inputs: Value =
+        serde_json::from_slice(&std::fs::read(&manifest).expect("read trust inputs"))
+            .expect("parse trust inputs");
+    inputs["consumer_trust_policy"]["sha256"] =
+        json!(mumei_core::native_bundle::sha256(&policy_bytes));
+    std::fs::write(
+        &manifest,
+        serde_json::to_vec_pretty(&inputs).expect("encode trust inputs"),
+    )
+    .expect("write trust inputs");
+    let output = claims_with_consumer_trust_paths(
+        &dir,
+        &source,
+        &requirement_list,
+        &record,
+        &acceptance,
+        &manifest,
+        "2026-12-24T01:00:00Z",
+    );
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("invalid consumer trust policy"),
+        "stderr:\n{stderr}"
+    );
+    assert!(!stderr.contains(sentinel), "stderr:\n{stderr}");
+}
+
+#[test]
+fn require_evidence_consumer_trust_inputs_rejects_digest_mismatch() {
+    let dir = fresh_dir("consumer-trust-digest");
+    let source = copy_fixture(&dir, "claimbook_atoms.mm", "main.mm");
+    let (requirement_list, record, acceptance) = acceptance_triple(&dir);
+    let manifest = write_consumer_trust_fixture(&dir, &record, &TrustFixtureSpec::default());
+    let envelope = dir.join("trust/evidence.sig.json");
+    let mut bytes = std::fs::read(&envelope).expect("read signature envelope");
+    bytes.push(b'\n');
+    std::fs::write(&envelope, bytes).expect("tamper signature envelope");
+    let output = claims_with_consumer_trust_paths(
+        &dir,
+        &source,
+        &requirement_list,
+        &record,
+        &acceptance,
+        &manifest,
+        "2026-12-24T01:00:00Z",
+    );
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("digest mismatch"), "stderr:\n{stderr}");
+}
+
+#[cfg(unix)]
+#[test]
+fn require_evidence_consumer_trust_inputs_rejects_symlinked_artifacts() {
+    let dir = fresh_dir("consumer-trust-symlink");
+    let source = copy_fixture(&dir, "claimbook_atoms.mm", "main.mm");
+    let (requirement_list, record, acceptance) = acceptance_triple(&dir);
+    let manifest = write_consumer_trust_fixture(&dir, &record, &TrustFixtureSpec::default());
+    let policy = dir.join("trust/policy.json");
+    let target = dir.join("trust/policy-target.json");
+    std::fs::rename(&policy, &target).expect("move policy target");
+    std::os::unix::fs::symlink(&target, &policy).expect("create policy symlink");
+    let output = claims_with_consumer_trust_paths(
+        &dir,
+        &source,
+        &requirement_list,
+        &record,
+        &acceptance,
+        &manifest,
+        "2026-12-24T01:00:00Z",
+    );
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("could not read pinned input"),
+        "stderr:\n{stderr}"
+    );
+}
+
+#[test]
+fn require_evidence_consumer_trust_inputs_rejects_failed_trust_dimensions() {
+    let wrong_key = TrustFixtureSpec {
+        wrong_signing_key: true,
+        ..Default::default()
+    };
+    let revoked = TrustFixtureSpec {
+        revoke_key: true,
+        ..Default::default()
+    };
+    let wrong_provenance = TrustFixtureSpec {
+        policy_tool_name: Some("wrong-tool".to_owned()),
+        ..Default::default()
+    };
+    let mismatched_time = TrustFixtureSpec {
+        envelope_produced_at: Some("2026-12-24T00:00:01Z".to_owned()),
+        ..Default::default()
+    };
+    let old_revocation = TrustFixtureSpec {
+        revocation_version: 1,
+        ..Default::default()
+    };
+
+    for (spec, expected) in [
+        (wrong_key, "signature_valid"),
+        (revoked, "key_not_revoked"),
+        (wrong_provenance, "required_provenance"),
+        (mismatched_time, "produced_at_signed"),
+        (old_revocation, "revocation_list_current"),
+    ] {
+        let output = run_claims_with_consumer_trust(spec, "2026-12-24T01:00:00Z");
+        assert_eq!(output.status.code(), Some(1), "{expected}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("--require-evidence-consumer-trust-inputs"),
+            "{expected}\nstderr:\n{stderr}"
+        );
+        assert!(stderr.contains(expected), "stderr:\n{stderr}");
+    }
+
+    let stale = run_claims_with_consumer_trust(TrustFixtureSpec::default(), "2026-12-24T03:00:01Z");
+    assert_eq!(stale.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&stale.stderr);
+    assert!(stderr.contains("envelope_fresh"), "stderr:\n{stderr}");
+}
+
+#[test]
+fn require_evidence_consumer_trust_inputs_rejects_future_envelope_time() {
+    let dir = fresh_dir("consumer-trust-future");
+    let source = copy_fixture(&dir, "claimbook_atoms.mm", "main.mm");
+    let (requirement_list, record, acceptance) =
+        acceptance_triple_with_produced_at(&dir, Some("2026-12-24T02:00:00Z"));
+    let manifest = write_consumer_trust_fixture(
+        &dir,
+        &record,
+        &TrustFixtureSpec {
+            envelope_produced_at: Some("2026-12-24T02:00:00Z".to_owned()),
+            ..Default::default()
+        },
+    );
+    let output = claims_with_consumer_trust_paths(
+        &dir,
+        &source,
+        &requirement_list,
+        &record,
+        &acceptance,
+        &manifest,
+        "2026-12-24T01:00:00Z",
+    );
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("envelope_fresh"), "stderr:\n{stderr}");
+}
+
+#[test]
+fn consumer_trust_pass_cannot_rescue_descriptor_mismatch() {
+    let dir = fresh_dir("consumer-trust-descriptor-mismatch");
+    let source = copy_fixture(&dir, "claimbook_atoms.mm", "main.mm");
+    let (requirement_list, record, acceptance) = acceptance_triple(&dir);
+    let manifest = write_consumer_trust_fixture(&dir, &record, &TrustFixtureSpec::default());
+    let mut descriptor: Value =
+        serde_json::from_slice(&std::fs::read(&acceptance).expect("read acceptance"))
+            .expect("parse acceptance");
+    descriptor["evidence_fingerprint"] = json!("0".repeat(64));
+    std::fs::write(
+        &acceptance,
+        serde_json::to_vec_pretty(&descriptor).expect("encode acceptance"),
+    )
+    .expect("write mismatched acceptance");
+    let output = claims_with_consumer_trust_paths(
+        &dir,
+        &source,
+        &requirement_list,
+        &record,
+        &acceptance,
+        &manifest,
+        "2026-12-24T01:00:00Z",
+    );
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("--require-evidence-acceptance"),
+        "stderr:\n{stderr}"
+    );
+    assert!(
+        !stderr.contains("consumer trust verification failed"),
+        "stderr:\n{stderr}"
+    );
+}
+
+#[test]
+fn require_evidence_consumer_trust_inputs_rejects_missing_record_produced_at() {
+    let dir = fresh_dir("consumer-trust-missing-time");
+    let source = copy_fixture(&dir, "claimbook_atoms.mm", "main.mm");
+    let (requirement_list, record, acceptance) = acceptance_triple_with_produced_at(&dir, None);
+    let manifest = write_consumer_trust_fixture(&dir, &record, &TrustFixtureSpec::default());
+    let output = claims_with_consumer_trust_paths(
+        &dir,
+        &source,
+        &requirement_list,
+        &record,
+        &acceptance,
+        &manifest,
+        "2026-12-24T01:00:00Z",
+    );
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("produced_at_signed"), "stderr:\n{stderr}");
+}
+
+#[test]
+fn require_evidence_consumer_trust_inputs_rejects_evidence_lists() {
+    let dir = fresh_dir("consumer-trust-list");
+    let source = copy_fixture(&dir, "claimbook_atoms.mm", "main.mm");
+    let (requirement_list, record, acceptance) = acceptance_triple(&dir);
+    let manifest = write_consumer_trust_fixture(&dir, &record, &TrustFixtureSpec::default());
+    let record_json: Value =
+        serde_json::from_slice(&std::fs::read(&record).expect("read evidence record"))
+            .expect("parse evidence record");
+    let list = dir.join("evidence-list.json");
+    std::fs::write(
+        &list,
+        serde_json::to_vec_pretty(&json!({
+            "schema_version": "mumei.verification-evidence-list/v1",
+            "evidence": [record_json]
+        }))
+        .expect("encode evidence list"),
+    )
+    .expect("write evidence list");
+    let output = claims(
+        &dir,
+        &source,
+        &[
+            "--require-evidence-acceptance",
+            requirement_list.to_str().expect("UTF-8 path"),
+            list.to_str().expect("UTF-8 path"),
+            acceptance.to_str().expect("UTF-8 path"),
+            "--require-evidence-consumer-trust-inputs",
+            manifest.to_str().expect("UTF-8 path"),
+            "--reference-time",
+            "2026-12-24T01:00:00Z",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("evidence is not one closed v1 record"),
+        "stderr:\n{stderr}"
+    );
+}
+
+#[test]
+fn consumer_trust_inputs_require_matching_triples_and_reference_time() {
+    let dir = fresh_dir("consumer-trust-usage");
+    let source = copy_fixture(&dir, "claimbook_atoms.mm", "main.mm");
+    let missing = dir.join("missing.json");
+    let missing = missing.to_str().expect("UTF-8 path");
+    let output = claims(
+        &dir,
+        &source,
+        &[
+            "--require-evidence-consumer-trust-inputs",
+            missing,
+            "--reference-time",
+            "2026-12-24T01:00:00Z",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(4));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("once per --require-evidence-acceptance triple"),
+        "stderr:\n{stderr}"
+    );
+
+    let output = claims(
+        &dir,
+        &source,
+        &["--require-evidence-consumer-trust-inputs", missing],
+    );
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("--reference-time"), "stderr:\n{stderr}");
+
+    let output = claims(&dir, &source, &["--reference-time", "2026-12-24T01:00:00Z"]);
+    assert_eq!(output.status.code(), Some(2));
+
+    let (requirement_list, record, acceptance) = acceptance_triple(&dir);
+    let manifest = write_consumer_trust_fixture(&dir, &record, &TrustFixtureSpec::default());
+    let output = claims_with_consumer_trust_paths(
+        &dir,
+        &source,
+        &requirement_list,
+        &record,
+        &acceptance,
+        &manifest,
+        "not-a-time",
+    );
+    assert_eq!(output.status.code(), Some(4));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("--reference-time must be an RFC 3339 timestamp"),
+        "stderr:\n{stderr}"
     );
 }

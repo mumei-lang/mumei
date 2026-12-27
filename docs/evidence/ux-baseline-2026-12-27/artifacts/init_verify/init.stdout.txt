@@ -1,0 +1,15 @@
+🗡️  Created new Mumei project 'sample'
+
+  sample/
+  ├── mumei.toml
+  ├── .gitignore
+  ├── dist/
+  └── src/
+      └── main.mm
+
+Get started:
+  cd sample
+  mumei build src/main.mm -o dist/output
+  mumei verify src/main.mm
+  mumei check src/main.mm
+  mumei inspect                           # inspect environment

@@ -38,6 +38,8 @@ fn make_atom(name: &str, trust_level: TrustLevel, assumed: bool) -> Atom {
         forall_constraints: vec![],
         ensures: "result >= 0".to_string(),
         body_expr: "1".to_string(),
+        body_span: None,
+        perform_effect_substitutions: Default::default(),
         consumed_params: vec![],
         resources: vec![],
         is_async: false,

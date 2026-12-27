@@ -8,7 +8,7 @@
 //! equivalence remain outside the claim even when this assessment is positive.
 
 use crate::parser::{
-    parse_body_expr_checked, parse_expression_checked, Atom, Expr, Pattern, Stmt, TrustLevel,
+    parse_atom_body_checked, parse_expression_checked, Atom, Expr, Pattern, Stmt, TrustLevel,
 };
 use crate::trust_boundary::classify_trust_boundaries;
 use crate::verification::ModuleEnv;
@@ -202,6 +202,17 @@ fn scan_stmt(stmt: &Stmt, scan: &mut Scan) {
     }
 }
 
+pub(crate) fn body_static_call_surface(stmt: &Stmt) -> (BTreeSet<String>, BTreeSet<String>, bool) {
+    let mut scan = Scan::default();
+    scan_stmt(stmt, &mut scan);
+    (
+        scan.calls.into_iter().map(|(name, _)| name).collect(),
+        scan.binders,
+        !scan.reasons.contains("dynamic_or_first_class_call")
+            && !scan.reasons.contains("unanalyzable_lambda_control_flow"),
+    )
+}
+
 fn scan_spec_expression(source: &str, label: &str, scan: &mut Scan) {
     if source.trim().is_empty() {
         return;
@@ -247,7 +258,7 @@ fn scan_atom_surface(atom: &Atom, module_env: &ModuleEnv) -> Scan {
         scan.binders.insert(param.name.clone());
     }
 
-    match parse_body_expr_checked(&atom.body_expr) {
+    match parse_atom_body_checked(atom) {
         Ok(body) => scan_stmt(&body, &mut scan),
         Err(_) => scan.reason("unparseable_body"),
     }
@@ -292,7 +303,7 @@ impl NodeAssessment {
     }
 }
 
-fn unconditionally_primitive_call(name: &str) -> bool {
+pub(crate) fn unconditionally_primitive_call(name: &str) -> bool {
     matches!(
         name,
         "forall"

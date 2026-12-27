@@ -26,7 +26,7 @@ Large language models can produce programs that look idiomatic, compile, and pas
 
 The central thesis is that Mumei transforms AI-generated software from plausible code into evidence-bearing software artifacts through specification-driven formal verification. Proof backends are arranged as a hierarchy—fast SMT checking first, Lean 4 escalation where needed, and explicit evidence acceptance before a result is treated as assurance. Proof certificates, claim freshness, bounded source-to-machine translation validation, and native-object acceptance records connect verification results to the artifacts they describe, while keeping unknown, unsupported, stale, and externally self-reported results distinct from proofs.
 
-We describe the core language, refinement types, effects, ownership and concurrency checks, algebraic laws, the autonomous generate-verify-fix loop, existing-code audit, verifier orchestration, Lean escalation, and evidence architecture. We evaluate the system along three distinct lanes rather than a single score: in the 2026-11-25 benchmark records, all 71 buggy reference ports were refuted and all 71 fixed ports proven at source-contract level; native-object acceptance for fixed variants varied across repeated runs at 39/71 and 42/71; and the no-LLM existing-code audit detected 11/171 planted defects. These results demonstrate both the strength of contract verification and the current limits of machine-level acceptance and foreign-code auditing.
+We describe the core language, refinement types, effects, ownership and concurrency checks, algebraic laws, the autonomous generate-verify-fix loop, existing-code audit, verifier orchestration, Lean escalation, and evidence architecture. We evaluate the system along four distinct lanes rather than a single score. In the latest committed benchmark records, all 71 buggy reference ports were refuted and all 71 fixed ports proven at source-contract level; bounded source-to-machine acceptance reached 58/71 fixed variants, with no buggy variant accepted and no verdict differences across three repeated runs; the no-LLM existing-code audit detected 37/171 planted defects with no code-evidence false alarms on fixed code; and on six real historical bug-fix pairs the audit matched none of the pinned defects. These results demonstrate both the strength of contract verification and the current limits of machine-level acceptance and foreign-code auditing.
 
 ## 1. Introduction
 
@@ -758,21 +758,24 @@ User burden is read two ways from the same source: how many `requires` / `ensure
 
 The seven missing artifact emissions are also informative. Two tasks (`finite_field_modular`, `modular_commitment`) pass `mumei verify` with their finite-field obligations recorded as Lean escalation candidates, but the build-time verification gate refuses to lower an atom whose obligation Z3 returned `unknown` for, so they produce a proof certificate and no code; one task fails LLVM lowering with an aggregate-extract error while matching over an enum. Artifact utility is therefore not a restatement of proof success: an atom can be proven and still not be emittable, and the suite reports that gap per task and per target rather than folding it into the proof numbers.
 
-### Three Benchmark Lanes
+### Four Benchmark Lanes
 
-**Source references:** [mumei-demo benchmark lanes](https://github.com/mumei-lang/mumei-demo/blob/eed22e1a6a86e4a2d73aab6cf67c58874cc9e046/docs/BENCHMARKS.md), [contract benchmark report](https://github.com/mumei-lang/mumei-demo/blob/eed22e1a6a86e4a2d73aab6cf67c58874cc9e046/proofs/RESULTS.md), [specimen audit summary](https://github.com/mumei-lang/mumei-demo/blob/eed22e1a6a86e4a2d73aab6cf67c58874cc9e046/specimens/AUDIT_SUMMARY.md).
+**Source references:** [mumei-demo benchmark lanes](https://github.com/mumei-lang/mumei-demo/blob/741dff4d/docs/BENCHMARKS.md), [contract benchmark report](https://github.com/mumei-lang/mumei-demo/blob/741dff4d/proofs/RESULTS.md), [specimen audit summary](https://github.com/mumei-lang/mumei-demo/blob/741dff4d/specimens/AUDIT_SUMMARY.md), [Lane D corpus and protocol](https://github.com/mumei-lang/mumei-demo/blob/741dff4d/lane_d/README.md).
 
-The controlled suite above measures compiler and repair behavior on benchmark tasks. End-to-end assurance needs a separate evaluation because proving a source contract, accepting a native object, and finding a defect without a supplied contract are different capabilities. The November 2026 demo benchmark therefore keeps three lanes separate and defines no aggregate score. Its measurement revisions are also distinct from the implementation-status snapshots in §8: Lanes A and B used Core [`a0fc10fd`](https://github.com/mumei-lang/mumei/commit/a0fc10fdefb3ba572336ce7be435c56998adac12), while Lane C additionally used Agent [`569f478f`](https://github.com/mumei-lang/mumei-agent/commit/569f478fe5b35f13809338c2071680e17cbe36b3).
+The controlled suite above measures compiler and repair behavior on benchmark tasks. End-to-end assurance needs a separate evaluation because proving a source contract, accepting a native object, and finding a defect without a supplied contract are different capabilities. The demo benchmark therefore keeps four lanes separate and defines no aggregate score. Each lane is pinned to its own measurement revision, which is distinct from the implementation-status snapshot in §8.
 
 | Lane | What it measures | Latest recorded result | Measurement revision |
 |---|---|---|---|
 | A — source-contract verification | Whether buggy reference `.mm` ports are refuted, fixed ports are proven, and vacuity controls are rejected | 71/71 buggy refuted; 71/71 fixed proven; 71/71 vacuity controls rejected (2026-11-25) | Core `a0fc10fd` |
-| B — source-to-machine translation validation | Whether a fresh native bundle can be accepted under the bounded machine-TV/object-correspondence profile | 71/71 buggy variants stopped at fresh source verification in both repeated runs; fixed variants accepted at 39/71 and then 42/71, with 11/142 and then 12/142 outcomes outside profile (all fixed) | Core `a0fc10fd` |
-| C — existing-code audit | Whether planted defects are found in existing Python, Rust, TypeScript, Go, and Solidity specimens without a supplied `.mm` contract | 11/171 defects detected (6.4%) in the no-LLM rerun; 9/16 fixed specimens still had at least one false alarm (28 alarms) | Core `a0fc10fd`; Agent `569f478f` |
+| B — source-to-machine translation validation | Whether a fresh native bundle can be accepted under the bounded machine-TV/object-correspondence profile | 58/71 fixed variants accepted (81.7%), identical across three consecutive runs; 0 buggy variants accepted; 4/142 outcomes outside profile (2026-12-02) | Core `faa57266`; repeated at `b28b8e4b` |
+| C — existing-code audit | Whether planted defects are found in existing Python, Rust, TypeScript, Go, and Solidity specimens without a supplied `.mm` contract | No LLM: 37/171 defects detected (22%); precision 93% of 45 findings; 0 code-evidence false alarms across 16/16 fixed specimens (2026-11-29) | Core `7e9b9545`; Agent `bb49e10c` |
+| D — practical-program field measurement | Whether real historical defects in public projects (date-fns, Go, CPython; six bug-fix pairs, four outside the declared profile) are found, and what specification effort they need | 0/6 pinned defects matched and 0/6 scoped false alarms, in both the deterministic and the opt-in LLM arm; two hand-written contracts (2 `requires`, 2 `ensures`) refute both in-profile buggy projections and prove both fixed ones (2026-12-25/26) | Core `4079c2cb`, Agent `44cd25fa` (deterministic); Core `10a8a3dd`, Agent `99180ca5` (LLM arm) |
 
-Lane B must not be read as machine-TV detecting all 71 bugs: every buggy variant was rejected before machine-TV ran. The fixed-side results are more informative about the current boundary. An earlier 2026-11-24 run accepted 43/71 fixed variants; two complete runs at the 2026-11-25 Core revision accepted 39/71 and then 42/71. Both repeated runs had ten fixed source-recheck rejections and no LLVM/object mismatches, environment errors, or per-command timeouts, while inconclusive results fell from eleven to seven. Because the first run overlapped other CPU-heavy work and the same tool revision produced different verdicts, the drop is evidence about reproducibility and sensitivity, not by itself proof of a machine-TV semantics regression. Unsupported and inconclusive outcomes are reported separately rather than counted as successful rejection or acceptance.
+Lane B must not be read as machine-TV detecting all 71 bugs: every buggy variant was rejected before machine-TV ran. The fixed side shows where the boundary is. Earlier runs at Core `a0fc10fd` accepted 39/71 and then 42/71 fixed variants, and the same revision produced different verdicts. After the subsequent coverage and solver-reliability work, acceptance rose to 58/71 with zero verdict differences across three runs, including a re-measurement under deliberate resource pressure. Of the 13 fixed variants not accepted, 10 are correct machine-boundary refutations (the contract is violated under wrapping 64-bit arithmetic for inputs the precondition admits), 2 are outside the pure-integer native profile by design, and 1 is inconclusive nonlinear arithmetic. Over the 61 cases that the profile can reach, acceptance is 58/61. Unsupported and inconclusive outcomes are reported separately rather than counted as acceptance or rejection.
 
-Lane C is intentionally conservative. A detection requires agreement on file, function, and defect category, and the false-alarm measure is the share of fixed specimens with at least one finding scored as a false alarm. The comparable LLM audit was not remeasured in the latest run because the original hosted model was unavailable; it therefore cannot be quoted as a current improvement. These results show that the existing-code front door is useful infrastructure but remains an active research problem rather than a mature automatic auditor.
+Lane C is intentionally conservative. A detection requires agreement on file, function, and defect category, and the false-alarm measure is the share of fixed specimens with at least one finding scored as a false alarm. Detection rose from 11/171 on 2026-11-25 to 37/171 after a fix series in the extraction and type-emission path. The LLM arm is not comparable with this baseline: a 2026-12-06 re-measurement could run only 11 of the 16 specimens, detected 25 of the 117 defects in that subset, and its false alarms were not adjudicated on the same basis.
+
+Lane D replaces planted defects with real historical fixes and is the clearest measurement of the specification bottleneck. Neither the deterministic audit nor the opt-in LLM arm matched a pinned defect. The LLM arm's audit extracted contracts for all twelve variants, but in a notation that `mumei verify` cannot check directly. A separate opt-in arm that asks the LLM to generate `.mm` modules emitted 10 of 12 (9 proven, 1 inconclusive), yet none could be transplanted onto the in-profile source variants. A proof about a new LLM-authored implementation is therefore not evidence about the original code or its bug. Once a human writes the four clauses above, the verifier separates every in-profile buggy and fixed pair.
 
 ### Port Divergence: Proof of a Port Is Not Proof of Correspondence
 
@@ -852,14 +855,14 @@ Mumei is less mature than Dafny or F* as a verification ecosystem, but it is opt
 
 **Source references:** [mumei README](https://github.com/mumei-lang/mumei/blob/develop/README.md), [verification-native architecture](https://github.com/mumei-lang/mumei/blob/develop/docs/VERIFICATION_NATIVE.md), [mumei-agent audit contract](https://github.com/mumei-lang/mumei-agent/blob/develop/docs/AUDIT_CONTRACT.md), [mumei-agent roadmap](https://github.com/mumei-lang/mumei-agent/blob/develop/docs/ROADMAP.md), [mumei-lean harness contract](https://github.com/mumei-lang/mumei-lean/blob/develop/docs/LEAN_HARNESS_CONTRACT.md), [stdlib metrics](https://github.com/mumei-lang/mumei/blob/develop/docs/STDLIB_METRICS.md), [mumei-demo benchmark lanes](https://github.com/mumei-lang/mumei-demo/blob/main/docs/BENCHMARKS.md).
 
-This revision reflects the repository heads current on 2026-11-26:
+This revision reflects the repository heads current on 2026-12-26:
 
 | Repository | Branch | HEAD |
 |---|---|---|
-| `mumei-lang/mumei` | `develop` | `88115f96` |
-| `mumei-lang/mumei-agent` | `develop` | `b479c62f` |
-| `mumei-lang/mumei-lean` | `develop` | `5005d36` |
-| `mumei-lang/mumei-demo` | `main` | `eed22e1a` |
+| `mumei-lang/mumei` | `develop` | `fc3dfbdc` |
+| `mumei-lang/mumei-agent` | `develop` | `1947d032` |
+| `mumei-lang/mumei-lean` | `develop` | `dfcc9ff` |
+| `mumei-lang/mumei-demo` | `main` | `741dff4d` |
 
 Implemented components include:
 
@@ -868,27 +871,33 @@ Implemented components include:
 - monomorphization, HIR and MIR lowering, temporal-effect analysis, and ownership/linearity checks;
 - Z3 verification of requires/ensures contracts, refinements, quantifiers, arrays, match exhaustiveness, trait laws, resource hierarchy, and many effect obligations, with `unknown` retained as inconclusive rather than proof or refutation;
 - emitters for LLVM IR, C headers, verified JSON metadata, native bundles, and proof bundles;
+- versioned Core source semantics (v1, and v2 definedness obligations) with a fail-closed classifier, canonical contracts bound to those semantics with baseline drift detection, and a read-only refinement claim graph that projects source, HIR, pinned Lean kernel statements, and native evidence;
+- typed verdict authority and acceptance paths in proof certificates, a dependency gate, consumer-side evidence trust policies, runtime effective-configuration provenance, and evidence-generation and toolchain pins checked by `verify-cert`;
+- an opt-in dual-checker release gate (`claims --require-dual-checker`) that requires live Lean bridge evidence alongside Z3 before a module is accepted;
 - the common verification-evidence representation, bounded evidence list/consistency checks, Claim Book freshness and effective-grade reporting, proof certificates, and certificate verification;
 - bounded LLVM translation-validation and machine-TV slices, object-correspondence gates, `accept-object` descriptors, evidence fingerprints, optional detached producer signatures, and consumer-side replay/recheck commands;
 - mumei-agent autonomous generation, verification, repair, natural-language specification extraction, no-`.mm` audit, migration suggestion, body-port checking, native replay, and MCP integration;
+- mumei-agent specification-strength comparison with a weakening guard, a closed-loop specification refinement runner (`refine-spec`), and deterministic fail-closed postcondition inference in `extract-spec`;
+- an external-evidence composite gate with an independent semantic-correspondence recheck and time and memory limits, used by a two-stage pilot of proof-producing external SMT checking;
 - the verification-native C04/C11 planner and plugin contract for declarative adapters, explicit routing, typed settings, permission and resource boundaries, bounded execution records, normalized outputs, and fail-closed incomplete-output handling—without adopting an external verifier as proof authority;
-- mumei-lean certificate ingestion, typed translator metadata, deterministic seventeen-candidate tactic search, kernel axiom audit, `translator_version` / `bridge_lemma_hash` gating with `stale_translator` rejection, opt-in dual checks, and twenty live generated theorem paths;
+- mumei-lean certificate ingestion, typed translator metadata, deterministic seventeen-candidate tactic search, kernel axiom audit, `translator_version` / `bridge_lemma_hash` gating with `stale_translator` rejection, opt-in dual checks, twenty live generated theorem paths, chained-comparison lowering, a translator profile boundary audit, explicit bridge execution states, and `kernel_statement` export for source-to-kernel correspondence;
 - demo scenarios for ownership transfer, RTGS settlement, RegTech compliance, medical-device control, DeFi invariants, natural-language-to-verified pipelines, no-`.mm` audit, negative controls, test observations, evidence acceptance, and native-object verification;
-- the three-lane benchmark harness, repeated machine-TV comparison, specimen audit scoring, and port-divergence replay described in §7;
+- the four-lane benchmark harness (including the Lane D practical-program measurement), release decision profiles for v0.7.6 and v0.7.7, an external-verifier negative-control matrix, repeated machine-TV comparison, specimen audit scoring, and port-divergence replay described in §7;
 - large-scale variants of the safety-critical and compliance-heavy scenarios (172 atoms at dependency depth 5–7) with clause-ablation composability measurement and per-case trust-surface measurement;
 - SI-5 standard-library metrics and forge tasks.
 
 Known limitations and active areas include:
 
 - `std/` no longer carries trusted atoms (0 of 356 in the current metrics, and 0 of the 344 atoms pinned in the scale run of §7), but the trusted base has not disappeared: FFI declarations constrain rather than prove foreign behavior, and the solver, Lean kernel, bridge lemmas, translator, compiler, linker, and runtime remain part of the assurance boundary;
-- existing-code auditing is still weak as a defect detector: the latest no-LLM Lane C run detects 11/171 planted defects (6.4%) and leaves false alarms in 9/16 fixed specimens, while a comparable current LLM run is unavailable;
+- existing-code auditing is still weak as a defect detector: the canonical no-LLM Lane C run detects 37/171 planted defects (22%) with no code-evidence false alarms on fixed specimens, the LLM arm has no comparable current run, and Lane D matched none of six real historical defects;
 - specification extraction is not intent preservation. An LLM-extracted contract can omit requirements, over-constrain valid behavior, or encode a different success convention, so spec health and human review remain separate from code verification;
 - proof of a body port is not proof of correspondence to the original body. The port-divergence replay records 26 accepted buggy-port case-runs whose behavior was changed by added guards, removed operations, altered success conventions, fallbacks, or self-calls;
 - SMT coverage is incomplete. `unknown` and timeout are inconclusive, not success or failure; the nlsat-first window and Lean escalation reduce but do not remove solver-hard obligations;
 - Lean escalation depends on translator coverage and the correctness of typed lowering plus bridge lemmas. Twenty live generated theorem paths demonstrate widening coverage, not arbitrary theorem generation; obligations outside the supported expression/body fragment remain unproven or require another evidence route;
-- source-to-machine assurance is bounded. LLVM translation validation and machine-TV cover explicit profiles, input domains, instruction subsets, signatures, path bounds, ABI/register assumptions, and correspondence items; they do not constitute a general verified compiler. Lane B also shows run-to-run differences in fixed-variant acceptance (39/71 then 42/71) that need tighter reproducibility analysis;
+- source-to-machine assurance is bounded. LLVM translation validation and machine-TV cover explicit profiles, input domains, instruction subsets, signatures, path bounds, ABI/register assumptions, and correspondence items; they do not constitute a general verified compiler. Lane B now accepts 58/71 fixed variants reproducibly, and the remaining 13 are refutations, out-of-profile cases, or inconclusive (§7);
+- the dual-checker release gate is not yet broad: in the 2026-12-26 measurement only 19/112 representative `std/` and example modules passed on every run and 45/479 atoms were comparable, at a median cost of 46× verify-only, so the gate stays opt-in;
 - external verifier orchestration is architecturally complete as a planner/plugin contract, but no external backend self-report is accepted as proof. Independent adoption still requires maintenance, license, reproducibility, semantic correspondence, cost, and evidence-acceptance review; same-family solvers are weak independent evidence;
-- the evaluation combines a controlled 46-program suite, five scale scenarios, 71 paired reference ports, 16 defect specimens, and recorded model outputs. These are meaningful but still benchmark populations, not production-wide evidence. arXiv-ready presentation will also require replacing Mermaid diagrams with publication-quality figures.
+- the evaluation combines a controlled 46-program suite, five scale scenarios, 71 paired reference ports, 16 defect specimens, six historical bug-fix pairs, and recorded model outputs. These are meaningful but still benchmark populations, not production-wide evidence. arXiv-ready presentation will also require replacing Mermaid diagrams with publication-quality figures.
 
 ## 9. Conclusion and Future Work
 
@@ -903,13 +912,14 @@ Several items listed as future work in earlier drafts are now implemented:
 3. trusted standard-library atoms were reduced to zero, with 356/356 current standard-library atoms reported as proven (§6);
 4. proof artifacts are integrated with package distribution, CI, editor tooling, claim freshness, evidence representation checks, native bundles, object acceptance descriptors, and consumer-side replay;
 5. the verification-native planner/plugin contract is implemented for declarative adapter selection, configuration, execution boundaries, normalized output, and fail-closed orchestration, without treating backend self-reports as proof;
-6. evaluation now distinguishes compiler-suite axes, large-scale composability, source-contract verification, source-to-machine acceptance, existing-code audit, negative controls, vacuity controls, and port-divergence replay.
+6. repeated source-to-machine runs are now reproducible, with zero verdict differences across three Lane B runs;
+7. evaluation now distinguishes compiler-suite axes, large-scale composability, source-contract verification, source-to-machine acceptance, existing-code audit, negative controls, vacuity controls, port-divergence replay, and real historical defects (Lane D).
 
 The remaining research agenda is correspondingly sharper:
 
 1. raise repair convergence beyond the measured small-model baseline and exercise the AI-generated Lean proof path on obligations that the deterministic ladder actually exhausts;
-2. improve existing-code audit recall and false-alarm rates, while keeping contract extraction, body-port proof, native replay, and original-code correspondence separate;
-3. broaden LLVM and machine-TV coverage beyond the current bounded profiles and explain or eliminate the reproducibility differences seen in repeated Lane B runs;
+2. close the specification bottleneck that Lane D measures, and improve existing-code audit recall and false-alarm rates, while keeping contract extraction, body-port proof, native replay, and original-code correspondence separate;
+3. broaden LLVM and machine-TV coverage beyond the current bounded profiles, including memory-shaped inputs, and widen dual-checker comparability while reducing its cost;
 4. develop evidence-acceptance rules for genuinely independent external verifiers, including semantic correspondence, license/maintenance review, budget policy, and disagreement handling;
 5. defer WASM and `no_std` until native evidence and runtime assurance are stable; replacing Mermaid diagrams with publication-quality figures remains an editorial requirement.
 
@@ -932,7 +942,7 @@ The broader claim is that formal methods and AI generation are complementary. LL
 11. mumei-lean. *External Lean 4 proof backend for Mumei*. <https://github.com/mumei-lang/mumei-lean>
 12. mumei-lean Harness Contract. <https://github.com/mumei-lang/mumei-lean/blob/develop/docs/LEAN_HARNESS_CONTRACT.md>
 13. Mumei Demo Scenarios. <https://github.com/mumei-lang/mumei-demo/tree/main/scenarios>
-14. Mumei Demo Three Benchmark Lanes. <https://github.com/mumei-lang/mumei-demo/blob/main/docs/BENCHMARKS.md>
+14. Mumei Demo Four Benchmark Lanes. <https://github.com/mumei-lang/mumei-demo/blob/main/docs/BENCHMARKS.md>
 15. Mumei Demo Port-Divergence Replay. <https://github.com/mumei-lang/mumei-demo/blob/main/proofs/PORT_DIVERGENCE.md>
 16. Ownership Transfer Demo. <https://github.com/mumei-lang/mumei-demo/tree/main/scenarios/ownership_transfer>
 17. RTGS Settlement Demo. <https://github.com/mumei-lang/mumei-demo/tree/main/scenarios/rtgs_settlement>

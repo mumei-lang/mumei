@@ -4,6 +4,7 @@ Cargo.lock linguist-generated
 generated/** linguist-generated
 reports/** linguist-generated
 docs/_site/** linguist-generated
+docs/evidence/** linguist-generated
 *.proof-cert.json linguist-generated
 
 # Test fixtures under tests/ are hand-reviewed inputs, not generated output.

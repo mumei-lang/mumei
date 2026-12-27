@@ -1,0 +1,5 @@
+🗡️  Mumei verify: verifying 'input.mm'...
+  ⚖️  'increment': verified ✅
+  🔗 Cross-spec report written to: ./cross_spec.json
+
+✅ Verification passed: 1 item(s) verified, 0 Lean escalation candidate(s)

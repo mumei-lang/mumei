@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mumei-lang.org/schema/native-link-provider-contract.schema.json",
+  "title": "Mumei Native Link Provider Contract v1",
+  "description": "Caller-supplied provider assumptions for native-bundle accept-link. Effect names must be unique; the consumer enforces this separately.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "provided_effects"],
+  "properties": {
+    "schema_version": { "const": "mumei.native-link-provider-contract/v1" },
+    "provided_effects": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["effect", "provider_kind", "symbols"],
+        "properties": {
+          "effect": { "type": "string", "minLength": 1 },
+          "provider_kind": { "enum": ["host", "embedded_runtime"] },
+          "symbols": { "$ref": "#/$defs/names" }
+        },
+        "if": { "properties": { "provider_kind": { "const": "host" } } },
+        "then": { "properties": { "symbols": { "minItems": 1 } } }
+      }
+    },
+    "provided_symbols": { "$ref": "#/$defs/names", "default": [] },
+    "provided_resources": { "$ref": "#/$defs/names", "default": [] },
+    "runtime_source_sha256": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[0-9a-f]{64}$" },
+    "region_isolation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "runtime_owned_symbols": { "$ref": "#/$defs/names", "default": [] },
+        "runtime_owned_sections": { "$ref": "#/$defs/names", "default": [] },
+        "forbidden_symbol_prefixes": { "$ref": "#/$defs/names", "default": [] },
+        "allow_module_writable_data": { "type": "boolean", "default": false }
+      }
+    }
+  },
+  "if": {
+    "properties": {
+      "provided_effects": {
+        "contains": {
+          "properties": { "provider_kind": { "const": "embedded_runtime" } },
+          "required": ["provider_kind"]
+        }
+      }
+    }
+  },
+  "then": { "required": ["runtime_source_sha256"] },
+  "$defs": {
+    "names": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+  }
+}

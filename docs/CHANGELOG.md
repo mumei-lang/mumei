@@ -1,3 +1,76 @@
+## Unreleased
+
+## [0.7.8]
+
+### Verification and evidence
+
+- **Scoped results and repair triage** (#3241, #3243–#3249): verification
+  reports separate outcomes from their evidence limits. Structured
+  `failure_triage` and bounded scalar repair suggestions are additive to
+  the existing JSON; candidates that weaken the contract are marked for review.
+  Opt-in `mumei verify --emit repro` exports replay artifacts for supported
+  scalar counterexamples. A finite replay is not a proof.
+- **Source semantics and correspondence** (#2511, #3053, #3069, #3121,
+  #3134–#3139, #3216): versioned source profiles support canonical-contract
+  binding and drift detection. The read-only refinement claim graph records
+  scoped correspondence, external-checker outcomes, and object-bound runtime
+  observations, with a per-edge trusted-base inventory. These records do not
+  establish end-to-end correctness.
+- **Fail-closed contract checks** (#3015, #3131, #3152, #3164, #3177):
+  fail closed on malformed higher-order contracts, invalid temporal effect
+  state machines, and unconditional no-return FFI calls. Detect signed
+  division overflow with `--check-i64-overflow`.
+- **Wider exact steps and hardware observation replay** (#2116): the
+  independent-semantics exact slice (`x86_64_finite_simple_v2`) now also covers
+  moves, extensions, `lea`, flag consumers, conditional branches and frame
+  steps whose modeled successor was compared. `recheck-machine-tv
+  --hardware-observation` replays register observations bound to the object
+  against the reference, and `scripts/observe_hardware_steps.py` records them
+  on an x86_64 Linux CPU. Verdicts only move from accepted to inconclusive.
+- **Derived profile conformance** (#2114): the Machine-TV independent-semantics
+  report now carries `profile_conformance` per function. Nondeterminism width
+  and premise evidence are derived from the reference relation each instruction
+  was checked against, and inclusion and narrow closure are judged per
+  instruction family (finite ALU, memory access, branch, call boundary) over
+  the instructions of that function. Verdicts and acceptance are unchanged.
+- **Lean cross-check of the line-read classifier** (#2117): mumei-lean models
+  the effect trace classifier and its world parameters in Lean, and
+  `tests/effect_trace_cli.rs` replays the shared conformance corpus against the
+  Rust checker. No checker behavior or verdict changes.
+- **Link closure for independently built objects** (#2124):
+  `mumei native-bundle build-unit` and `link-units` produce per-module objects
+  with pinned interface records, and `accept-link` checks their type and
+  contract coherence and a static loader model under
+  `mumei.native-independent-units/v1`. Merged multifile reports and verifier
+  verdicts are unchanged.
+- **Wake debt accounting** (#2110): compiled programs can record channel and
+  `task_group:any` wait events with `MUMEI_WAIT_TRACE`, and
+  `wake_debt::reconcile_trace` accounts for each invocation. The model adds
+  resource-lock and extern-call waits, and `classify_extern` lists the `std`
+  HTTP backends that block without a cancellation wakeup. No verifier verdict
+  changes. The embedded runtime source changed, so artifact rechecks of native
+  bundles recorded with the earlier runtime report inconclusive.
+- **Higher-order contract fail-closed handling**: callback contract parsing now
+  rejects trailing or malformed expressions as inconclusive instead of
+  accepting a truncated formula. Inspection rows use
+  `mumei.higher-order-contract/v2` with `query_status`; malformed clauses are
+  reported as unresolved, and baseline readers continue accepting v1 rows.
+  Verifier policy version 98 invalidates verdicts affected by the stricter
+  contract handling.
+
+### Getting started
+
+- **CLI and editor** (#3250, #3253): top-level CLI help groups existing
+  commands by workflow. The language server exposes scoped status, a Failure
+  Explainer CodeLens, and code actions for repair candidates.
+- **Examples and CI** (#3251, #3252, #3255, #3257, #3258, #3260, #3261):
+  the L0–L4 learning path leads to an adopter decision pack, shareable scalar
+  examples, CI-checked tutorials and starter templates, and model
+  interoperability guidance. The browser Playground shows recorded results;
+  its optional local runner verifies edits.
+
+## Earlier releases
+
 ### v0.7.7 release
 
 - **Contract-checking soundness**: solver-backed checks now cover while-condition

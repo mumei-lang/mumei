@@ -1,4 +1,6 @@
-use clap::{Parser, Subcommand, ValueEnum};
+use std::fmt::Write as _;
+
+use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct RuntimeInputCapture {
@@ -101,6 +103,65 @@ pub(crate) struct Cli {
     /// Output base name (for .ll)
     #[arg(short, long, default_value = "katana")]
     pub(crate) output: String,
+}
+
+pub(crate) fn command_with_workflow_help() -> clap::Command {
+    let command = Cli::command();
+    let core = ["init", "verify", "build", "check", "run"];
+    let mut core_commands = Vec::new();
+    let mut evidence = Vec::new();
+    let mut advanced = Vec::new();
+    for subcommand in command.get_subcommands().filter(|sub| !sub.is_hide_set()) {
+        let name = subcommand.get_name();
+        if let Some(order) = core.iter().position(|entry| *entry == name) {
+            core_commands.push((order, subcommand));
+        } else {
+            match name {
+                "inspect"
+                | "inspect-contract"
+                | "inspect-source-hir"
+                | "inspect-claim-graph"
+                | "doc"
+                | "claims"
+                | "evidence"
+                | "execution-log"
+                | "verify-cert" => {
+                    evidence.push(subcommand);
+                }
+                _ => advanced.push(subcommand),
+            }
+        }
+    }
+    core_commands.sort_unstable_by_key(|(order, _)| *order);
+    let mut workflows = String::new();
+    for (heading, commands) in [
+        (
+            "Core workflow",
+            core_commands.into_iter().map(|(_, sub)| sub).collect(),
+        ),
+        ("Inspection & evidence", evidence),
+        ("Advanced, toolchain & maintenance", advanced),
+    ] {
+        writeln!(workflows, "{heading}:").unwrap();
+        for subcommand in commands {
+            let name = subcommand.get_name();
+            if let Some(about) = subcommand.get_about() {
+                writeln!(workflows, "  {name:19} {about}").unwrap();
+            } else {
+                writeln!(workflows, "  {name}").unwrap();
+            }
+        }
+        if heading == "Advanced, toolchain & maintenance" {
+            workflows.push_str("  help                Print help for a command\n");
+        }
+        workflows.push('\n');
+    }
+    workflows
+        .push_str("Use 'mumei help <command>' or 'mumei <command> --help' for command options.");
+
+    command.before_help(workflows).help_template(
+        "{about-with-newline}\n{usage-heading} {usage}\n\n{before-help}Arguments:\n{positionals}\n\nOptions:\n{options}{after-help}",
+    )
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -284,7 +345,7 @@ pub(crate) enum Command {
         /// Output verification report as JSON to stdout
         #[arg(long, help_heading = "Output and artifacts")]
         json: bool,
-        /// Emit format: "sarif" writes report.sarif; "loss-vector" prints P9-E Loss Vector JSON; "escalation-bundle" writes .escalation-bundle.json; "proof-graph" writes proof_graph.json for the interactive visualizer
+        /// Emit format: "sarif" writes report.sarif; "loss-vector" prints P9-E Loss Vector JSON; "escalation-bundle" writes .escalation-bundle.json; "proof-graph" writes proof_graph.json; "repro" writes counterexample replay artifacts
         #[arg(long, value_name = "FORMAT", help_heading = "Output and artifacts")]
         emit: Option<String>,
         /// Disable verify-only output targets: escalation-metrics
@@ -384,6 +445,9 @@ pub(crate) enum Command {
         /// Output format: text or json (default: text)
         #[arg(long, default_value = "text", value_parser = ["text", "json"])]
         format: String,
+        /// Compare with a prior inspect-contract JSON report
+        #[arg(long, value_name = "PATH")]
+        baseline: Option<String>,
     },
     /// Check bounded source-to-HIR representation correspondence without running the solver
     InspectSourceHir {
@@ -392,6 +456,26 @@ pub(crate) enum Command {
         /// Output format: text or json (default: text)
         #[arg(long, default_value = "text", value_parser = ["text", "json"])]
         format: String,
+    },
+    /// Inspect the read-only refinement claim graph without changing verification decisions
+    InspectClaimGraph {
+        /// Input .mm file
+        input: String,
+        /// Output format: text or json (default: text)
+        #[arg(long, default_value = "text", value_parser = ["text", "json"])]
+        format: String,
+        /// Reference a chain-coverage matrix pinned by its SHA-256
+        #[arg(long, num_args = 2, value_names = ["PATH", "SHA256"])]
+        chain_coverage: Vec<String>,
+        /// Reference a proof certificate pinned by its SHA-256
+        #[arg(long, num_args = 2, value_names = ["PATH", "SHA256"])]
+        proof_cert: Vec<String>,
+        /// Reference a native bundle record pinned by its build ID
+        #[arg(long, num_args = 2, value_names = ["PATH", "BUILD_ID"])]
+        native_bundle_record: Vec<String>,
+        /// Reference a runtime-observation descriptor pinned by its SHA-256
+        #[arg(long, num_args = 2, value_names = ["PATH", "SHA256"])]
+        runtime_observation: Vec<String>,
     },
     /// Download and configure Z3 + LLVM toolchain into ~/.mumei/
     Setup {
@@ -543,6 +627,16 @@ pub(crate) enum Command {
         /// Require a promotable acceptance triple: <requirement-list> <evidence> <acceptance> — the gate fails closed unless the mumei.evidence-requirement-list-acceptance/v1 descriptor pins these declared inputs with verdict accepted
         #[arg(long, num_args = 3, value_names = ["REQUIREMENT_LIST", "EVIDENCE", "ACCEPTANCE"])]
         require_evidence_acceptance: Vec<String>,
+        /// Require consumer-owned trust inputs for the corresponding evidence triple; repeatable once per --require-evidence-acceptance triple
+        #[arg(long, value_name = "TRUST_INPUTS", requires = "reference_time")]
+        require_evidence_consumer_trust_inputs: Vec<String>,
+        /// Consumer-declared RFC 3339 reference time required by --require-evidence-consumer-trust-inputs; never read from the system clock
+        #[arg(
+            long,
+            value_name = "RFC3339",
+            requires = "require_evidence_consumer_trust_inputs"
+        )]
+        reference_time: Option<String>,
     },
     /// Check whether atom contracts reject deterministic implementation mutations
     Controls {
@@ -698,6 +792,28 @@ pub(crate) enum EvidenceCommand {
         /// Declared RFC 3339 timestamp stamped on the emitted record; never read from the system clock
         #[arg(long)]
         produced_at: Option<String>,
+    },
+    /// Export one narrow pure-i64 comparison/bitvector atom as a semantic-correspondence bundle; no validation, solver execution, Evidence or proof authority
+    ExportSmtCorrespondence {
+        /// Regular source at most 65,536 bytes; one pure-i64 comparison/conditional atom, explicit clauses, at most 16 parameters and literal true precondition
+        input: String,
+        /// Empty output directory receiving exactly correspondence-manifest.json, source.mm, semantic-contract.json and solver-input.smt2; created if absent, never overwritten
+        #[arg(long)]
+        output_dir: String,
+    },
+    /// Compare an external proof candidate bundle with the obligation derived from the current source; non-promoting diagnostic, no solver, proof recheck, Evidence or proof authority
+    #[command(
+        long_about = "Core re-derives the single supported obligation from the caller's current source and compares it with the candidate's exact bytes and declared identities. `identity_matched` means only that the candidate names the current obligation: the obligation stays open, no proof artifact is examined, and no external checker is run. The result never changes a verdict, proof certificate, Claim Book, trust inventory, proof cache, Seal Grade or default routing. Exit 0: identity matched; 1: not matched, or the input could not be read; 2: the current source is outside the profile."
+    )]
+    DiagnoseExternalProofCandidate {
+        /// Candidate directory holding exactly correspondence-manifest.json, source.mm, semantic-contract.json and solver-input.smt2; symlinks and extra members are rejected
+        input: String,
+        /// Current regular source file (at most 65,536 bytes), selected by the caller rather than the candidate
+        #[arg(long)]
+        source: String,
+        /// Print the mumei.external-proof-candidate-diagnostic/v1 diagnostic, not Evidence or a certificate
+        #[arg(long)]
+        json: bool,
     },
     /// Check read-only i64 slice source obligations with Z3; emits a JSON diagnostic, not Evidence or LLVM
     CheckReadonlySlice {
@@ -1033,14 +1149,34 @@ pub(crate) enum NativeBundleCommand {
         #[command(flatten)]
         output: ObjectDescriptorOutputArgs,
     },
-    /// Report bounded semantic closure for a pinned multifile native link
+    /// Verify and compile one module as an independently built link unit
+    BuildUnit {
+        /// Module source; imports are resolved only for their contracts
+        source: String,
+        /// New unit directory
+        #[arg(short, long)]
+        output: String,
+    },
+    /// Link independently built units into a pinned executable bundle
+    LinkUnits {
+        /// Unit directory produced by build-unit; repeat once per unit
+        #[arg(long, value_name = "DIR", required = true)]
+        unit: Vec<String>,
+        /// New bundle directory
+        #[arg(short, long)]
+        output: String,
+    },
+    /// Report bounded semantic closure for a pinned multifile or linked-unit native bundle
     AcceptLink {
         bundle: String,
         /// Root source in the current dependency tree
         source: String,
-        /// SHA-256 of native-bundle.json obtained through a separately trusted channel
+        /// SHA-256 of native-bundle.json (native-unit-link.json for linked units) obtained through a separately trusted channel
         #[arg(long)]
         expected_build_id: String,
+        /// Trusted JSON contract for host/runtime providers and optional region isolation
+        #[arg(long, value_name = "PATH")]
+        provider_contract: Option<String>,
     },
     /// Replay a saved native consumer Evidence report against fresh pinned source/LLVM checks, without proof acceptance
     RecheckEvidence {
@@ -1183,6 +1319,9 @@ pub(crate) enum NativeBundleCommand {
         /// Opt-in double-check of covered lifted instructions against independent reference semantics: advisory exits 3 on a mismatch, required also exits 3 on any unchecked instruction; disabled keeps the default verdicts
         #[arg(long, default_value = "disabled", value_parser = ["disabled", "advisory", "required"])]
         independent_semantics: String,
+        /// Replay a mumei.hardware-observation/v1 file recorded for this object against the independent reference; reported values are not authenticated, a mismatch exits 3, and it needs --independent-semantics
+        #[arg(long)]
+        hardware_observation: Option<String>,
     },
     /// Execute the reproduced executable and compare its OS exit status with the record pin; no runtime/ABI semantics
     RecheckExitStatus {
@@ -1339,4 +1478,87 @@ pub(crate) enum CharterCommand {
         #[arg(long)]
         json: bool,
     },
+}
+
+#[cfg(test)]
+mod workflow_help_tests {
+    use std::collections::BTreeSet;
+
+    use clap::error::ErrorKind;
+
+    use super::*;
+
+    fn on_cli_stack(test: impl FnOnce() + Send + 'static) {
+        std::thread::Builder::new()
+            .stack_size(16 * 1024 * 1024)
+            .spawn(test)
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    #[test]
+    fn top_level_help_groups_all_visible_subcommands() {
+        on_cli_stack(check_top_level_help);
+    }
+
+    fn check_top_level_help() {
+        let mut original = Cli::command();
+        original.build();
+        let expected: BTreeSet<_> = original
+            .get_subcommands()
+            .filter(|sub| !sub.is_hide_set())
+            .map(clap::Command::get_name)
+            .collect();
+
+        for args in [["mumei", "--help"], ["mumei", "-h"], ["mumei", "help"]] {
+            let error = command_with_workflow_help()
+                .try_get_matches_from(args)
+                .unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::DisplayHelp);
+            let help = error.to_string();
+            let core = help.split_once("Core workflow:\n").unwrap().1;
+            let (core, rest) = core.split_once("Inspection & evidence:\n").unwrap();
+            let (evidence, advanced) = rest
+                .split_once("Advanced, toolchain & maintenance:\n")
+                .unwrap();
+            let advanced = advanced.split_once("\n\n").unwrap().0;
+            let names = |section: &str| {
+                section
+                    .lines()
+                    .filter_map(|line| line.split_whitespace().next().map(str::to_owned))
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(names(core), ["init", "verify", "build", "check", "run"]);
+            assert!(names(evidence).contains(&"claims".to_owned()));
+            assert!(names(advanced).contains(&"setup".to_owned()));
+            let displayed = [names(core), names(evidence), names(advanced)].concat();
+            assert_eq!(displayed.len(), expected.len());
+            assert_eq!(
+                displayed
+                    .iter()
+                    .map(String::as_str)
+                    .collect::<BTreeSet<_>>(),
+                expected
+            );
+            assert!(help.contains("[INPUT]"));
+            assert!(help.contains("--output"));
+        }
+    }
+
+    #[test]
+    fn subcommand_help_still_shows_its_own_options() {
+        on_cli_stack(|| {
+            for args in [["mumei", "verify", "--help"], ["mumei", "help", "verify"]] {
+                let error = command_with_workflow_help()
+                    .try_get_matches_from(args)
+                    .unwrap_err();
+                assert_eq!(error.kind(), ErrorKind::DisplayHelp);
+                let help = error.to_string();
+                assert!(help.contains("Profile and strictness:"));
+                assert!(help.contains("--profile"));
+                assert!(!help.contains("Core workflow:"));
+            }
+        });
+    }
 }

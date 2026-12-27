@@ -46,16 +46,13 @@
       "const": "finite_runtime_observation_not_deductive_proof"
     },
     "total_event_count": {
-      "type": "integer",
-      "minimum": 0
+      "$ref": "#/$defs/u64"
     },
     "observable_event_count": {
-      "type": "integer",
-      "minimum": 0
+      "$ref": "#/$defs/u64"
     },
     "internal_event_count": {
-      "type": "integer",
-      "minimum": 0
+      "$ref": "#/$defs/u64"
     },
     "failures": {
       "type": "array",
@@ -95,15 +92,18 @@
           "required": ["scheduler", "resources", "service_response"],
           "properties": {
             "scheduler": { "enum": ["uninterrupted", "external_kill"] },
-            "resources": { "enum": ["available", "unspecified"] },
-            "service_response": { "enum": ["success_only", "success_or_error"] }
+            "resources": { "enum": ["available", "exhaustible", "unspecified"] },
+            "service_response": { "enum": ["success_only", "success_or_error", "success_error_or_partial"] }
           }
         },
         "environment_premise_ids": {
           "type": "array",
           "minItems": 1,
-          "maxItems": 1,
-          "items": { "const": "io.trace-capture-fidelity" }
+          "uniqueItems": true,
+          "contains": { "const": "io.trace-capture-fidelity" },
+          "items": {
+            "enum": ["io.trace-capture-fidelity", "io.write-commit-observability", "io.resource-exhaustion-reporting"]
+          }
         },
         "projection_available": { "type": "boolean" },
         "observed_effects": {
@@ -113,8 +113,8 @@
             "additionalProperties": false,
             "required": ["sequence", "kind"],
             "properties": {
-              "sequence": { "type": "integer", "minimum": 0, "maximum": 18446744073709551615 },
-              "kind": { "enum": ["request", "commit", "error_response"] }
+              "sequence": { "$ref": "#/$defs/u64" },
+              "kind": { "enum": ["request", "commit", "state_commit", "partial_commit", "error_response", "resource_exhausted"] }
             }
           }
         },
@@ -125,11 +125,11 @@
             "additionalProperties": false,
             "required": ["request_sequence", "kind", "classification"],
             "properties": {
-              "request_sequence": { "type": "integer", "minimum": 0, "maximum": 18446744073709551615 },
-              "kind": { "enum": ["error_response", "no_response", "aborted"] },
+              "request_sequence": { "$ref": "#/$defs/u64" },
+              "kind": { "enum": ["error_response", "partial_write", "resource_exhausted", "no_response", "aborted"] },
               "classification": { "enum": ["model_unsupported", "incomplete_execution"] }
             },
-            "if": { "properties": { "kind": { "const": "error_response" } } },
+            "if": { "properties": { "kind": { "enum": ["error_response", "partial_write", "resource_exhausted"] } } },
             "then": { "properties": { "classification": { "const": "model_unsupported" } } },
             "else": { "properties": { "classification": { "const": "incomplete_execution" } } }
           }
@@ -140,5 +140,8 @@
     "boundary": {
       "const": "finite runtime observation only: checked means this trace satisfies the declared narrow profile, not that all executions satisfy it deductively; profile-external behavior, OS/filesystem semantics, runtime capture completeness, loader behavior and producer authenticity remain outside the check unless separately evidenced"
     }
+  },
+  "$defs": {
+    "u64": { "type": "integer", "minimum": 0, "maximum": 18446744073709551615 }
   }
 }

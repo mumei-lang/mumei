@@ -1,0 +1,257 @@
+{
+  "atom": "withdraw",
+  "context_reachability": "reachable",
+  "counterexample": {
+    "amount": "1",
+    "balance": "0"
+  },
+  "counterexample_fidelity": "exact",
+  "counterexample_provenance": {
+    "complete": true,
+    "omitted_solver_symbols": [
+      "len#amount",
+      "len#balance"
+    ],
+    "values": {
+      "amount": {
+        "lowering": "int",
+        "source_type": "i64",
+        "status": "raised"
+      },
+      "balance": {
+        "lowering": "int",
+        "source_type": "i64",
+        "status": "raised"
+      },
+      "result": {
+        "lowering": "int",
+        "source_type": "i64",
+        "status": "raised"
+      }
+    }
+  },
+  "data_flow_trace": {
+    "execution_path": [
+      {
+        "expression": "(balance - amount)",
+        "line": 1,
+        "mutations": []
+      }
+    ],
+    "initial_state": [
+      {
+        "line": 1,
+        "name": "balance",
+        "value": "0"
+      },
+      {
+        "line": 1,
+        "name": "amount",
+        "value": "1"
+      }
+    ],
+    "violation": {
+      "contract_type": "ensures",
+      "evaluated_as": "-1 >= 0 (FALSE)",
+      "expression": "result >= 0",
+      "line": 1
+    }
+  },
+  "diagnostics": [
+    {
+      "atom": "withdraw",
+      "code": "failed",
+      "failure_type": "postcondition_violated",
+      "message": "Verification Error: Postcondition (ensures) is not satisfied.",
+      "severity": "error",
+      "tags": [
+        "failed",
+        "z3_sat"
+      ]
+    }
+  ],
+  "ensures_outcomes": [
+    {
+      "clause": "result >= 0",
+      "outcome": "fails_on_some_inputs"
+    }
+  ],
+  "exit_code": 1,
+  "failed_clause": "result >= 0",
+  "failure_type": "postcondition_violated",
+  "inferred_invariants": [],
+  "input_a": "0",
+  "input_b": "1",
+  "outcome_class": "refuted",
+  "raw_reason": "Postcondition violated. The postcondition holds for some inputs but not all.",
+  "reason": "Postcondition violated. The postcondition holds for some inputs but not all.",
+  "semantic_feedback": {
+    "context": {
+      "body_expr": "balance - amount",
+      "ensures": "result >= 0",
+      "requires": "balance >= 0 && amount >= 0"
+    },
+    "counterexample_validation_status": "validated",
+    "reconstruction_loss": {
+      "counter_example": {
+        "amount": 1,
+        "balance": 0,
+        "result": -1
+      },
+      "formalization": {
+        "implementation_space": {
+          "definition": "The verified implementation space induced by the atom body and path constraints.",
+          "symbol": "V"
+        },
+        "metric": "L_recon(S,V,c) = ||eval_S(c) - eval_V(c)|| over the Z3 counterexample c.",
+        "specification_space": {
+          "definition": "The contract/specification space induced by requires/ensures clauses.",
+          "symbol": "S"
+        },
+        "zero_loss_condition": "L_recon = ∅ iff the verifier finds no counterexamples."
+      },
+      "is_zero_loss": false,
+      "loss_components": [
+        {
+          "magnitude": 1.0,
+          "observed": 1,
+          "variable": "amount"
+        },
+        {
+          "magnitude": 0.0,
+          "observed": 0,
+          "variable": "balance"
+        },
+        {
+          "magnitude": 1.0,
+          "observed": -1,
+          "variable": "result"
+        }
+      ],
+      "loss_set_size": 1,
+      "loss_vector": [
+        {
+          "components": [
+            {
+              "magnitude": 1.0,
+              "observed": 1,
+              "variable": "amount"
+            },
+            {
+              "magnitude": 0.0,
+              "observed": 0,
+              "variable": "balance"
+            },
+            {
+              "magnitude": 1.0,
+              "observed": -1,
+              "variable": "result"
+            }
+          ],
+          "counter_example": {
+            "amount": 1,
+            "balance": 0,
+            "result": -1
+          },
+          "magnitude": 2.0,
+          "violated_property": "result >= 0"
+        }
+      ],
+      "schema_version": "p9-de/v1",
+      "violated_property": "result >= 0"
+    },
+    "violated_constraints": []
+  },
+  "skipped_clauses": 0,
+  "span": {
+    "col": 1,
+    "file": "input.mm",
+    "len": 4,
+    "line": 1
+  },
+  "status": "failed",
+  "structured_feedback": {
+    "error_type": "postcondition_violated",
+    "failed_clause": "result >= 0",
+    "feedback_instruction": "The `ensures` clause is not satisfied for inputs: amount=\"1\", balance=\"0\". Fix the body to satisfy `ensures`, or adjust `ensures` to match actual behaviour.\nVerifier suggestion (contextual): The ensures clause is not satisfied when amount = 1, balance = 0. Adjust the body or relax ensures (amount = 1, balance = 0 のとき ensures 句が満たされません。本体を修正するか ensures を緩和してください)",
+    "location": {
+      "file": "input.mm",
+      "line": 1
+    },
+    "outcome_class": "refuted",
+    "raw_reason": "Postcondition violated. The postcondition holds for some inputs but not all.",
+    "reconstruction_loss": {
+      "counter_example": {
+        "amount": 1,
+        "balance": 0,
+        "result": -1
+      },
+      "formalization": {
+        "implementation_space": {
+          "definition": "The verified implementation space induced by the atom body and path constraints.",
+          "symbol": "V"
+        },
+        "metric": "L_recon(S,V,c) = ||eval_S(c) - eval_V(c)|| over the Z3 counterexample c.",
+        "specification_space": {
+          "definition": "The contract/specification space induced by requires/ensures clauses.",
+          "symbol": "S"
+        },
+        "zero_loss_condition": "L_recon = ∅ iff the verifier finds no counterexamples."
+      },
+      "is_zero_loss": false,
+      "loss_components": [
+        {
+          "magnitude": 1.0,
+          "observed": 1,
+          "variable": "amount"
+        },
+        {
+          "magnitude": 0.0,
+          "observed": 0,
+          "variable": "balance"
+        },
+        {
+          "magnitude": 1.0,
+          "observed": -1,
+          "variable": "result"
+        }
+      ],
+      "loss_set_size": 1,
+      "loss_vector": [
+        {
+          "components": [
+            {
+              "magnitude": 1.0,
+              "observed": 1,
+              "variable": "amount"
+            },
+            {
+              "magnitude": 0.0,
+              "observed": 0,
+              "variable": "balance"
+            },
+            {
+              "magnitude": 1.0,
+              "observed": -1,
+              "variable": "result"
+            }
+          ],
+          "counter_example": {
+            "amount": 1,
+            "balance": 0,
+            "result": -1
+          },
+          "magnitude": 2.0,
+          "violated_property": "result >= 0"
+        }
+      ],
+      "schema_version": "p9-de/v1",
+      "violated_property": "result >= 0"
+    },
+    "status": "verification_failed"
+  },
+  "suggestion": "The ensures clause is not satisfied when amount = 1, balance = 0. Adjust the body or relax ensures (amount = 1, balance = 0 のとき ensures 句が満たされません。本体を修正するか ensures を緩和してください)",
+  "timeout_ms": 10000,
+  "warnings": [],
+  "z3_version": "4.14.1.0"
+}

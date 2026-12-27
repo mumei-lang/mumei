@@ -39,7 +39,7 @@ For [#2082's stage trust table and dual-checker release mode](https://github.com
 | `linked_verified` | The link was accepted within the named profile, including checked object-to-executable correspondence. It is not a general guarantee about the linked program. |
 | `dependency_freshness` | Whether the current root, dependency inputs, and import graph match the pinned build. |
 | `effect_closure` | Whether the checked link stays within the profile's no-external-effects boundary, including the reproduced object's symbol surface. |
-| `contract_coherence` | `unchecked`: the report does not establish contract agreement across separately compiled objects. |
+| `contract_coherence` | `unchecked` for merged multifile bundles, which have no link edges. For independently built units it is `checked` or `inconsistent` once the edges are evaluated. |
 | `runtime_region_isolation` | `unchecked`: the report does not establish isolation between runtime regions. |
 
 The per-check values are `checked`, `inconsistent`, and `unchecked`; the overall outcomes are `accepted`, `rejected`, and `inconclusive`. Consumers should preserve those distinctions rather than counting an unchecked property as a pass.
@@ -47,4 +47,4 @@ The per-check values are `checked`, `inconsistent`, and `unchecked`; the overall
 ## Follow-up work
 
 - [#2123: Host/runtime effect provision and runtime region isolation](https://github.com/mumei-lang/mumei/issues/2123). The current restriction rules out ordinary I/O, but accepting it on the strength of a declaration would substitute an assumption for a check. Revisit when provider contracts bind effects to concrete host implementations, the acceptance step can recheck a region model, and positive and negative fixtures exist for both.
-- [#2124: Contract coherence and loader semantics for independently built objects](https://github.com/mumei-lang/mumei/issues/2124). Independent compilation is the normal case for many native projects, but the current record does not preserve the per-module HIR or LLVM inputs needed to check interfaces at those link boundaries. Revisit with a real independently built example and a pinned per-module interface and digest format.
+- [#2124: Contract coherence and loader semantics for independently built objects](https://github.com/mumei-lang/mumei/issues/2124). Implemented as `build-unit`, `link-units` and the `mumei.native-independent-units/v1` profile; see [VERIFICATION_NATIVE](../VERIFICATION_NATIVE.md#independently-built-units). The unit record pins each interface instead of recovering it from a merged build, and acceptance rebuilds every unit, so pinned text is never taken on trust. Contracts are compared for equality rather than subsumption. The loader model is static binding; dynamic loading stays out of scope. Reports for merged bundles are unchanged.

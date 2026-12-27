@@ -759,10 +759,13 @@ fn collect_atom_clause(ctx: &mut ParseContext) -> String {
 
 fn collect_callback_clause(ctx: &mut ParseContext) -> String {
     let start = ctx.pos();
-    let starts_with_callback_condition = matches!(ctx.peek(), Token::Requires | Token::Ensures)
+    let starts_with_callback_key = (matches!(
+        ctx.peek(),
+        Token::Requires | Token::Ensures | Token::Resources
+    ) || matches!(ctx.peek(), Token::Ident(key) if key == "effect_pre" || key == "effect_post"))
         && ctx.peek_at(1) == Some(&Token::Colon);
     collect_until_semicolon_or(ctx, |ctx| {
-        !(starts_with_callback_condition && ctx.pos() == start) && starts_atom_clause(ctx)
+        !(starts_with_callback_key && ctx.pos() == start) && starts_atom_clause(ctx)
     })
 }
 
@@ -1054,16 +1057,26 @@ fn collect_body(ctx: &mut ParseContext) -> String {
                 }
             }
         }
+        if depth > 0 {
+            ctx.syntax_failure("unclosed `{` in `body` clause before end of file".to_string());
+        }
         text
     } else {
         let mut text = String::new();
         let mut depth_brace = 0i32;
         let mut depth_paren = 0i32;
         loop {
+            if ctx.peek() == &Token::Eof {
+                if depth_brace != 0 || depth_paren != 0 {
+                    ctx.syntax_failure(
+                        "unclosed delimiter in `body` clause before end of file".to_string(),
+                    );
+                }
+                break;
+            }
             if depth_brace == 0 && depth_paren == 0 {
                 match ctx.peek() {
-                    Token::Eof
-                    | Token::Atom
+                    Token::Atom
                     | Token::Struct
                     | Token::Enum
                     | Token::Trait
@@ -1087,6 +1100,10 @@ fn collect_body(ctx: &mut ParseContext) -> String {
                 Token::LParen => depth_paren += 1,
                 Token::RParen => depth_paren -= 1,
                 _ => {}
+            }
+            if depth_brace < 0 || depth_paren < 0 {
+                ctx.syntax_failure("unmatched closing delimiter in `body` clause".to_string());
+                break;
             }
             append_token(&mut text, &tok.token);
         }
@@ -1930,7 +1947,7 @@ pub fn parse_module_from_tokens(ctx: &mut ParseContext) -> Vec<Item> {
         }
     }
 
-    resolve_capability_params(&mut items);
+    resolve_capability_params(ctx, &mut items);
     items
 }
 
@@ -2005,9 +2022,9 @@ fn parse_capability_def(ctx: &mut ParseContext, name: String, span: Span) -> Cap
 /// A `cap: FileCap` parameter becomes a parameter whose `TypeRef` carries
 /// `effect_set = Some(["SafeFileRead"])` plus the capability metadata, so the
 /// existing effect containment / propagation rules apply unchanged. Inside such
-/// an atom, `perform cap.op(x)` denotes the underlying effect and is rewritten
-/// to `perform SafeFileRead.op(x)`.
-fn resolve_capability_params(items: &mut [Item]) {
+/// an atom, `perform cap.op(x)` denotes the underlying effect and is resolved
+/// when the body AST is built.
+fn resolve_capability_params(ctx: &mut ParseContext, items: &mut [Item]) {
     let capabilities: std::collections::HashMap<String, crate::ast::CapabilityType> = items
         .iter()
         .filter_map(|item| match item {
@@ -2021,16 +2038,16 @@ fn resolve_capability_params(items: &mut [Item]) {
             _ => None,
         })
         .collect();
-    if capabilities.is_empty() {
-        return;
-    }
-
     for item in items.iter_mut() {
         match item {
-            Item::Atom(atom) => annotate_capability_params(atom, &capabilities),
+            Item::Atom(atom) => {
+                annotate_capability_params(atom, &capabilities);
+                ctx.preserve_perform_body(atom);
+            }
             Item::ImplBlock(impl_block) => {
                 for method in impl_block.methods.iter_mut() {
                     annotate_capability_params(method, &capabilities);
+                    ctx.preserve_perform_body(method);
                 }
             }
             _ => {}
@@ -2042,7 +2059,6 @@ fn annotate_capability_params(
     atom: &mut Atom,
     capabilities: &std::collections::HashMap<String, crate::ast::CapabilityType>,
 ) {
-    let mut bindings: Vec<(String, String)> = Vec::new();
     for param in atom.params.iter_mut() {
         let type_name = match param.type_name.as_deref() {
             Some(name) => name.trim().to_string(),
@@ -2056,92 +2072,7 @@ fn annotate_capability_params(
             .get_or_insert_with(|| TypeRef::simple(&type_name));
         type_ref.effect_set = Some(vec![capability.effect.clone()]);
         type_ref.capability = Some(capability.clone());
-        bindings.push((param.name.clone(), capability.effect.clone()));
     }
-    if !bindings.is_empty() {
-        atom.body_expr = rewrite_capability_performs(&atom.body_expr, &bindings);
-    }
-}
-
-/// Rewrite `perform <cap>.op(..)` into `perform <Effect>.op(..)` for capability
-/// bindings of the enclosing atom. String literals and line comments are copied
-/// verbatim, so text such as `"perform cap.read(p)"` keeps its original value.
-fn rewrite_capability_performs(body: &str, bindings: &[(String, String)]) -> String {
-    let mut result = String::with_capacity(body.len());
-    let mut rest = body;
-    let mut prev: Option<char> = None;
-    while let Some(ch) = rest.chars().next() {
-        if ch == '"' {
-            let len = string_literal_len(rest);
-            result.push_str(&rest[..len]);
-            rest = &rest[len..];
-            prev = Some('"');
-            continue;
-        }
-        if rest.starts_with("//") {
-            let end = rest.find('\n').unwrap_or(rest.len());
-            result.push_str(&rest[..end]);
-            rest = &rest[end..];
-            prev = Some('\n');
-            continue;
-        }
-        let keyword_boundary = prev
-            .map(|c| !(c.is_alphanumeric() || c == '_'))
-            .unwrap_or(true);
-        if keyword_boundary && rest.starts_with("perform") {
-            let after = &rest["perform".len()..];
-            let ws_end = after.len() - after.trim_start().len();
-            let (ws, tail) = after.split_at(ws_end);
-            let ident_len = tail
-                .find(|c: char| !(c.is_alphanumeric() || c == '_'))
-                .unwrap_or(tail.len());
-            let ident = &tail[..ident_len];
-            let effect = if ws.is_empty() || !tail[ident_len..].starts_with('.') {
-                None
-            } else {
-                bindings
-                    .iter()
-                    .find(|(name, _)| name == ident)
-                    .map(|(_, effect)| effect.as_str())
-            };
-            result.push_str("perform");
-            match effect {
-                Some(effect) => {
-                    result.push_str(ws);
-                    result.push_str(effect);
-                    rest = &tail[ident_len..];
-                    prev = effect.chars().last();
-                }
-                None => {
-                    rest = after;
-                    prev = Some('m');
-                }
-            }
-            continue;
-        }
-        result.push(ch);
-        rest = &rest[ch.len_utf8()..];
-        prev = Some(ch);
-    }
-    result
-}
-
-/// Length in bytes of the string literal starting at `rest` (including quotes).
-fn string_literal_len(rest: &str) -> usize {
-    let mut idx = '"'.len_utf8();
-    while let Some(ch) = rest[idx..].chars().next() {
-        idx += ch.len_utf8();
-        match ch {
-            '\\' => {
-                if let Some(escaped) = rest[idx..].chars().next() {
-                    idx += escaped.len_utf8();
-                }
-            }
-            '"' => break,
-            _ => {}
-        }
-    }
-    idx
 }
 
 // =============================================================================
@@ -2229,6 +2160,8 @@ fn parse_atom_body(ctx: &mut ParseContext, start_tok: &SpannedToken) -> Atom {
                     is_ref_mut,
                     fn_contract_requires: None,
                     fn_contract_ensures: None,
+                    fn_contract_resources: None,
+                    fn_contract_termination: None,
                 }
             } else {
                 Param {
@@ -2240,6 +2173,8 @@ fn parse_atom_body(ctx: &mut ParseContext, start_tok: &SpannedToken) -> Atom {
                     is_ref_mut,
                     fn_contract_requires: None,
                     fn_contract_ensures: None,
+                    fn_contract_resources: None,
+                    fn_contract_termination: None,
                 }
             }
         })
@@ -2275,7 +2210,7 @@ fn parse_atom_body(ctx: &mut ParseContext, start_tok: &SpannedToken) -> Atom {
     let mut invariant: Option<String> = None;
     let mut decreases: Option<String> = None;
     let mut effects: Vec<Effect> = Vec::new();
-    let mut contracts: Vec<(String, Option<String>, Option<String>)> = Vec::new();
+    let mut contracts = Vec::new();
     let mut effect_pre: std::collections::HashMap<String, String> =
         std::collections::HashMap::new();
     let mut effect_post: std::collections::HashMap<String, String> =
@@ -2348,7 +2283,9 @@ fn parse_atom_body(ctx: &mut ParseContext, start_tok: &SpannedToken) -> Atom {
             Token::Body => {
                 ctx.advance();
                 ctx.expect(Token::Colon);
+                let start = ctx.pos();
                 body_raw = collect_body(ctx);
+                ctx.record_body_source(start_tok, start);
                 break;
             }
             Token::Consume => {
@@ -2460,8 +2397,7 @@ fn parse_atom_body(ctx: &mut ParseContext, start_tok: &SpannedToken) -> Atom {
                 ctx.expect(Token::Colon);
                 let clauses = collect_callback_clause(ctx);
                 ctx.expect(Token::Semicolon);
-                let (fn_req, fn_ens) = parse_contract_clauses(&clauses);
-                contracts.push((param_name, fn_req, fn_ens));
+                contracts.push((param_name, parse_contract_clauses(&clauses)));
             }
             Token::Ident(ref s) if s == "effect_pre" || s == "effect_post" => {
                 let is_pre = s == "effect_pre";
@@ -2518,29 +2454,27 @@ fn parse_atom_body(ctx: &mut ParseContext, start_tok: &SpannedToken) -> Atom {
 
     let mut params = params;
     let mut seen_contracts = HashSet::new();
-    for (param_name, fn_req, fn_ens) in &contracts {
-        if !seen_contracts.insert(param_name) {
+    for (param_name, clauses) in contracts {
+        if !seen_contracts.insert(param_name.clone()) {
             ctx.syntax_failure(format!(
                 "ambiguous callback contract for '{param_name}' in '{name}'"
             ));
             continue;
         }
-        let mut targets = params.iter_mut().filter(|p| p.name == *param_name);
+        let mut targets = params.iter_mut().filter(|p| p.name == param_name);
         match (targets.next(), targets.next()) {
             (Some(p), None) if p.type_ref.as_ref().is_some_and(TypeRef::is_fn_type) => {
-                if fn_req.is_none() && fn_ens.is_none() {
-                    ctx.syntax_failure(format!("missing callback contract clauses for '{param_name}' in '{name}'"));
-                }
-                for clause in [fn_req, fn_ens].into_iter().flatten() {
-                    if let Err(errors) = super::parse_expression_checked(clause) {
-                        ctx.syntax_failure(format!(
-                            "invalid callback contract for '{param_name}' in '{name}': {}",
-                            errors.join("; ")
-                        ));
+                match clauses {
+                    Ok(clauses) => {
+                        p.fn_contract_requires = clauses.requires;
+                        p.fn_contract_ensures = clauses.ensures;
+                        p.fn_contract_resources = clauses.resources;
+                        p.fn_contract_termination = clauses.termination;
                     }
+                    Err(error) => ctx.syntax_failure(format!(
+                        "invalid callback contract for '{param_name}' in '{name}': {error}"
+                    )),
                 }
-                p.fn_contract_requires = fn_req.clone();
-                p.fn_contract_ensures = fn_ens.clone();
             }
             _ => ctx.syntax_failure(format!("callback contract for '{param_name}' in '{name}' requires a unique atom_ref parameter")),
         }
@@ -2563,6 +2497,8 @@ fn parse_atom_body(ctx: &mut ParseContext, start_tok: &SpannedToken) -> Atom {
         forall_constraints,
         ensures,
         body_expr: body_raw,
+        body_span: None,
+        perform_effect_substitutions: Default::default(),
         consumed_params,
         resources,
         is_async: false,
@@ -2630,54 +2566,92 @@ fn conjoin_clause(existing: &str, addition: &str) -> String {
     format!("({existing}) && ({addition})")
 }
 
-fn parse_contract_clauses(clauses: &str) -> (Option<String>, Option<String>) {
+#[derive(Default)]
+struct CallbackClauses {
+    requires: Option<String>,
+    ensures: Option<String>,
+    resources: Option<Vec<String>>,
+    termination: Option<String>,
+}
+
+fn parse_contract_clauses(clauses: &str) -> Result<CallbackClauses, String> {
     let tokens = Lexer::new(clauses).tokenize();
     let tokens: Vec<_> = tokens.iter().map(|token| &token.token).collect();
-    let [first @ (Token::Requires | Token::Ensures), Token::Colon, rest @ .., Token::Eof] =
-        tokens.as_slice()
-    else {
-        return (None, None);
+    let [_, Token::Colon, ..] = tokens.as_slice() else {
+        return Err("missing callback contract clauses".to_string());
     };
-    let other = if **first == Token::Requires {
-        Token::Ensures
-    } else {
-        Token::Requires
-    };
+    let mut result = CallbackClauses::default();
+    let mut seen = HashSet::new();
+    let mut start = 0;
     let mut depth = 0;
-    let split = rest.iter().enumerate().find_map(|(index, token)| {
+    let mut lambda_parameters = false;
+    for (index, token) in tokens.iter().enumerate() {
         match token {
             Token::LParen | Token::LBrace | Token::LBracket => depth += 1,
             Token::RParen | Token::RBrace | Token::RBracket => depth -= 1,
-            Token::Comma
+            Token::Bar if depth == 0 && (index == start + 2 || lambda_parameters) => {
+                lambda_parameters = !lambda_parameters;
+            }
+            Token::Comma | Token::Eof
                 if depth == 0
-                    && rest.get(index + 1) == Some(&&other)
-                    && rest.get(index + 2) == Some(&&Token::Colon) =>
+                    && !lambda_parameters
+                    && (**token == Token::Eof || tokens.get(index + 2) == Some(&&Token::Colon)) =>
             {
-                return Some(index)
+                let [key, Token::Colon, value @ ..] = &tokens[start..index] else {
+                    return Err("expected a callback clause of the form key: value".to_string());
+                };
+                start = index + 1;
+                let key = key.to_string();
+                if !seen.insert(key.clone()) {
+                    return Err(format!("duplicate clause '{key}'"));
+                }
+                match key.as_str() {
+                    "requires" | "ensures" => {
+                        let mut source = String::new();
+                        for token in value {
+                            append_token(&mut source, token);
+                        }
+                        super::parse_expression_checked(&source)
+                            .map_err(|errors| errors.join("; "))?;
+                        if key == "requires" {
+                            result.requires = Some(source);
+                        } else {
+                            result.ensures = Some(source);
+                        }
+                    }
+                    "resources" => result.resources = Some(parse_callback_resources(value)?),
+                    "termination" if matches!(value, [Token::Ident(name)] if name == "total") => {
+                        result.termination = Some("total".to_string());
+                    }
+                    "termination" => return Err("expected termination: total".to_string()),
+                    _ => return Err(format!("unknown clause '{key}'")),
+                }
             }
             _ => {}
         }
-        None
-    });
-    let source = |tokens: &[&Token]| {
-        let mut text = String::new();
-        for token in tokens {
-            append_token(&mut text, token);
-        }
-        text
-    };
-    let (first_clause, second_clause) = match split {
-        Some(index) => (
-            Some(source(&rest[..index])),
-            Some(source(&rest[index + 3..])),
-        ),
-        None => (Some(source(rest)), None),
-    };
-    if **first == Token::Requires {
-        (first_clause, second_clause)
-    } else {
-        (second_clause, first_clause)
     }
+    if start == tokens.len() {
+        Ok(result)
+    } else {
+        Err("unbalanced callback clause".to_string())
+    }
+}
+
+fn parse_callback_resources(tokens: &[&Token]) -> Result<Vec<String>, String> {
+    let invalid = || "expected resources: [Name, ...]".to_string();
+    let [Token::LBracket, names @ .., Token::RBracket] = tokens else {
+        return Err(invalid());
+    };
+    if names.is_empty() {
+        return Ok(Vec::new());
+    }
+    names
+        .split(|token| **token == Token::Comma)
+        .map(|name| match name {
+            [token] if is_clause_argument(token) => Ok(token.to_string()),
+            _ => Err(invalid()),
+        })
+        .collect()
 }
 
 fn parse_trait_method_from_str(line: &str) -> Option<TraitMethod> {
@@ -3078,7 +3052,7 @@ fn strip_quantifiers(requires: &str) -> String {
 pub fn parse_module_from_source(source: &str) -> Vec<Item> {
     let mut lexer = super::lexer::Lexer::new(source);
     let tokens = lexer.tokenize();
-    let mut ctx = ParseContext::new(tokens);
+    let mut ctx = ParseContext::new(tokens).with_source(source);
     parse_module_from_tokens(&mut ctx)
 }
 
@@ -3089,7 +3063,7 @@ pub fn parse_module_from_source(source: &str) -> Vec<Item> {
 pub fn parse_module_from_source_checked(source: &str) -> Result<Vec<Item>, Vec<String>> {
     let mut lexer = super::lexer::Lexer::new(source);
     let tokens = lexer.tokenize_checked()?;
-    let mut ctx = ParseContext::new(tokens);
+    let mut ctx = ParseContext::new(tokens).with_source(source);
     ctx.checked = true;
     let items = parse_module_from_tokens(&mut ctx);
     let failures = ctx.expect_failures();
@@ -3103,7 +3077,7 @@ pub fn parse_module_from_source_checked(source: &str) -> Result<Vec<Item>, Vec<S
 pub fn parse_atom_from_source(source: &str) -> Atom {
     let mut lexer = super::lexer::Lexer::new(source);
     let tokens = lexer.tokenize();
-    let mut ctx = ParseContext::new(tokens);
+    let mut ctx = ParseContext::new(tokens).with_source(source);
     let start_tok = ctx.tokens_ref()[0].clone();
     let mut is_async = false;
     let mut trust_level = TrustLevel::Verified;
@@ -3128,6 +3102,7 @@ pub fn parse_atom_from_source(source: &str) -> Atom {
         ctx.advance();
     }
     let mut atom = parse_atom_body(&mut ctx, &start_tok);
+    ctx.preserve_perform_body(&mut atom);
     atom.is_async = is_async;
     atom.trust_level = trust_level;
     atom

@@ -1,0 +1,3 @@
+🗡️  Mumei verify: verifying 'input.mm'...
+  🔗 Cross-spec report written to: ./cross_spec.json
+

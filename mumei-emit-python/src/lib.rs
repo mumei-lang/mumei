@@ -297,6 +297,8 @@ mod tests {
             consume: false,
             fn_contract_requires: None,
             fn_contract_ensures: None,
+            fn_contract_resources: None,
+            fn_contract_termination: None,
         }
     }
 
@@ -322,6 +324,8 @@ mod tests {
             forall_constraints: vec![],
             ensures: ensures.to_string(),
             body_expr: "0".to_string(),
+            body_span: None,
+            perform_effect_substitutions: Default::default(),
             consumed_params: vec![],
             resources: vec![],
             is_async: false,

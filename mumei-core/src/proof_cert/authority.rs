@@ -279,7 +279,10 @@ fn has_assumed_clauses(atom: &Atom) -> bool {
 fn normalize_z3_result_for_check(z3_result: &str) -> &str {
     if z3_result == verification::COVER_SOLVER_UNKNOWN {
         status::Z3_UNKNOWN
-    } else if z3_result == verification::TEMPORAL_MERGE_BUDGET_EXCEEDED {
+    } else if matches!(
+        z3_result,
+        verification::TEMPORAL_MERGE_BUDGET_EXCEEDED | verification::TEMPORAL_STATE_LIMIT_EXCEEDED
+    ) {
         status::Z3_SKIPPED
     } else {
         z3_result

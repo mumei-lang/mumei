@@ -1,6 +1,7 @@
 use crate::commands::verify::{resolve_verify_profile, EXIT_USAGE_ERROR};
 use crate::env_registry::{EnvVar, ENV_VARS};
 use mumei_core::manifest;
+use mumei_core::url_display::sanitize_url_value;
 
 struct EnvironmentEntry<'a> {
     variable: &'a EnvVar,
@@ -138,45 +139,6 @@ pub(crate) fn cmd_config(json: bool, all: bool) {
             None => {}
         }
     }
-}
-
-fn sanitize_url_value(value: &str) -> String {
-    let trimmed_value = value.trim();
-    if !is_standalone_url(trimmed_value) {
-        return value.to_owned();
-    }
-    let scheme_end = trimmed_value
-        .find("://")
-        .expect("standalone URL has a scheme separator");
-    let authority_start = scheme_end + 3;
-    let authority_end = trimmed_value[authority_start..]
-        .find(['/', '?', '#'])
-        .map(|offset| authority_start + offset)
-        .unwrap_or(trimmed_value.len());
-    let authority = &trimmed_value[authority_start..authority_end];
-    let host = authority
-        .rsplit_once('@')
-        .map(|(_, host)| host)
-        .unwrap_or(authority);
-    let suffix = &trimmed_value[authority_end..];
-    let suffix_end = suffix.find(['?', '#']).unwrap_or(suffix.len());
-    format!(
-        "{}{}{}",
-        &trimmed_value[..authority_start],
-        host,
-        &suffix[..suffix_end]
-    )
-}
-
-fn is_standalone_url(value: &str) -> bool {
-    let Some((scheme, _)) = value.split_once("://") else {
-        return false;
-    };
-    let mut chars = scheme.chars();
-    matches!(chars.next(), Some(first) if first.is_ascii_alphabetic())
-        && chars.all(|character| {
-            character.is_ascii_alphanumeric() || matches!(character, '+' | '.' | '-')
-        })
 }
 
 fn text_default(default: &str) -> &str {

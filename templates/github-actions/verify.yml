@@ -1,0 +1,84 @@
+name: Mumei verification
+
+# Copy to .github/workflows/mumei-verify.yml and set CONTRACT_FILE.
+# Protect workflow changes with required reviews before making this a required check.
+on: [pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CONTRACT_FILE: contracts/api.mm
+      LLVM_SYS_170_PREFIX: /usr/lib/llvm-17
+      LIBCLANG_PATH: /usr/lib/llvm-17/lib
+      MUMEI_STD_PATH: ${{ github.workspace }}/.mumei-toolchain/std
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: project
+          persist-credentials: false
+
+      # v0.7.7 predates --emit repro; pin a source revision that supports it.
+      - uses: actions/checkout@v7
+        with:
+          repository: mumei-lang/mumei
+          ref: ace4217cb2db38516bb36964c7935369edbacfab
+          path: .mumei-toolchain
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install LLVM 17 build dependencies
+        run: |
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key \
+            | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc >/dev/null
+          echo 'deb https://apt.llvm.org/noble/ llvm-toolchain-noble-17 main' \
+            | sudo tee /etc/apt/sources.list.d/llvm-17.list >/dev/null
+          sudo apt-get update
+          sudo apt-get install -y llvm-17-dev libclang-17-dev libpolly-17-dev libzstd-dev
+
+      - uses: ./.mumei-toolchain/.github/actions/setup-z3
+
+      - name: Build Mumei
+        working-directory: .mumei-toolchain
+        run: |
+          LIBRARY_PATH="$Z3_SYS_Z3_LIB_DIR" cargo build --locked --bin mumei
+          echo "$PWD/target/debug" >> "$GITHUB_PATH"
+
+      - name: Verify contract and publish scoped summary
+        id: verify
+        working-directory: project
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/mumei-verify.log"
+          status=0
+          mumei verify "./$CONTRACT_FILE" --report-dir "$RUNNER_TEMP/mumei-report" 2>&1 | tee "$log" || status=$?
+          {
+            printf '## Mumei verification\n\n'
+            printf '    Contract: %s\n    Exit code: %s\n' "$CONTRACT_FILE" "$status"
+            sed -n 's/^  \(scope:\|not established:\|boundaries in this run:\)/    \1/p' "$log"
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+      - name: Emit counterexample replay on verification failure
+        if: failure() && steps.verify.outcome == 'failure'
+        working-directory: project
+        run: mumei verify "./$CONTRACT_FILE" --emit repro --report-dir "$RUNNER_TEMP/mumei-repro"
+        continue-on-error: true
+
+      # Omit artifact upload if source or counterexample inputs are sensitive.
+      - name: Upload replay files, if any
+        if: failure() && steps.verify.outcome == 'failure'
+        uses: actions/upload-artifact@v7
+        with:
+          name: mumei-repro
+          path: ${{ runner.temp }}/mumei-repro/*.repro.*
+          if-no-files-found: ignore
+
+      # Optional: render the base/head audit comparison with mumei-agent's
+      # agent.assurance_diff.format_assurance_diff in a separate reporting step.
+      # The comparison does not replace this verification gate.

@@ -1,0 +1,626 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mumei — Shareable Scalar Beachhead Examples</title>
+  <meta name="description" content="Self-contained scalar-beachhead .mm examples showing Mumei's scoped verification loop: refuted, repaired, verified within scope, and what is not established.">
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #ffffff;
+      --fg: #24292f;
+      --muted: #57606a;
+      --accent: #0969da;
+      --border: #d0d7de;
+      --code-bg: #f6f8fa;
+      --surface: #f6f8fa;
+      --danger-bg: #ffebe9;
+      --danger-fg: #cf222e;
+      --danger-border: #ff818266;
+      --ok-bg: #dafbe1;
+      --ok-fg: #1a7f37;
+      --ok-border: #4ac26b66;
+      --warn-bg: #fff8c5;
+      --warn-fg: #9a6700;
+      --warn-border: #d4a72c66;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0d1117;
+        --fg: #c9d1d9;
+        --muted: #8b949e;
+        --accent: #58a6ff;
+        --border: #30363d;
+        --code-bg: #161b22;
+        --surface: #161b22;
+        --danger-bg: #490202;
+        --danger-fg: #ff7b72;
+        --danger-border: #f8514966;
+        --ok-bg: #0f2d1a;
+        --ok-fg: #3fb950;
+        --ok-border: #2ea04366;
+        --warn-bg: #3b2e00;
+        --warn-fg: #d29922;
+        --warn-border: #bb800966;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+      line-height: 1.6;
+    }
+    main {
+      max-width: 980px;
+      margin: 0 auto;
+      padding: 2rem 1.25rem 4rem;
+    }
+    header {
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 1rem;
+      margin-bottom: 1.5rem;
+    }
+    h1 {
+      margin: 0 0 0.4rem;
+      font-size: clamp(1.6rem, 4vw, 2.25rem);
+      line-height: 1.2;
+    }
+    .subtitle {
+      margin: 0;
+      color: var(--muted);
+    }
+    .top-links {
+      margin-top: 0.75rem;
+      font-size: 0.92rem;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.9rem;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .nav-tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      margin-bottom: 1.25rem;
+    }
+    .tab-btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--fg);
+      border-radius: 0.45rem;
+      padding: 0.5rem 0.85rem;
+      font: inherit;
+      font-size: 0.92rem;
+      cursor: pointer;
+    }
+    .tab-btn[aria-selected="true"] {
+      border-color: var(--accent);
+      background: var(--accent);
+      color: #ffffff;
+      font-weight: 600;
+    }
+    .card {
+      border: 1px solid var(--border);
+      border-radius: 0.65rem;
+      padding: 1.25rem;
+      background: var(--bg);
+    }
+    .card-head {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 0.75rem;
+      margin-bottom: 0.9rem;
+    }
+    .card-head h2 {
+      margin: 0 0 0.25rem;
+      font-size: 1.3rem;
+    }
+    .card-head p {
+      margin: 0;
+      color: var(--muted);
+      font-size: 0.95rem;
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      align-items: center;
+      margin-bottom: 1rem;
+    }
+    .mode-group {
+      display: inline-flex;
+      border: 1px solid var(--border);
+      border-radius: 0.45rem;
+      overflow: hidden;
+    }
+    .mode-btn {
+      appearance: none;
+      border: 0;
+      background: var(--surface);
+      color: var(--fg);
+      padding: 0.42rem 0.8rem;
+      font: inherit;
+      font-size: 0.88rem;
+      cursor: pointer;
+    }
+    .mode-btn + .mode-btn { border-left: 1px solid var(--border); }
+    .mode-btn[aria-pressed="true"].is-refuted {
+      background: var(--danger-bg);
+      color: var(--danger-fg);
+      font-weight: 600;
+    }
+    .mode-btn[aria-pressed="true"].is-verified {
+      background: var(--ok-bg);
+      color: var(--ok-fg);
+      font-weight: 600;
+    }
+    .action-btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--fg);
+      border-radius: 0.45rem;
+      padding: 0.4rem 0.75rem;
+      font: inherit;
+      font-size: 0.85rem;
+      cursor: pointer;
+    }
+    .action-btn:hover { border-color: var(--accent); }
+    .badge {
+      display: inline-block;
+      padding: 0.15rem 0.55rem;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      border: 1px solid transparent;
+    }
+    .badge-refuted {
+      background: var(--danger-bg);
+      color: var(--danger-fg);
+      border-color: var(--danger-border);
+    }
+    .badge-verified {
+      background: var(--ok-bg);
+      color: var(--ok-fg);
+      border-color: var(--ok-border);
+    }
+    .section-label {
+      font-size: 0.82rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+      margin: 1.1rem 0 0.35rem;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.5rem;
+    }
+    code, pre {
+      font-family: ui-monospace, SFMono-Regular, "SF Mono", Consolas, "Liberation Mono", Menlo, monospace;
+    }
+    pre {
+      margin: 0;
+      padding: 0.9rem 1rem;
+      background: var(--code-bg);
+      border: 1px solid var(--border);
+      border-radius: 0.5rem;
+      overflow-x: auto;
+      font-size: 0.88rem;
+      line-height: 1.5;
+    }
+    .boundary-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 0.85rem;
+      margin-top: 1.1rem;
+    }
+    .boundary-box {
+      border: 1px solid var(--border);
+      border-radius: 0.5rem;
+      padding: 0.85rem 1rem;
+      background: var(--surface);
+      font-size: 0.9rem;
+    }
+    .boundary-box.warn {
+      background: var(--warn-bg);
+      border-color: var(--warn-border);
+    }
+    .boundary-box h3 {
+      margin: 0 0 0.35rem;
+      font-size: 0.92rem;
+    }
+    .boundary-box p {
+      margin: 0;
+    }
+    .repro-note {
+      margin-top: 1rem;
+      padding: 0.8rem 1rem;
+      border-left: 3px solid var(--accent);
+      background: var(--surface);
+      border-radius: 0 0.45rem 0.45rem 0;
+      font-size: 0.9rem;
+    }
+    footer {
+      margin-top: 2rem;
+      padding-top: 1rem;
+      border-top: 1px solid var(--border);
+      color: var(--muted);
+      font-size: 0.88rem;
+    }
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Mumei Scalar Beachhead Examples</h1>
+      <p class="subtitle">Self-contained <code>.mm</code> pairs showing Mumei's scoped verification loop: <strong>refuted &rarr; repaired &rarr; verified within scope</strong>, plus what is <strong>not</strong> established.</p>
+      <div class="top-links">
+        <a href="https://github.com/mumei-lang/mumei/tree/develop/examples/scalar_beachhead">Source files on GitHub</a>
+        <a href="https://mumei-lang.github.io/mumei/">Mumei home</a>
+        <a href="https://github.com/mumei-lang/mumei/blob/develop/docs/BEACHHEAD_PROFILE.md">Beachhead profile</a>
+        <a href="https://github.com/mumei-lang/mumei/blob/develop/docs/CLI.md">CLI guide</a>
+      </div>
+    </header>
+
+    <nav class="nav-tabs" role="tablist" aria-label="Scalar examples" id="example-tabs"></nav>
+
+    <section class="card" id="example-panel" role="tabpanel" aria-live="polite">
+      <div class="card-head">
+        <div>
+          <h2 id="ex-title"></h2>
+          <p id="ex-summary"></p>
+        </div>
+        <button type="button" class="action-btn" id="copy-link-btn">Copy share link</button>
+      </div>
+
+      <div class="controls">
+        <div class="mode-group" role="group" aria-label="Verification state">
+          <button type="button" class="mode-btn is-refuted" id="btn-refuted" aria-pressed="true">Refuted (exit 1)</button>
+          <button type="button" class="mode-btn is-verified" id="btn-verified" aria-pressed="false">Repaired (exit 0)</button>
+        </div>
+        <span class="badge" id="status-badge"></span>
+        <button type="button" class="action-btn" id="copy-code-btn">Copy .mm</button>
+        <button type="button" class="action-btn" id="download-code-btn">Download .mm</button>
+        <button type="button" class="action-btn" id="copy-cmd-btn">Copy command</button>
+      </div>
+
+      <div class="section-label">
+        <span>Mumei source (<code id="ex-file"></code>)</span>
+        <a id="ex-github-link" href="#">View raw file</a>
+      </div>
+      <pre><code id="ex-code"></code></pre>
+
+      <div class="section-label"><span>Command</span></div>
+      <pre><code id="ex-cmd"></code></pre>
+
+      <div class="section-label"><span>Actual <code>mumei verify</code> scoped output</span></div>
+      <pre><code id="ex-output"></code></pre>
+
+      <div class="boundary-grid">
+        <div class="boundary-box">
+          <h3>What this run establishes</h3>
+          <p id="ex-established"></p>
+        </div>
+        <div class="boundary-box warn">
+          <h3>What is NOT established</h3>
+          <p id="ex-not-established"></p>
+        </div>
+      </div>
+
+      <div class="repro-note" id="ex-repro" hidden></div>
+    </section>
+
+    <footer>
+      Every <code>.mm</code> file and scoped outcome on this page is checked by <code>tests/test_scalar_beachhead_examples.rs</code> against the <code>mumei verify</code> binary. Run locally with <code>brew install mumei-lang/mumei/mumei</code>.
+    </footer>
+  </main>
+
+  <script id="scalar-examples-data" type="application/json">
+[
+  {
+    "id": "withdraw",
+    "label": "1. Balance guard (withdraw)",
+    "title": "Balance guard — withdraw(balance, amount)",
+    "summary": "Missing overdraft precondition lets balance - amount drop below zero; solver reports a validated counterexample and repair candidate.",
+    "reproCommand": "mumei verify withdraw_refuted.mm --emit repro",
+    "reproNote": "Emits withdraw_refuted.repro.json and withdraw_refuted.repro.mm with minimized inputs (amount = 1, balance = 0). Finite counterexample replay reproduces one failing input under the recorded model profile and is never a deductive proof.",
+    "refuted": {
+      "file": "examples/scalar_beachhead/withdraw_refuted.mm",
+      "exitCode": 1,
+      "badge": "Refuted (exit 1)",
+      "code": "atom withdraw(balance: i64, amount: i64) -> i64\n    requires: balance >= 0 && amount >= 0;\n    ensures: result >= 0;\n    effects: [];\n    body: balance - amount;\n",
+      "output": "  failure triage for 'withdraw' [scope: i64=int/unbounded, f64=exact-rational, effects=none]\n    outcome: refuted — solver evidence refutes the pinned contract within this model\n    violated clause: ensures `result >= 0`\n    counterexample inputs for 'withdraw': amount = 1, balance = 0 (violates `result >= 0`)\n    counterexample fidelity: exact; validation: validated; provenance: complete\n    likely cause: implementation, missing precondition, or overstrong postcondition\n    repair candidates:\n      - `amount <= balance` [validated for this atom; review caller impact]\n\n  scope: no unqualified success claim; any partial evidence covers only checked contract obligations under the recorded solver semantics and declared effect boundaries\n  not established: runtime behavior outside the solver model, host-language equivalence, and trusted/skipped/inconclusive boundaries",
+      "established": "Z3 found and validated an exact counterexample (amount = 1, balance = 0) showing balance - amount violates result >= 0 under unbounded integer semantics, and validated the candidate precondition amount <= balance for this atom.",
+      "notEstablished": "Does not prove callers satisfy amount <= balance, does not model 64-bit machine overflow, and does not establish host-language equivalence."
+    },
+    "verified": {
+      "file": "examples/scalar_beachhead/withdraw_verified.mm",
+      "exitCode": 0,
+      "badge": "Verified within scope (exit 0)",
+      "code": "atom withdraw(balance: i64, amount: i64) -> i64\n    requires: balance >= 0 && amount >= 0 && amount <= balance;\n    ensures: result >= 0;\n    effects: [];\n    body: balance - amount;\n",
+      "output": "  'withdraw': verified [scope: i64=int/unbounded, f64=exact-rational, effects=none]\n\nVerification passed: 1 item(s) verified within the declared scope, 0 Lean escalation candidate(s)\n  scope: deductively established claims cover only checked contract obligations under the recorded solver semantics and declared effect boundaries\n  not established: runtime behavior outside the solver model, host-language equivalence, and trusted/skipped/inconclusive boundaries",
+      "established": "For all mathematical integers satisfying balance >= 0 && amount >= 0 && amount <= balance, balance - amount satisfies result >= 0 with no declared side effects.",
+      "notEstablished": "Runtime behavior outside the solver model, 64-bit machine overflow (unless checked in bitvector mode), caller-side enforcement of requires, and host-language equivalence."
+    }
+  },
+  {
+    "id": "safe-div",
+    "label": "2. Nonzero guard (safe_div)",
+    "title": "Nonzero divisor guard — safe_div(numer, denom)",
+    "summary": "Allowing denom >= 0 admits division by zero; solver flags division_by_zero and suggests denom != 0.",
+    "reproCommand": null,
+    "reproNote": null,
+    "refuted": {
+      "file": "examples/scalar_beachhead/safe_div_refuted.mm",
+      "exitCode": 1,
+      "badge": "Refuted (exit 1)",
+      "code": "atom safe_div(numer: i64, denom: i64) -> i64\n    requires: numer >= 0 && denom >= 0;\n    ensures: result >= 0;\n    effects: [];\n    body: numer / denom;\n",
+      "output": "  failure triage for 'safe_div' [scope: i64=int/unbounded, f64=exact-rational, effects=none]\n    outcome: refuted — solver evidence refutes the pinned contract within this model\n    counterexample inputs for 'safe_div': dividend = 0, divisor = 0\n    counterexample fidelity: unrecorded; validation: unvalidated; provenance: complete\n    likely cause: division by zero\n    repair candidates:\n      - `denom != 0` [validated for this atom; review caller impact]\n\n  scope: no unqualified success claim; any partial evidence covers only checked contract obligations under the recorded solver semantics and declared effect boundaries\n  not established: runtime behavior outside the solver model, host-language equivalence, and trusted/skipped/inconclusive boundaries",
+      "established": "Z3 found a division-by-zero obligation failure (dividend = 0, divisor = 0) under unbounded integer semantics and validated the candidate precondition denom != 0 for this atom.",
+      "notEstablished": "Does not model signed i64::MIN / -1 machine traps (unbounded integer profile), caller-side guards, or host-language division rounding differences."
+    },
+    "verified": {
+      "file": "examples/scalar_beachhead/safe_div_verified.mm",
+      "exitCode": 0,
+      "badge": "Verified within scope (exit 0)",
+      "code": "atom safe_div(numer: i64, denom: i64) -> i64\n    requires: numer >= 0 && denom >= 0 && denom != 0;\n    ensures: result >= 0;\n    effects: [];\n    body: numer / denom;\n",
+      "output": "  'safe_div': verified [scope: i64=int/unbounded, f64=exact-rational, effects=none]\n\nVerification passed: 1 item(s) verified within the declared scope, 0 Lean escalation candidate(s)\n  scope: deductively established claims cover only checked contract obligations under the recorded solver semantics and declared effect boundaries\n  not established: runtime behavior outside the solver model, host-language equivalence, and trusted/skipped/inconclusive boundaries",
+      "established": "Under numer >= 0 && denom >= 0 && denom != 0, division cannot divide by zero and result >= 0 holds in the unbounded integer model with no declared effects.",
+      "notEstablished": "Fixed-width i64 overflow traps outside this model, runtime behavior outside the solver model, and host-language equivalence."
+    }
+  },
+  {
+    "id": "clamp",
+    "label": "3. Bounds guard (clamp)",
+    "title": "Interval bounds — clamp(x, lo, hi)",
+    "summary": "Without lo <= hi, clamping an inverted interval returns lo > hi; solver produces an exact counterexample and suggests lo <= hi.",
+    "reproCommand": "mumei verify clamp_refuted.mm --emit repro",
+    "reproNote": "Emits clamp_refuted.repro.json and clamp_refuted.repro.mm with minimized inputs (hi = -1, lo = 0, x = -1). Finite replay reproduces the failing input only; it is never a deductive proof.",
+    "refuted": {
+      "file": "examples/scalar_beachhead/clamp_refuted.mm",
+      "exitCode": 1,
+      "badge": "Refuted (exit 1)",
+      "code": "atom clamp(x: i64, lo: i64, hi: i64) -> i64\n    requires: true;\n    ensures: result >= lo && result <= hi;\n    effects: [];\n    body: {\n        if x < lo { lo } else { if x > hi { hi } else { x } }\n    };\n",
+      "output": "  failure triage for 'clamp' [scope: i64=int/unbounded, f64=exact-rational, effects=none]\n    outcome: refuted — solver evidence refutes the pinned contract within this model\n    violated clause: ensures `result <= hi`\n    counterexample inputs for 'clamp': hi = -1, lo = 0, x = -1 (violates `result >= lo && result <= hi`)\n    counterexample fidelity: exact; validation: validated; provenance: complete\n    likely cause: implementation, missing precondition, or overstrong postcondition\n    repair candidates:\n      - `lo <= hi` [validated for this atom; review caller impact]\n\n  scope: no unqualified success claim; any partial evidence covers only checked contract obligations under the recorded solver semantics and declared effect boundaries\n  not established: runtime behavior outside the solver model, host-language equivalence, and trusted/skipped/inconclusive boundaries",
+      "established": "Z3 validated an exact counterexample (hi = -1, lo = 0, x = -1) where clamp returns lo = 0, violating result <= hi, and validated the candidate precondition lo <= hi.",
+      "notEstablished": "Does not decide whether inverted intervals should be rejected by callers (precondition) or swapped/handled in the body; that intent decision remains human-owned."
+    },
+    "verified": {
+      "file": "examples/scalar_beachhead/clamp_verified.mm",
+      "exitCode": 0,
+      "badge": "Verified within scope (exit 0)",
+      "code": "atom clamp(x: i64, lo: i64, hi: i64) -> i64\n    requires: lo <= hi;\n    ensures: result >= lo && result <= hi;\n    effects: [];\n    body: {\n        if x < lo { lo } else { if x > hi { hi } else { x } }\n    };\n",
+      "output": "  'clamp': verified [scope: i64=int/unbounded, f64=exact-rational, effects=none]\n\nVerification passed: 1 item(s) verified within the declared scope, 0 Lean escalation candidate(s)\n  scope: deductively established claims cover only checked contract obligations under the recorded solver semantics and declared effect boundaries\n  not established: runtime behavior outside the solver model, host-language equivalence, and trusted/skipped/inconclusive boundaries",
+      "established": "For all mathematical integers with lo <= hi, clamp returns a value in [lo, hi] across all branches with no declared side effects.",
+      "notEstablished": "Caller compliance with lo <= hi, runtime behavior outside the solver model, and correspondence to a separate host-language implementation."
+    }
+  },
+  {
+    "id": "contradictory",
+    "label": "4. Contradictory spec (discount_price)",
+    "title": "Contradictory / vacuous precondition — discount_price(price)",
+    "summary": "An unsatisfiable requires clause (price > 100 && price < 50) would make any postcondition vacuously true; Mumei rejects it before proof.",
+    "reproCommand": null,
+    "reproNote": null,
+    "refuted": {
+      "file": "examples/scalar_beachhead/contradictory_spec_refuted.mm",
+      "exitCode": 1,
+      "badge": "Contradictory spec (exit 1)",
+      "code": "atom discount_price(price: i64) -> i64\n    requires: price > 100 && price < 50;\n    ensures: result >= 0;\n    effects: [];\n    body: price - 10;\n",
+      "output": "  failure triage for 'discount_price' [scope: i64=int/unbounded, f64=exact-rational, effects=none]\n    outcome: contradictory spec — the written constraints cannot be satisfied together\n    evidence: specification-quality finding; no implementation counterexample is claimed\n    likely cause: contradictory requires/ensures constraints\n    next actions:\n      1. remove or weaken the contradictory constraints\n      2. rerun verification before changing the implementation\n\n  scope: no unqualified success claim; any partial evidence covers only checked contract obligations under the recorded solver semantics and declared effect boundaries\n  not established: runtime behavior outside the solver model, host-language equivalence, and trusted/skipped/inconclusive boundaries",
+      "established": "SpecValidation proved requires (price > 100 && price < 50) is unsatisfiable before attempting the postcondition proof, blocking a vacuous pass.",
+      "notEstablished": "No implementation defect is claimed (no counterexample exists for an empty input domain), and no contract proof was performed."
+    },
+    "verified": {
+      "file": "examples/scalar_beachhead/contradictory_spec_verified.mm",
+      "exitCode": 0,
+      "badge": "Verified within scope (exit 0)",
+      "code": "atom discount_price(price: i64) -> i64\n    requires: price >= 50 && price <= 100;\n    ensures: result >= 0;\n    effects: [];\n    body: price - 10;\n",
+      "output": "  'discount_price': verified [scope: i64=int/unbounded, f64=exact-rational, effects=none]\n\nVerification passed: 1 item(s) verified within the declared scope, 0 Lean escalation candidate(s)\n  scope: deductively established claims cover only checked contract obligations under the recorded solver semantics and declared effect boundaries\n  not established: runtime behavior outside the solver model, host-language equivalence, and trusted/skipped/inconclusive boundaries",
+      "established": "The precondition price >= 50 && price <= 100 is satisfiable, and for every integer in [50, 100], price - 10 satisfies result >= 0 under unbounded integer semantics.",
+      "notEstablished": "Business-domain validity of the chosen [50, 100] range, runtime behavior outside the solver model, and host-language equivalence."
+    }
+  }
+]
+  </script>
+
+  <script>
+    (function () {
+      const examples = JSON.parse(document.getElementById("scalar-examples-data").textContent);
+      const tabsEl = document.getElementById("example-tabs");
+      const titleEl = document.getElementById("ex-title");
+      const summaryEl = document.getElementById("ex-summary");
+      const fileEl = document.getElementById("ex-file");
+      const githubLinkEl = document.getElementById("ex-github-link");
+      const codeEl = document.getElementById("ex-code");
+      const cmdEl = document.getElementById("ex-cmd");
+      const outputEl = document.getElementById("ex-output");
+      const estEl = document.getElementById("ex-established");
+      const notEstEl = document.getElementById("ex-not-established");
+      const badgeEl = document.getElementById("status-badge");
+      const reproEl = document.getElementById("ex-repro");
+      const btnRefuted = document.getElementById("btn-refuted");
+      const btnVerified = document.getElementById("btn-verified");
+      const copyCodeBtn = document.getElementById("copy-code-btn");
+      const downloadCodeBtn = document.getElementById("download-code-btn");
+      const copyCmdBtn = document.getElementById("copy-cmd-btn");
+      const copyLinkBtn = document.getElementById("copy-link-btn");
+
+      let activeId = examples[0].id;
+      let activeMode = "refuted";
+
+      function parseHash() {
+        const raw = (window.location.hash || "").replace(/^#/, "");
+        if (!raw) {
+          activeId = examples[0].id;
+          activeMode = "refuted";
+          return;
+        }
+        const [idPart, modePart] = raw.split(":");
+        if (examples.some((e) => e.id === idPart)) {
+          activeId = idPart;
+        }
+        activeMode = modePart === "verified" ? "verified" : "refuted";
+      }
+
+      function updateHash() {
+        const nextHash = "#" + activeId + (activeMode === "verified" ? ":verified" : "");
+        if (window.location.hash !== nextHash) {
+          history.replaceState(null, "", nextHash);
+        }
+      }
+
+      function flashButton(btn, label) {
+        const prev = btn.textContent;
+        btn.textContent = label;
+        setTimeout(() => { btn.textContent = prev; }, 1400);
+      }
+
+      async function copyText(text, btn, doneLabel) {
+        try {
+          await navigator.clipboard.writeText(text);
+          flashButton(btn, doneLabel);
+        } catch (_) {
+          flashButton(btn, "Copy failed");
+        }
+      }
+
+      const tabButtons = [];
+
+      function initTabs() {
+        examples.forEach((ex) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "tab-btn";
+          btn.setAttribute("role", "tab");
+          btn.setAttribute("aria-controls", "example-panel");
+          btn.dataset.exampleId = ex.id;
+          btn.textContent = ex.label;
+          btn.addEventListener("click", () => {
+            activeId = ex.id;
+            activeMode = "refuted";
+            updateHash();
+            render();
+          });
+          tabsEl.appendChild(btn);
+          tabButtons.push(btn);
+        });
+      }
+
+      function updateTabs() {
+        tabButtons.forEach((btn) => {
+          btn.setAttribute("aria-selected", btn.dataset.exampleId === activeId ? "true" : "false");
+        });
+      }
+
+      function fileBasename(relPath) {
+        return relPath.split("/").pop() || relPath;
+      }
+
+      function render() {
+        updateTabs();
+        const ex = examples.find((e) => e.id === activeId) || examples[0];
+        const state = ex[activeMode];
+        const cmd = "mumei verify " + fileBasename(state.file);
+
+        titleEl.textContent = ex.title;
+        summaryEl.textContent = ex.summary;
+        fileEl.textContent = state.file;
+        githubLinkEl.href = "https://github.com/mumei-lang/mumei/blob/develop/" + state.file;
+        codeEl.textContent = state.code.trimEnd();
+        cmdEl.textContent = cmd;
+        outputEl.textContent = state.output;
+        estEl.textContent = state.established;
+        notEstEl.textContent = state.notEstablished;
+
+        badgeEl.textContent = state.badge;
+        badgeEl.className = "badge " + (activeMode === "verified" ? "badge-verified" : "badge-refuted");
+
+        btnRefuted.setAttribute("aria-pressed", activeMode === "refuted" ? "true" : "false");
+        btnVerified.setAttribute("aria-pressed", activeMode === "verified" ? "true" : "false");
+
+        if (activeMode === "refuted" && ex.reproCommand) {
+          reproEl.hidden = false;
+          const strong = document.createElement("strong");
+          strong.textContent = "Counterexample replay (opt-in): ";
+          const code = document.createElement("code");
+          code.textContent = ex.reproCommand;
+          const br = document.createElement("br");
+          const note = document.createTextNode(ex.reproNote || "");
+          reproEl.replaceChildren(strong, code, br, note);
+        } else {
+          reproEl.hidden = true;
+          reproEl.replaceChildren();
+        }
+      }
+
+      btnRefuted.addEventListener("click", () => {
+        activeMode = "refuted";
+        updateHash();
+        render();
+      });
+
+      btnVerified.addEventListener("click", () => {
+        activeMode = "verified";
+        updateHash();
+        render();
+      });
+
+      copyCodeBtn.addEventListener("click", () => {
+        const ex = examples.find((e) => e.id === activeId) || examples[0];
+        copyText(ex[activeMode].code, copyCodeBtn, "Copied .mm");
+      });
+
+      downloadCodeBtn.addEventListener("click", () => {
+        const ex = examples.find((e) => e.id === activeId) || examples[0];
+        const state = ex[activeMode];
+        const blob = new Blob([state.code], { type: "text/plain;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = fileBasename(state.file);
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        URL.revokeObjectURL(url);
+        flashButton(downloadCodeBtn, "Downloaded");
+      });
+
+      copyCmdBtn.addEventListener("click", () => {
+        const ex = examples.find((e) => e.id === activeId) || examples[0];
+        copyText("mumei verify " + fileBasename(ex[activeMode].file), copyCmdBtn, "Copied command");
+      });
+
+      copyLinkBtn.addEventListener("click", () => {
+        updateHash();
+        copyText(window.location.href, copyLinkBtn, "Link copied");
+      });
+
+      window.addEventListener("hashchange", () => {
+        parseHash();
+        render();
+      });
+
+      initTabs();
+      parseHash();
+      render();
+    })();
+  </script>
+</body>
+</html>

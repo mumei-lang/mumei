@@ -396,6 +396,7 @@ fn verify_impl_inner(
             local_struct_types: std::cell::RefCell::new(std::collections::HashMap::new()),
             local_array_elem_types: std::cell::RefCell::new(std::collections::HashMap::new()),
             local_lambdas: std::cell::RefCell::new(std::collections::HashMap::new()),
+            callback_bindings: Default::default(),
             call_result_lens: std::cell::RefCell::new(std::collections::HashMap::new()),
             call_result_fields: Default::default(),
             contracts_in_instantiation: std::cell::RefCell::new(Vec::new()),

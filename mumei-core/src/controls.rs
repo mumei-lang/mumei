@@ -724,7 +724,7 @@ mod tests {
         let Item::Atom(atom) = &items[0] else {
             panic!("expected atom")
         };
-        let mutants = site_mutants(&parser::parse_body_expr(&atom.body_expr));
+        let mutants = site_mutants(&parser::parse_atom_body(atom));
         assert!(mutants
             .iter()
             .all(|mutant| !mutant.id.starts_with("op-flip:Pow")));

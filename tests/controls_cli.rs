@@ -8,7 +8,10 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+static FIXTURE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 struct Fixture(PathBuf);
 
@@ -18,7 +21,11 @@ impl Fixture {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let path = std::env::temp_dir().join(format!("mumei-controls-{id}"));
+        let counter = FIXTURE_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "mumei-controls-{}-{id}-{counter}",
+            std::process::id()
+        ));
         fs::create_dir_all(&path).unwrap();
         fs::write(path.join("input.mm"), source).unwrap();
         Self(path)

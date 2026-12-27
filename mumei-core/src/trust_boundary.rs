@@ -107,7 +107,7 @@ pub fn classify_trust_boundaries(
 /// segment (`Device::read` next to `extern fn read`) must not: it is matched
 /// against the shape [`extern_fn_as_trusted_atom`] produces — assumed contract,
 /// no body, identical signature.
-fn is_alias_of_extern(atom: &Atom, ext_fn: &ExternFn) -> bool {
+pub(crate) fn is_alias_of_extern(atom: &Atom, ext_fn: &ExternFn) -> bool {
     let Some(prefix) = atom.name.strip_suffix(ext_fn.name.as_str()) else {
         return false;
     };
@@ -146,6 +146,8 @@ pub fn extern_fn_as_trusted_atom(ext_fn: &ExternFn) -> Atom {
             consume: false,
             fn_contract_requires: None,
             fn_contract_ensures: None,
+            fn_contract_resources: None,
+            fn_contract_termination: None,
         })
         .collect();
 
@@ -166,6 +168,8 @@ pub fn extern_fn_as_trusted_atom(ext_fn: &ExternFn) -> Atom {
         forall_constraints: vec![],
         ensures: ext_fn.ensures.clone().unwrap_or_else(|| "true".to_string()),
         body_expr: String::new(),
+        body_span: None,
+        perform_effect_substitutions: Default::default(),
         consumed_params: vec![],
         resources: vec![],
         is_async: false,
@@ -204,6 +208,8 @@ mod tests {
             forall_constraints: vec![],
             ensures: "true".to_string(),
             body_expr: "0".to_string(),
+            body_span: None,
+            perform_effect_substitutions: Default::default(),
             consumed_params: vec![],
             resources: vec![],
             is_async: false,

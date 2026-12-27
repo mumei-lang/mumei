@@ -161,6 +161,9 @@ pub fn write_body_skip_report(
 /// mumei.toml の [proof]/[build] 設定を反映した verify
 /// timeout_ms: Z3 ソルバのタイムアウト（ミリ秒）
 /// global_max_unroll: BMC のグローバル展開深度
+///
+/// Runs on the caller's thread; recursive lowering depth is bounded by the caller's stack.
+/// The `mumei` CLI runs verification on a 256 MiB worker (`MUMEI_WORKER_STACK_SIZE`).
 pub fn verify_with_config(
     hir_atom: &HirAtom,
     output_dir: &Path,
@@ -189,6 +192,8 @@ pub fn verify_with_config(
     .map(|(inferred_invariants, _, _)| inferred_invariants)
 }
 
+/// Runs on the caller's thread; recursive lowering depth is bounded by the caller's stack.
+/// The `mumei` CLI runs verification on a 256 MiB worker (`MUMEI_WORKER_STACK_SIZE`).
 pub fn verify_with_verification_config(
     hir_atom: &HirAtom,
     output_dir: &Path,
@@ -219,6 +224,8 @@ pub fn verify_with_verification_config(
     )
 }
 
+/// Runs on the caller's thread; recursive lowering depth is bounded by the caller's stack.
+/// The `mumei` CLI runs verification on a 256 MiB worker (`MUMEI_WORKER_STACK_SIZE`).
 pub fn verify_module(
     module_env: &ModuleEnv,
     config: &VerificationConfig,
@@ -416,8 +423,14 @@ impl VerificationMetrics {
         super::phase_artifacts::complete_phase(name);
     }
 
-    /// Print metrics to stderr (for --verbose / debug output).
+    /// Print metrics to stderr only when explicitly requested for debugging.
     pub fn print_summary(&self) {
+        let enabled = std::env::var("MUMEI_ENABLE_VERIFICATION_METRICS")
+            .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
+            .unwrap_or(false);
+        if !enabled {
+            return;
+        }
         eprintln!("  [metrics] atom '{}' verification phases:", self.atom_name);
         for (name, dur) in &self.phase_times {
             eprintln!("    {}: {:.3}ms", name, dur.as_secs_f64() * 1000.0);
@@ -1119,6 +1132,19 @@ fn verify_inner_impl(
 
     // Phase 1a: リソース階層検証（デッドロック防止）
     let phase_start = std::time::Instant::now();
+    for param in &atom.params {
+        for resource in param.fn_contract_resources.iter().flatten() {
+            if !atom.resources.contains(resource) {
+                return Err(MumeiError::verification_at(
+                    format!(
+                        "Callback contract for {}.{} allows resource '{}' not declared by the atom",
+                        atom.name, param.name, resource,
+                    ),
+                    atom.span.clone(),
+                ));
+            }
+        }
+    }
     verify_resource_hierarchy(atom, module_env)?;
     metrics.record_phase("Phase 1a: resource hierarchy", phase_start.elapsed());
 
@@ -1421,23 +1447,109 @@ fn verify_inner_impl(
     // on the MIR to verify that perform operations occur in valid states.
     let phase_start = std::time::Instant::now();
     let mut skipped_temporal_merges = Vec::new();
+    let mut skipped_temporal_state_limits = Vec::new();
     {
         let mut state_machines: std::collections::HashMap<
             String,
             crate::mir_analysis::EffectStateMachine,
         > = std::collections::HashMap::new();
+        let mut state_machine_errors: std::collections::HashMap<
+            String,
+            crate::mir_analysis::EffectStateMachineError,
+        > = std::collections::HashMap::new();
 
         // Build state machines from all known effect_defs
         for (name, def) in &module_env.effect_defs {
-            if let Some(sm) = crate::mir_analysis::EffectStateMachine::from_effect_def(def) {
-                state_machines.insert(name.clone(), sm);
+            match crate::mir_analysis::EffectStateMachine::try_from_effect_def(def) {
+                Ok(Some(sm)) => {
+                    state_machines.insert(name.clone(), sm);
+                }
+                Ok(None) => {}
+                Err(err) => {
+                    state_machine_errors.insert(name.clone(), err);
+                }
             }
         }
         // Also check effects map
         for (name, def) in &module_env.effects {
-            if !state_machines.contains_key(name) {
-                if let Some(sm) = crate::mir_analysis::EffectStateMachine::from_effect_def(def) {
-                    state_machines.insert(name.clone(), sm);
+            if !state_machines.contains_key(name) && !state_machine_errors.contains_key(name) {
+                match crate::mir_analysis::EffectStateMachine::try_from_effect_def(def) {
+                    Ok(Some(sm)) => {
+                        state_machines.insert(name.clone(), sm);
+                    }
+                    Ok(None) => {}
+                    Err(err) => {
+                        state_machine_errors.insert(name.clone(), err);
+                    }
+                }
+            }
+        }
+
+        // Fail closed on oversized or malformed stateful effects referenced by this atom.
+        if !state_machine_errors.is_empty() {
+            let mut referenced_effects: std::collections::BTreeSet<String> =
+                std::collections::BTreeSet::new();
+            for eff in &atom.effects {
+                referenced_effects.insert(eff.name.clone());
+            }
+            for effect_name in atom.effect_pre.keys().chain(atom.effect_post.keys()) {
+                referenced_effects.insert(effect_name.clone());
+            }
+            for block in &mir_body.blocks {
+                for stmt in &block.statements {
+                    match stmt {
+                        crate::mir::MirStatement::Assign(
+                            _,
+                            crate::mir::Rvalue::Perform { effect, .. },
+                        ) => {
+                            referenced_effects.insert(effect.clone());
+                        }
+                        crate::mir::MirStatement::Assign(
+                            _,
+                            crate::mir::Rvalue::Call { func, .. },
+                        ) => {
+                            if let Some(callee_atom) = module_env.atoms.get(func) {
+                                for eff in &callee_atom.effects {
+                                    referenced_effects.insert(eff.name.clone());
+                                }
+                                for effect_name in callee_atom
+                                    .effect_pre
+                                    .keys()
+                                    .chain(callee_atom.effect_post.keys())
+                                {
+                                    referenced_effects.insert(effect_name.clone());
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+
+            for effect_name in &referenced_effects {
+                if let Some(err) = state_machine_errors.get(effect_name) {
+                    match err {
+                        crate::mir_analysis::EffectStateMachineError::TooManyStates { .. } => {
+                            let message = format!("{TEMPORAL_STATE_LIMIT_MESSAGE}: {err}");
+                            eprintln!("  ⚠️  {message}");
+                            diagnostics.push(format!("warning: {message}"));
+                            skipped_temporal_state_limits.push(message);
+                        }
+                        crate::mir_analysis::EffectStateMachineError::DuplicateTransition {
+                            ..
+                        }
+                        | crate::mir_analysis::EffectStateMachineError::UndeclaredInitialState {
+                            ..
+                        }
+                        | crate::mir_analysis::EffectStateMachineError::UndeclaredTransitionState {
+                            ..
+                        } => {
+                            return Err(MumeiError::verification_at(
+                                format!("Invalid stateful effect declaration: {err}"),
+                                atom.span.clone(),
+                            ));
+                        }
+                    }
                 }
             }
         }
@@ -1453,7 +1565,7 @@ fn verify_inner_impl(
                         pre_state, effect_name, sm.states
                     )));
                 }
-            } else {
+            } else if !state_machine_errors.contains_key(effect_name) {
                 eprintln!(
                     "  ⚠️  effect_pre: no state machine found for effect '{}' (stateless effects are ignored)",
                     effect_name
@@ -1630,10 +1742,12 @@ fn verify_inner_impl(
                 for (effect_name, expected_post) in &atom.effect_post {
                     // Validate that the effect has a state machine
                     if !state_machines.contains_key(effect_name) {
-                        eprintln!(
-                            "  ⚠️  effect_post: no state machine found for effect '{}' (stateless effects are ignored)",
-                            effect_name
-                        );
+                        if !state_machine_errors.contains_key(effect_name) {
+                            eprintln!(
+                                "  ⚠️  effect_post: no state machine found for effect '{}' (stateless effects are ignored)",
+                                effect_name
+                            );
+                        }
                         continue;
                     }
                     // Validate that the expected post-state is a valid state
@@ -1928,6 +2042,7 @@ fn verify_inner_impl(
         local_struct_types: std::cell::RefCell::new(std::collections::HashMap::new()),
         local_array_elem_types: std::cell::RefCell::new(std::collections::HashMap::new()),
         local_lambdas: std::cell::RefCell::new(std::collections::HashMap::new()),
+        callback_bindings: super::higher_order::CallbackEnv::for_atom(atom).into(),
         call_result_lens: std::cell::RefCell::new(std::collections::HashMap::new()),
         call_result_fields: Default::default(),
         contracts_in_instantiation: std::cell::RefCell::new(Vec::new()),
@@ -4295,6 +4410,10 @@ fn verify_inner_impl(
         MumeiError::verification_at(skipped_temporal_merges.join(" "), atom.span.clone())
             .with_verdict(VerdictKind::Inconclusive)
     });
+    let temporal_state_limit_error = (!skipped_temporal_state_limits.is_empty()).then(|| {
+        MumeiError::verification_at(skipped_temporal_state_limits.join(" "), atom.span.clone())
+            .with_verdict(VerdictKind::Inconclusive)
+    });
     let (status, reason, failure_type) = if skipped_clauses {
         (
             "unverifiable",
@@ -4308,6 +4427,12 @@ fn verify_inner_impl(
             "inconclusive",
             err.to_string(),
             "constraint_budget_exceeded",
+        )
+    } else if let Some(err) = &temporal_state_limit_error {
+        (
+            "inconclusive",
+            err.to_string(),
+            TEMPORAL_STATE_LIMIT_EXCEEDED,
         )
     } else {
         ("success", "Verified safe.".to_string(), "")
@@ -4335,7 +4460,10 @@ fn verify_inner_impl(
                 .with_help(diagnostics.join("\n")),
         );
     }
-    if let Some(err) = cover_unknown.or(temporal_merge_error) {
+    if let Some(err) = cover_unknown
+        .or(temporal_merge_error)
+        .or(temporal_state_limit_error)
+    {
         return Err(err);
     }
     let inferred_invariants = inferred_invariants_cell.borrow().clone();

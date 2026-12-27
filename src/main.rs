@@ -16,7 +16,7 @@ mod pipeline;
 mod setup;
 mod telemetry;
 
-use clap::{CommandFactory, FromArgMatches};
+use clap::FromArgMatches;
 use cli::{Cli, Command};
 
 /// Verification and compilation recurse deeply over nested expressions on
@@ -66,7 +66,7 @@ fn main() {
 
     telemetry::init_telemetry();
 
-    let matches = Cli::command().get_matches();
+    let matches = cli::command_with_workflow_help().get_matches();
     let runtime_capture =
         cli::RuntimeInputCapture::capture_process_env().with_verify_matches(&matches);
     let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
@@ -162,11 +162,32 @@ fn run(cli: Cli, runtime_capture: cli::RuntimeInputCapture) {
                 commands::inspect::cmd_inspect();
             }
         }
-        Some(Command::InspectContract { input, format }) => {
-            commands::inspect_contract::cmd_inspect_contract(&input, &format);
+        Some(Command::InspectContract {
+            input,
+            format,
+            baseline,
+        }) => {
+            commands::inspect_contract::cmd_inspect_contract(&input, &format, baseline.as_deref());
         }
         Some(Command::InspectSourceHir { input, format }) => {
             commands::inspect_source_hir::cmd_inspect_source_hir(&input, &format);
+        }
+        Some(Command::InspectClaimGraph {
+            input,
+            format,
+            chain_coverage,
+            proof_cert,
+            native_bundle_record,
+            runtime_observation,
+        }) => {
+            commands::inspect_claim_graph::cmd_inspect_claim_graph(
+                &input,
+                &format,
+                &chain_coverage,
+                &proof_cert,
+                &native_bundle_record,
+                &runtime_observation,
+            );
         }
         Some(Command::Setup { force }) => setup::run(force),
         Some(Command::Add {
@@ -254,6 +275,8 @@ fn run(cli: Cli, runtime_capture: cli::RuntimeInputCapture) {
             require_complete,
             require_grade,
             require_evidence_acceptance,
+            require_evidence_consumer_trust_inputs,
+            reference_time,
         }) => commands::claims::cmd_claims(
             &input,
             commands::claims::ClaimsOptions {
@@ -274,6 +297,8 @@ fn run(cli: Cli, runtime_capture: cli::RuntimeInputCapture) {
                 require_complete,
                 require_grade: require_grade.as_deref(),
                 require_evidence_acceptance: &require_evidence_acceptance,
+                require_evidence_consumer_trust_inputs: &require_evidence_consumer_trust_inputs,
+                reference_time: reference_time.as_deref(),
             },
         ),
         Some(Command::Controls {

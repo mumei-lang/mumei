@@ -11,6 +11,7 @@ pub struct Lexer<'a> {
     source: &'a str,
     chars: Vec<char>,
     pos: usize,
+    byte_pos: usize,
     line: usize,
     col: usize,
     lex_errors: Vec<String>,
@@ -22,6 +23,7 @@ impl<'a> Lexer<'a> {
             source,
             chars: source.chars().collect(),
             pos: 0,
+            byte_pos: 0,
             line: 1,
             col: 1,
             lex_errors: Vec::new(),
@@ -38,6 +40,7 @@ impl<'a> Lexer<'a> {
                     line: self.line,
                     col: self.col,
                     len: 0,
+                    byte_range: self.byte_pos..self.byte_pos,
                 });
                 break;
             }
@@ -69,6 +72,7 @@ impl<'a> Lexer<'a> {
     fn advance(&mut self) -> char {
         let c = self.chars[self.pos];
         self.pos += 1;
+        self.byte_pos += c.len_utf8();
         if c == '\n' {
             self.line += 1;
             self.col = 1;
@@ -100,6 +104,7 @@ impl<'a> Lexer<'a> {
 
     fn next_token(&mut self) -> SpannedToken {
         let start_pos = self.pos;
+        let start_byte = self.byte_pos;
         let start_line = self.line;
         let start_col = self.col;
         let c = self.advance();
@@ -245,6 +250,7 @@ impl<'a> Lexer<'a> {
             line: start_line,
             col: start_col,
             len,
+            byte_range: start_byte..self.byte_pos,
         }
     }
 

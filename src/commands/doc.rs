@@ -1120,6 +1120,8 @@ atom main() -> i64
                                 consume: false,
                                 fn_contract_requires: None,
                                 fn_contract_ensures: None,
+                                fn_contract_resources: None,
+                                fn_contract_termination: None,
                             })
                             .collect();
                         let atom = parser::Atom {
@@ -1136,6 +1138,8 @@ atom main() -> i64
                             forall_constraints: vec![],
                             ensures: "true".to_string(),
                             body_expr: String::new(),
+                            body_span: None,
+                            perform_effect_substitutions: Default::default(),
                             consumed_params: vec![],
                             resources: vec![],
                             is_async: false,

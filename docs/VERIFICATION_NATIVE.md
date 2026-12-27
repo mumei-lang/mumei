@@ -574,6 +574,40 @@ lists remain usable without this check.
 Malformed anchor documents and public-key encodings fail closed; an object
 envelope with a nonmatching closed shape is reported as a failed binding.
 
+### Consumer-owned trust inputs for Claim Book evidence gates
+
+`mumei claims` can re-verify signed single-record Evidence independently of
+the requirement-acceptance descriptor when
+`--require-evidence-consumer-trust-inputs <TRUST_INPUTS>` is supplied exactly
+once for each `--require-evidence-acceptance` triple. `--reference-time` is
+mandatory with this gate and is a consumer-declared input; it is never read
+from the system clock. The trust-inputs manifest is the closed
+`mumei.evidence-consumer-trust-inputs/v1` shape
+([`schema/evidence-consumer-trust-inputs.schema.json`](../schema/evidence-consumer-trust-inputs.schema.json)).
+It digest-pins six mandatory inputs whose paths are interpreted relative to
+the manifest: the consumer trust policy, producer signature envelope, key
+registry, registry signature, revocation list and revocation signature. All
+inputs are bounded regular files opened without symlink traversal.
+
+The policy is the closed `mumei.evidence-consumer-trust-policy/v1` shape
+([`schema/evidence-consumer-trust-policy.schema.json`](../schema/evidence-consumer-trust-policy.schema.json)).
+It pins the producer key id and public key, registry and revocation root
+public keys, maximum envelope age, minimum revocation-list version, and exact
+adapter/tool/configuration provenance. The consumer gate recomputes every
+digest pin and the Evidence fingerprint, verifies the detached signature and
+root-signed registry/revocation chain, requires envelope freshness,
+producer-key pinning, validity-window membership and non-revocation,
+revocation-list currency, and record/envelope `produced_at` string equality,
+and compares every required provenance field exactly. Absent optional checks
+are failures, not passes.
+
+This v1 gate accepts exactly one `mumei.verification-evidence/v1` record per
+triple; Evidence lists are rejected because no equivalent per-record
+producer-time binding exists. The gate does not recompute requirement
+normalization, execute tools, inspect `artifact_paths` or external witness
+bytes, establish producer real-world identity or clock authenticity, or
+promote external evidence into compiler-native atom proof authority.
+
 ## 5. Minimal semantic contract (C03)
 
 Start with a pure integer/Boolean function: for a signed 64-bit input, return
@@ -581,6 +615,11 @@ zero for negative values and the input otherwise. Fix the precondition,
 postcondition, body, typed binders, result binding and source spans. This
 example needs no heap, effects, FFI, quantifiers or concurrency and can avoid
 overflow while still exposing conditional/result-binding translation errors.
+
+The read-only [Core Source Semantics v1](CORE_SOURCE_SEMANTICS.md) documents
+the mathematical meaning and fail-closed admission boundary for a related
+small scalar subset. It is not a soundness proof of the verifier encoding or a
+compiler-correctness claim.
 
 The initial design contract must identify:
 
@@ -3377,6 +3416,11 @@ authenticity, historical execution, raw argv reproduction,
 optimizer/ABI/runtime semantics, grade promotion and Lean checks; the
 canonical-argv check is also not performed when its pin is absent.
 
+With `--json`, this descriptor also contains `evidence_fingerprint`, the
+SHA-256 of the raw `native-bundle.json` bytes whose build ID was checked during
+artifact recheck. Per-channel `accept-exit-status`, `accept-stdout` and
+`accept-stderr` descriptors do not add this field.
+
 This is the only acceptance descriptor that performs
 `runtime_observation_semantics`: each per-channel `accept-*` command runs
 its channel observation separately, so those descriptors cannot claim
@@ -3718,10 +3762,76 @@ For a bounded link claim on a pinned multifile bundle, use
 Unlike offline object replay, this command resolves imports from the current
 source tree. Its JSON report (`schema/native-link-closure.schema.json`) uses
 exit 0 for acceptance, 1 for rejection, and 3 when the check is inconclusive.
-Invalid bundle input, such as a mismatched build ID, fails with exit 1 and
-no report. `linked_verified` does not cover type/contract coherence across
-independently built modules or runtime-region isolation; both are reported as
-`unchecked`.
+Invalid bundle or provider contract input fails with exit 1 and no report.
+The default profile rejects external effects, resources, runtime dependencies
+and undefined object symbols. To opt into the provided-effects profile, pass
+`--provider-contract <path>` with a separately trusted JSON contract
+(`schema/native-link-provider-contract.schema.json`). It names allowed effects,
+resources and unresolved symbols, and pins the embedded runtime source digest
+when the bundle links that runtime. Host provider declarations are assumptions
+about the environment, not authentication or proof of provider behavior.
+The ordinary object and machine-code checks still run; a contract does not
+make generated `perform` stubs into host calls.
+
+If the contract includes `region_isolation`, the command checks the reproduced
+`program.o` for reserved sections, definitions and text relocations, and
+disallows writable static storage (including BSS, thread-local storage and common
+symbols) unless explicitly permitted. Policy names are matched exactly as stored
+in the object, including any leading underscores. This does not check runtime
+memory accesses. Without a policy, isolation remains `unchecked`.
+Merged multifile bundles have no separately built link edges, so their
+`contract_coherence` stays `unchecked`.
+
+#### Independently built units
+
+```sh
+mumei native-bundle build-unit helper.mm -o units/helper
+mumei native-bundle build-unit app.mm -o units/app
+mumei native-bundle link-units --unit units/app --unit units/helper -o out
+mumei native-bundle accept-link --expected-build-id <trusted-id> out app.mm
+```
+
+`build-unit` verifies only the atoms the module defines, assumes imported atoms
+by contract, and emits one object. A qualified call such as `h::inc` must name an
+atom of that module. `native-unit.json`
+(`mumei.native-link-unit/v1`) pins the source digest, the interface (parameter
+names and types, return type, `requires` and `ensures`, with a digest) of every
+export and of every symbol the object leaves undefined, and the LLVM IR, object
+and toolchain digests. `link-units` links the objects and pins the unit record
+digests, link arguments and executable in `native-unit-link.json`
+(`mumei.native-unit-link/v1`), whose SHA-256 is the build ID. It does not judge
+coherence.
+
+`accept-link` reports these bundles under `mumei.native-independent-units/v1`:
+
+- The unit set must be exactly the current import closure of the source, and
+  each pinned source digest must match (`stale_dependency`).
+- Each import must equal the interface its exporter pins. A missing export,
+  different types or a different contract are `missing_link_export`,
+  `interface_type_mismatch` and `contract_incoherence`. Subsumption is not
+  attempted: rebuild the importer after changing a contract.
+- Each unit is rebuilt, and therefore re-verified, from the current sources.
+  The record and object must match byte for byte (`unit_not_reproduced`), and
+  relinking must reproduce the executable (`link_not_reproduced`). A rebuild
+  under a different toolchain is `inconclusive` instead.
+- The merged import closure is rechecked under wrapping `i64` semantics and
+  against the linked LLVM definitions, as for a multifile bundle.
+- `loader_closure` models static binding only: every undefined symbol binds to
+  one strong definition (`duplicate_definition`, `unprovided_effect`), the
+  object's undefined symbols are its pinned imports (`undeclared_import`), and
+  there is a `main` (`entry_point_violation`). Weak, unique, common and ifunc
+  symbols, COMDAT groups, TLS and constructor or destructor sections are
+  `unsupported_loader_feature`.
+- Object and translation correspondence is required for every unit. A unit with
+  no function in the machine-code comparison subset is `inconclusive`, even
+  where the merged bundle of the same sources is accepted.
+
+The system loader, C runtime startup, linker and C library are assumed, not
+checked; shared libraries, `dlopen`, LTO and objects not produced by
+`build-unit` are outside the profile. Units are limited to scalar `i64` atoms
+without effects, resources, generics, `async`, `consume` or `ref` parameters,
+all in one directory, and take no provider contract. Code that needs a runtime
+symbol, such as a `while` loop, is refused by `build-unit`.
 
 ### Object-route acceptance descriptor contract and Common Evidence projection
 
@@ -3783,6 +3893,54 @@ cost. Evaluate one concrete use case at a time through the plugin boundary.
 
 These are alternative evaluation directions, not a fixed product integration
 sequence. Planner design must not depend on adopting any of them.
+
+### External proof-backend adoption gate
+
+A verifier pilot does not become a proof backend merely because the C11
+orchestration contract can schedule it, normalize its output as Evidence, or
+feed that Evidence to a consumer gate. Here, a compiler-native proof backend is
+one whose checked result can participate in Core atom acceptance under the
+certificate, Claim Book, grade and reuse rules; producing consumer Evidence is
+not sufficient. Evaluation for promotion beyond a dispatch/evidence adapter
+must satisfy this gate before any adoption decision; the gate itself is not an
+adoption commitment or a default routing decision.
+
+1. The target use case, semantic profile, logic fragment, supported target and
+   unsupported surface are explicit.
+2. The translation from Mumei semantics to the backend input has validated
+   correspondence for fresh proof authority. Any `assumed` correspondence is an
+   explicit consumer/source trust decision and stays classified through the
+   trust or assumption boundary rather than as fresh backend proof.
+   `unsupported` correspondence cannot satisfy a proof-grade requirement.
+3. The backend emits a machine-checkable proof artifact, or a pinned
+   independent checker or kernel can re-verify the claim offline. The checker
+   identity, version and configuration must be bound in the evidence; merely
+   rerunning the same solver family is not independent semantic evidence.
+4. Artifact identity, checker identity/version/configuration and any reuse or
+   freshness policy are explicit. Where acceptance relies on producer
+   attestation rather than a fully machine-checkable artifact, producer
+   identity, key registry and revocation, freshness, tool version and
+   configuration identity are also part of the consumer acceptance policy, with
+   the enforcement point explicit. Current Evidence acceptance can narrow a
+   verdict using caller-supplied producer-signature inputs; registry/revocation
+   and maximum-age checks apply only when those inputs are declared. A pinned
+   Claim Book acceptance triple alone does not authenticate the external
+   producer.
+5. Core acceptance authority, proof certificates, Claim Book, reuse policy,
+   Lean and Seal Grade integration preserve the backend/checker identity
+   without weakening existing `fresh_z3`, `fresh_lean`, Lean, native or reuse
+   boundaries. A generic success bit or an acceptance path that erases
+   backend/checker identity is insufficient.
+6. Negative controls demonstrate that self-report-only success, partial or
+   conflicting output, subject/obligation pin mismatch, unvalidated
+   correspondence presented as validated, unsupported correspondence, stale
+   checkers or tools, missing artifacts, invalid signatures and revoked keys
+   cannot pass.
+7. Maintenance, license/distribution/commercial terms, CI reproducibility,
+   language/toolchain compatibility and operating cost are reviewed for the
+   concrete use case.
+8. Default routing remains a separate opt-in product decision after the
+   technical adoption gate.
 
 ## 10. Effects, authority and deferred work (C12/C14)
 

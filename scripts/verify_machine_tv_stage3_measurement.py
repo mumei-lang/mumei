@@ -114,7 +114,10 @@ def verify_independent_report(report: dict, mode: str) -> None:
     totals = Counter()
     reasons = set()
     for fn in functions.values():
-        keys(fn, {*COUNT_FIELDS, "status", "checked_forms", "unchecked_forms", "mismatches"},
+        # Additive views that carry no counter or verdict.
+        keys({k: v for k, v in fn.items()
+              if k not in ("exact_step_observation", "profile_conformance")},
+             {*COUNT_FIELDS, "status", "checked_forms", "unchecked_forms", "mismatches"},
              "independent function")
         forms = fn["checked_forms"]
         require(isinstance(forms, dict) and set(forms) <= FAMILIES

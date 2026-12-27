@@ -1,6 +1,6 @@
 {
   "schema_version": "mumei.option-surface-mapping/v1",
-  "mapping_revision": "2026-12-20.1",
+  "mapping_revision": "2026-12-20.4",
   "producer_repo": "mumei-lang/mumei",
   "taxonomy_ref": {
     "schema_version": "mumei.option-taxonomy/v1",
@@ -31,6 +31,20 @@
       },
       {
         "canonical_id": "mumei.cli.native_bundle.build.output",
+        "canonical_spelling": "--output",
+        "alias_spellings": [
+          "-o"
+        ]
+      },
+      {
+        "canonical_id": "mumei.cli.native_bundle.build_unit.output",
+        "canonical_spelling": "--output",
+        "alias_spellings": [
+          "-o"
+        ]
+      },
+      {
+        "canonical_id": "mumei.cli.native_bundle.link_units.output",
         "canonical_spelling": "--output",
         "alias_spellings": [
           "-o"
@@ -2883,6 +2897,316 @@
         "takes_value": true,
         "action": "Set",
         "default_values": [],
+        "possible_values": []
+      }
+    },
+    {
+      "surface_id": "cli:evidence export-smt-correspondence",
+      "canonical_id": "mumei.cli.evidence.export_smt_correspondence",
+      "surface_kind": "cli_command",
+      "spelling": "mumei evidence export-smt-correspondence",
+      "surface_spellings": [
+        "mumei evidence export-smt-correspondence"
+      ],
+      "aliases": [],
+      "lifecycle_state": "active",
+      "stability_state": "experimental",
+      "inventory_state": "inventoried",
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "execution_behavior.filesystem_read",
+        "execution_behavior.filesystem_write"
+      ],
+      "evidence_identity_roles": [
+        "artifact_shape",
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "exports a canonical correspondence representation only; it performs no solver execution, semantic validation, Evidence acceptance or proof authority",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "explicit_cli"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "clap_introspection",
+        "detail": "command evidence export-smt-correspondence"
+      },
+      "command_path": "evidence export-smt-correspondence"
+    },
+    {
+      "surface_id": "cli:evidence export-smt-correspondence:positional:input",
+      "canonical_id": "mumei.cli.evidence.export_smt_correspondence.input",
+      "surface_kind": "cli_positional",
+      "spelling": "INPUT",
+      "surface_spellings": [
+        "INPUT"
+      ],
+      "aliases": [],
+      "lifecycle_state": "active",
+      "stability_state": "experimental",
+      "inventory_state": "inventoried",
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "execution_behavior.filesystem_read"
+      ],
+      "evidence_identity_roles": [
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "selects the source read when the export command executes",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "explicit_cli"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "clap_introspection",
+        "detail": "evidence export-smt-correspondence input"
+      },
+      "command_path": "evidence export-smt-correspondence",
+      "value_shape": {
+        "required": true,
+        "takes_value": true,
+        "action": "Set",
+        "default_values": [],
+        "possible_values": []
+      }
+    },
+    {
+      "surface_id": "cli:evidence export-smt-correspondence:option:output_dir",
+      "canonical_id": "mumei.cli.evidence.export_smt_correspondence.output_dir",
+      "surface_kind": "cli_option",
+      "spelling": "--output-dir",
+      "surface_spellings": [
+        "--output-dir"
+      ],
+      "aliases": [],
+      "lifecycle_state": "active",
+      "stability_state": "experimental",
+      "inventory_state": "inventoried",
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "artifact_output.path_selection",
+        "execution_behavior.filesystem_write"
+      ],
+      "evidence_identity_roles": [
+        "artifact_shape",
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "selects the empty bundle output directory when the export command executes",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "explicit_cli"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "clap_introspection",
+        "detail": "evidence export-smt-correspondence output_dir"
+      },
+      "command_path": "evidence export-smt-correspondence",
+      "value_shape": {
+        "required": true,
+        "takes_value": true,
+        "action": "Set",
+        "default_values": [],
+        "possible_values": []
+      }
+    },
+    {
+      "surface_id": "cli:evidence diagnose-external-proof-candidate",
+      "canonical_id": "mumei.cli.evidence.diagnose_external_proof_candidate",
+      "surface_kind": "cli_command",
+      "spelling": "mumei evidence diagnose-external-proof-candidate",
+      "surface_spellings": [
+        "mumei evidence diagnose-external-proof-candidate"
+      ],
+      "aliases": [],
+      "lifecycle_state": "active",
+      "stability_state": "experimental",
+      "inventory_state": "inventoried",
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "execution_behavior.filesystem_read"
+      ],
+      "evidence_identity_roles": [
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "compares a candidate with the current obligation only; it performs no solver execution, proof recheck, Evidence acceptance, promotion or proof authority",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "explicit_cli"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "clap_introspection",
+        "detail": "command evidence diagnose-external-proof-candidate"
+      },
+      "command_path": "evidence diagnose-external-proof-candidate"
+    },
+    {
+      "surface_id": "cli:evidence diagnose-external-proof-candidate:positional:input",
+      "canonical_id": "mumei.cli.evidence.diagnose_external_proof_candidate.input",
+      "surface_kind": "cli_positional",
+      "spelling": "INPUT",
+      "surface_spellings": [
+        "INPUT"
+      ],
+      "aliases": [],
+      "lifecycle_state": "active",
+      "stability_state": "experimental",
+      "inventory_state": "inventoried",
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "execution_behavior.filesystem_read"
+      ],
+      "evidence_identity_roles": [
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "selects the closed candidate directory read when the diagnostic executes",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "explicit_cli"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "clap_introspection",
+        "detail": "evidence diagnose-external-proof-candidate input"
+      },
+      "command_path": "evidence diagnose-external-proof-candidate",
+      "value_shape": {
+        "required": true,
+        "takes_value": true,
+        "action": "Set",
+        "default_values": [],
+        "possible_values": []
+      }
+    },
+    {
+      "surface_id": "cli:evidence diagnose-external-proof-candidate:option:source",
+      "canonical_id": "mumei.cli.evidence.diagnose_external_proof_candidate.source",
+      "surface_kind": "cli_option",
+      "spelling": "--source",
+      "surface_spellings": [
+        "--source"
+      ],
+      "aliases": [],
+      "lifecycle_state": "active",
+      "stability_state": "experimental",
+      "inventory_state": "inventoried",
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "execution_behavior.filesystem_read"
+      ],
+      "evidence_identity_roles": [
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "selects the consumer's current source; the candidate never selects it",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "explicit_cli"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "clap_introspection",
+        "detail": "evidence diagnose-external-proof-candidate source"
+      },
+      "command_path": "evidence diagnose-external-proof-candidate",
+      "value_shape": {
+        "required": true,
+        "takes_value": true,
+        "action": "Set",
+        "default_values": [],
+        "possible_values": []
+      }
+    },
+    {
+      "surface_id": "cli:evidence diagnose-external-proof-candidate:option:json",
+      "canonical_id": "mumei.cli.evidence.diagnose_external_proof_candidate.json",
+      "surface_kind": "cli_option",
+      "spelling": "--json",
+      "surface_spellings": [
+        "--json"
+      ],
+      "aliases": [],
+      "lifecycle_state": "active",
+      "stability_state": "stable",
+      "inventory_state": "inventoried",
+      "capabilities": [],
+      "effect_facets": [
+        "operational.general"
+      ],
+      "evidence_identity_roles": [
+        "operational_only"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "static surface existence; verify --proof-cert emits runtime provenance via mumei.runtime-effective-configuration/v1",
+        "applicable_capabilities": [],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "explicit_cli"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "clap_introspection",
+        "detail": "evidence diagnose-external-proof-candidate json"
+      },
+      "command_path": "evidence diagnose-external-proof-candidate",
+      "value_shape": {
+        "required": false,
+        "takes_value": false,
+        "action": "SetTrue",
+        "default_values": [
+          "false"
+        ],
         "possible_values": []
       }
     },
@@ -7833,6 +8157,281 @@
       }
     },
     {
+      "surface_id": "cli:native-bundle build-unit",
+      "canonical_id": "mumei.cli.native_bundle.build_unit",
+      "surface_kind": "cli_command",
+      "spelling": "mumei native-bundle build-unit",
+      "surface_spellings": [
+        "mumei native-bundle build-unit"
+      ],
+      "aliases": [],
+      "lifecycle_state": "active",
+      "stability_state": "stable",
+      "inventory_state": "inventoried",
+      "capabilities": [
+        "native_bundle_build"
+      ],
+      "effect_facets": [
+        "artifact_output.path_selection",
+        "execution_behavior.verification_execution",
+        "execution_behavior.compilation"
+      ],
+      "evidence_identity_roles": [
+        "artifact_shape",
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "builds one independently compiled scalar-i64 module with a pinned interface record",
+        "applicable_capabilities": [
+          "native_bundle_build"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "explicit_cli"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "clap_introspection",
+        "detail": "command native-bundle build-unit"
+      },
+      "command_path": "native-bundle build-unit"
+    },
+    {
+      "surface_id": "cli:native-bundle build-unit:positional:source",
+      "canonical_id": "mumei.cli.native_bundle.build_unit.source",
+      "surface_kind": "cli_positional",
+      "spelling": "SOURCE",
+      "surface_spellings": [
+        "SOURCE"
+      ],
+      "aliases": [],
+      "lifecycle_state": "active",
+      "stability_state": "stable",
+      "inventory_state": "inventoried",
+      "capabilities": [],
+      "effect_facets": [
+        "operational.general"
+      ],
+      "evidence_identity_roles": [
+        "operational_only"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "static surface existence; verify --proof-cert emits runtime provenance via mumei.runtime-effective-configuration/v1",
+        "applicable_capabilities": [],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "explicit_cli"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "clap_introspection",
+        "detail": "native-bundle build-unit source"
+      },
+      "command_path": "native-bundle build-unit",
+      "value_shape": {
+        "required": true,
+        "takes_value": true,
+        "action": "Set",
+        "default_values": [],
+        "possible_values": []
+      }
+    },
+    {
+      "surface_id": "cli:native-bundle build-unit:option:output",
+      "canonical_id": "mumei.cli.native_bundle.build_unit.output",
+      "surface_kind": "cli_option",
+      "spelling": "--output",
+      "surface_spellings": [
+        "--output",
+        "-o"
+      ],
+      "aliases": [
+        "-o"
+      ],
+      "lifecycle_state": "active",
+      "stability_state": "stable",
+      "inventory_state": "inventoried",
+      "capabilities": [
+        "native_bundle_build"
+      ],
+      "effect_facets": [
+        "artifact_output.path_selection",
+        "execution_behavior.filesystem_write"
+      ],
+      "evidence_identity_roles": [
+        "artifact_shape",
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "native_bundle_build"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "explicit_cli"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "clap_introspection",
+        "detail": "native-bundle build-unit output"
+      },
+      "command_path": "native-bundle build-unit",
+      "value_shape": {
+        "required": true,
+        "takes_value": true,
+        "action": "Set",
+        "default_values": [],
+        "possible_values": []
+      }
+    },
+    {
+      "surface_id": "cli:native-bundle link-units",
+      "canonical_id": "mumei.cli.native_bundle.link_units",
+      "surface_kind": "cli_command",
+      "spelling": "mumei native-bundle link-units",
+      "surface_spellings": [
+        "mumei native-bundle link-units"
+      ],
+      "aliases": [],
+      "lifecycle_state": "active",
+      "stability_state": "stable",
+      "inventory_state": "inventoried",
+      "capabilities": [
+        "native_bundle_build"
+      ],
+      "effect_facets": [
+        "artifact_output.path_selection",
+        "execution_behavior.compilation"
+      ],
+      "evidence_identity_roles": [
+        "artifact_shape",
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "links pinned independently built units without judging coherence",
+        "applicable_capabilities": [
+          "native_bundle_build"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "explicit_cli"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "clap_introspection",
+        "detail": "command native-bundle link-units"
+      },
+      "command_path": "native-bundle link-units"
+    },
+    {
+      "surface_id": "cli:native-bundle link-units:option:unit",
+      "canonical_id": "mumei.cli.native_bundle.link_units.unit",
+      "surface_kind": "cli_option",
+      "spelling": "--unit",
+      "surface_spellings": [
+        "--unit"
+      ],
+      "aliases": [],
+      "lifecycle_state": "active",
+      "stability_state": "stable",
+      "inventory_state": "inventoried",
+      "capabilities": [
+        "native_bundle_build"
+      ],
+      "effect_facets": [
+        "artifact_output.path_selection",
+        "execution_behavior.filesystem_read"
+      ],
+      "evidence_identity_roles": [
+        "artifact_shape",
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "pinned unit directory supplying one object to the link",
+        "applicable_capabilities": [
+          "native_bundle_build"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "explicit_cli"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "clap_introspection",
+        "detail": "native-bundle link-units unit"
+      },
+      "command_path": "native-bundle link-units",
+      "value_shape": {
+        "required": true,
+        "takes_value": true,
+        "action": "Append",
+        "default_values": [],
+        "possible_values": []
+      }
+    },
+    {
+      "surface_id": "cli:native-bundle link-units:option:output",
+      "canonical_id": "mumei.cli.native_bundle.link_units.output",
+      "surface_kind": "cli_option",
+      "spelling": "--output",
+      "surface_spellings": [
+        "--output",
+        "-o"
+      ],
+      "aliases": [
+        "-o"
+      ],
+      "lifecycle_state": "active",
+      "stability_state": "stable",
+      "inventory_state": "inventoried",
+      "capabilities": [
+        "native_bundle_build"
+      ],
+      "effect_facets": [
+        "artifact_output.path_selection",
+        "execution_behavior.filesystem_write"
+      ],
+      "evidence_identity_roles": [
+        "artifact_shape",
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "native_bundle_build"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "explicit_cli"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "clap_introspection",
+        "detail": "native-bundle link-units output"
+      },
+      "command_path": "native-bundle link-units",
+      "value_shape": {
+        "required": true,
+        "takes_value": true,
+        "action": "Set",
+        "default_values": [],
+        "possible_values": []
+      }
+    },
+    {
       "surface_id": "cli:native-bundle accept-link",
       "canonical_id": "mumei.cli.native_bundle.accept_link",
       "surface_kind": "cli_command",
@@ -7857,7 +8456,7 @@
       ],
       "applicability": {
         "state": "applicable",
-        "condition": "opt-in bounded link closure on a pinned multifile bundle with no external effects",
+        "condition": "opt-in bounded link closure on a pinned multifile or linked-unit bundle; the optional trusted provider contract applies to multifile bundles only",
         "applicable_capabilities": [
           "native_bundle_recheck"
         ],
@@ -7993,6 +8592,52 @@
       "command_path": "native-bundle accept-link",
       "value_shape": {
         "required": true,
+        "takes_value": true,
+        "action": "Set",
+        "default_values": [],
+        "possible_values": []
+      }
+    },
+    {
+      "surface_id": "cli:native-bundle accept-link:option:provider_contract",
+      "canonical_id": "mumei.cli.native_bundle.accept_link.provider_contract",
+      "surface_kind": "cli_option",
+      "spelling": "--provider-contract",
+      "surface_spellings": [
+        "--provider-contract"
+      ],
+      "aliases": [],
+      "lifecycle_state": "active",
+      "stability_state": "stable",
+      "inventory_state": "inventoried",
+      "capabilities": [
+        "native_bundle_recheck"
+      ],
+      "effect_facets": [
+        "trust_admission.native_evidence_acceptance"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "explicit caller trust in host and runtime providers with optional static region isolation policy",
+        "applicable_capabilities": [
+          "native_bundle_recheck"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "explicit_cli"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "clap_introspection",
+        "detail": "native-bundle accept-link provider_contract"
+      },
+      "command_path": "native-bundle accept-link",
+      "value_shape": {
+        "required": false,
         "takes_value": true,
         "action": "Set",
         "default_values": [],
@@ -11131,6 +11776,52 @@
           "advisory",
           "required"
         ]
+      }
+    },
+    {
+      "surface_id": "cli:native-bundle recheck-machine-tv:option:hardware_observation",
+      "canonical_id": "mumei.cli.native_bundle.recheck_machine_tv.hardware_observation",
+      "surface_kind": "cli_option",
+      "spelling": "--hardware-observation",
+      "surface_spellings": [
+        "--hardware-observation"
+      ],
+      "aliases": [],
+      "lifecycle_state": "active",
+      "stability_state": "stable",
+      "inventory_state": "inventoried",
+      "capabilities": [
+        "native_bundle_recheck"
+      ],
+      "effect_facets": [
+        "additional_assurance.machine_tv_independent_semantics"
+      ],
+      "evidence_identity_roles": [
+        "assurance_strength"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "replay of an unauthenticated hardware observation file against the independent reference; requires --independent-semantics, and a mismatch or a file bound to another object fails closed",
+        "applicable_capabilities": [
+          "native_bundle_recheck"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "explicit_cli"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "clap_introspection",
+        "detail": "native-bundle recheck-machine-tv hardware_observation"
+      },
+      "command_path": "native-bundle recheck-machine-tv",
+      "value_shape": {
+        "required": false,
+        "takes_value": true,
+        "action": "Set",
+        "default_values": [],
+        "possible_values": []
       }
     },
     {
@@ -16514,6 +17205,48 @@
       }
     },
     {
+      "surface_id": "cli:inspect-contract:option:baseline",
+      "canonical_id": "mumei.cli.inspect_contract.baseline",
+      "surface_kind": "cli_option",
+      "spelling": "--baseline",
+      "surface_spellings": [
+        "--baseline"
+      ],
+      "aliases": [],
+      "lifecycle_state": "active",
+      "stability_state": "stable",
+      "inventory_state": "inventoried",
+      "capabilities": [],
+      "effect_facets": [
+        "execution_behavior.filesystem_read"
+      ],
+      "evidence_identity_roles": [
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "reads the supplied prior JSON report only when --baseline is present",
+        "applicable_capabilities": [],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "explicit_cli"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "clap_introspection",
+        "detail": "inspect-contract baseline"
+      },
+      "command_path": "inspect-contract",
+      "value_shape": {
+        "required": false,
+        "takes_value": true,
+        "action": "Set",
+        "default_values": [],
+        "possible_values": []
+      }
+    },
+    {
       "surface_id": "cli:inspect-source-hir",
       "canonical_id": "mumei.cli.inspect_source_hir",
       "surface_kind": "cli_command",
@@ -16635,6 +17368,318 @@
           "text",
           "json"
         ]
+      }
+    },
+    {
+      "surface_id": "cli:inspect-claim-graph",
+      "canonical_id": "mumei.cli.inspect_claim_graph",
+      "surface_kind": "cli_command",
+      "spelling": "mumei inspect-claim-graph",
+      "surface_spellings": [
+        "mumei inspect-claim-graph"
+      ],
+      "aliases": [],
+      "lifecycle_state": "active",
+      "stability_state": "stable",
+      "inventory_state": "inventoried",
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "operational.general"
+      ],
+      "evidence_identity_roles": [
+        "operational_only"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "emits a read-only refinement claim graph report",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "explicit_cli"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "clap_introspection",
+        "detail": "command inspect-claim-graph"
+      },
+      "command_path": "inspect-claim-graph"
+    },
+    {
+      "surface_id": "cli:inspect-claim-graph:positional:input",
+      "canonical_id": "mumei.cli.inspect_claim_graph.input",
+      "surface_kind": "cli_positional",
+      "spelling": "INPUT",
+      "surface_spellings": [
+        "INPUT"
+      ],
+      "aliases": [],
+      "lifecycle_state": "active",
+      "stability_state": "stable",
+      "inventory_state": "inventoried",
+      "capabilities": [],
+      "effect_facets": [
+        "operational.general"
+      ],
+      "evidence_identity_roles": [
+        "operational_only"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "static surface existence; verify --proof-cert emits runtime provenance via mumei.runtime-effective-configuration/v1",
+        "applicable_capabilities": [],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "explicit_cli"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "clap_introspection",
+        "detail": "inspect-claim-graph input"
+      },
+      "command_path": "inspect-claim-graph",
+      "value_shape": {
+        "required": true,
+        "takes_value": true,
+        "action": "Set",
+        "default_values": [],
+        "possible_values": []
+      }
+    },
+    {
+      "surface_id": "cli:inspect-claim-graph:option:format",
+      "canonical_id": "mumei.cli.inspect_claim_graph.format",
+      "surface_kind": "cli_option",
+      "spelling": "--format",
+      "surface_spellings": [
+        "--format"
+      ],
+      "aliases": [],
+      "lifecycle_state": "active",
+      "stability_state": "stable",
+      "inventory_state": "inventoried",
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "artifact_output.format_selection"
+      ],
+      "evidence_identity_roles": [
+        "artifact_shape"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "selects the text or JSON serialization of the read-only claim graph",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "explicit_cli"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "clap_introspection",
+        "detail": "inspect-claim-graph format"
+      },
+      "command_path": "inspect-claim-graph",
+      "value_shape": {
+        "required": false,
+        "takes_value": true,
+        "action": "Set",
+        "default_values": [
+          "text"
+        ],
+        "possible_values": [
+          "text",
+          "json"
+        ]
+      }
+    },
+    {
+      "surface_id": "cli:inspect-claim-graph:option:chain_coverage",
+      "canonical_id": "mumei.cli.inspect_claim_graph.chain_coverage",
+      "surface_kind": "cli_option",
+      "spelling": "--chain-coverage",
+      "surface_spellings": [
+        "--chain-coverage"
+      ],
+      "aliases": [],
+      "lifecycle_state": "active",
+      "stability_state": "stable",
+      "inventory_state": "inventoried",
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "integration_injection.provenance_metadata",
+        "execution_behavior.filesystem_read"
+      ],
+      "evidence_identity_roles": [
+        "integration_provenance",
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "reads a caller-pinned chain coverage matrix and projects its matching row into the report",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "explicit_cli"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "clap_introspection",
+        "detail": "inspect-claim-graph chain_coverage"
+      },
+      "command_path": "inspect-claim-graph",
+      "value_shape": {
+        "required": false,
+        "takes_value": true,
+        "action": "Append",
+        "default_values": [],
+        "possible_values": []
+      }
+    },
+    {
+      "surface_id": "cli:inspect-claim-graph:option:proof_cert",
+      "canonical_id": "mumei.cli.inspect_claim_graph.proof_cert",
+      "surface_kind": "cli_option",
+      "spelling": "--proof-cert",
+      "surface_spellings": [
+        "--proof-cert"
+      ],
+      "aliases": [],
+      "lifecycle_state": "active",
+      "stability_state": "stable",
+      "inventory_state": "inventoried",
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "integration_injection.provenance_metadata",
+        "execution_behavior.filesystem_read"
+      ],
+      "evidence_identity_roles": [
+        "integration_provenance",
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "reads a caller-pinned proof certificate and projects eligible fresh Lean kernel evidence as an assumption",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "explicit_cli"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "clap_introspection",
+        "detail": "inspect-claim-graph proof_cert"
+      },
+      "command_path": "inspect-claim-graph",
+      "value_shape": {
+        "required": false,
+        "takes_value": true,
+        "action": "Append",
+        "default_values": [],
+        "possible_values": []
+      }
+    },
+    {
+      "surface_id": "cli:inspect-claim-graph:option:native_bundle_record",
+      "canonical_id": "mumei.cli.inspect_claim_graph.native_bundle_record",
+      "surface_kind": "cli_option",
+      "spelling": "--native-bundle-record",
+      "surface_spellings": [
+        "--native-bundle-record"
+      ],
+      "aliases": [],
+      "lifecycle_state": "active",
+      "stability_state": "stable",
+      "inventory_state": "inventoried",
+      "capabilities": [],
+      "effect_facets": [
+        "operational.general"
+      ],
+      "evidence_identity_roles": [
+        "operational_only"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "static surface existence; verify --proof-cert emits runtime provenance via mumei.runtime-effective-configuration/v1",
+        "applicable_capabilities": [],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "explicit_cli"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "clap_introspection",
+        "detail": "inspect-claim-graph native_bundle_record"
+      },
+      "command_path": "inspect-claim-graph",
+      "value_shape": {
+        "required": false,
+        "takes_value": true,
+        "action": "Append",
+        "default_values": [],
+        "possible_values": []
+      }
+    },
+    {
+      "surface_id": "cli:inspect-claim-graph:option:runtime_observation",
+      "canonical_id": "mumei.cli.inspect_claim_graph.runtime_observation",
+      "surface_kind": "cli_option",
+      "spelling": "--runtime-observation",
+      "surface_spellings": [
+        "--runtime-observation"
+      ],
+      "aliases": [],
+      "lifecycle_state": "active",
+      "stability_state": "stable",
+      "inventory_state": "inventoried",
+      "capabilities": [],
+      "effect_facets": [
+        "operational.general"
+      ],
+      "evidence_identity_roles": [
+        "operational_only"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "static surface existence; verify --proof-cert emits runtime provenance via mumei.runtime-effective-configuration/v1",
+        "applicable_capabilities": [],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "explicit_cli"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "clap_introspection",
+        "detail": "inspect-claim-graph runtime_observation"
+      },
+      "command_path": "inspect-claim-graph",
+      "value_shape": {
+        "required": false,
+        "takes_value": true,
+        "action": "Append",
+        "default_values": [],
+        "possible_values": []
       }
     },
     {
@@ -18864,6 +19909,90 @@
       }
     },
     {
+      "surface_id": "cli:claims:option:require_evidence_consumer_trust_inputs",
+      "canonical_id": "mumei.cli.claims.require_evidence_consumer_trust_inputs",
+      "surface_kind": "cli_option",
+      "spelling": "--require-evidence-consumer-trust-inputs",
+      "surface_spellings": [
+        "--require-evidence-consumer-trust-inputs"
+      ],
+      "aliases": [],
+      "lifecycle_state": "active",
+      "stability_state": "stable",
+      "inventory_state": "inventoried",
+      "capabilities": [],
+      "effect_facets": [
+        "operational.general"
+      ],
+      "evidence_identity_roles": [
+        "operational_only"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "static surface existence; verify --proof-cert emits runtime provenance via mumei.runtime-effective-configuration/v1",
+        "applicable_capabilities": [],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "explicit_cli"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "clap_introspection",
+        "detail": "claims require_evidence_consumer_trust_inputs"
+      },
+      "command_path": "claims",
+      "value_shape": {
+        "required": false,
+        "takes_value": true,
+        "action": "Append",
+        "default_values": [],
+        "possible_values": []
+      }
+    },
+    {
+      "surface_id": "cli:claims:option:reference_time",
+      "canonical_id": "mumei.cli.claims.reference_time",
+      "surface_kind": "cli_option",
+      "spelling": "--reference-time",
+      "surface_spellings": [
+        "--reference-time"
+      ],
+      "aliases": [],
+      "lifecycle_state": "active",
+      "stability_state": "stable",
+      "inventory_state": "inventoried",
+      "capabilities": [],
+      "effect_facets": [
+        "operational.general"
+      ],
+      "evidence_identity_roles": [
+        "operational_only"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "static surface existence; verify --proof-cert emits runtime provenance via mumei.runtime-effective-configuration/v1",
+        "applicable_capabilities": [],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "explicit_cli"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "clap_introspection",
+        "detail": "claims reference_time"
+      },
+      "command_path": "claims",
+      "value_shape": {
+        "required": false,
+        "takes_value": true,
+        "action": "Set",
+        "default_values": [],
+        "possible_values": []
+      }
+    },
+    {
       "surface_id": "cli:controls",
       "canonical_id": "mumei.cli.controls",
       "surface_kind": "cli_command",
@@ -20193,6 +21322,46 @@
       }
     },
     {
+      "surface_id": "env:MUMEI_ENABLE_VERIFICATION_METRICS",
+      "canonical_id": "mumei.env.MUMEI_ENABLE_VERIFICATION_METRICS",
+      "surface_kind": "environment_variable",
+      "spelling": "MUMEI_ENABLE_VERIFICATION_METRICS",
+      "surface_spellings": [
+        "MUMEI_ENABLE_VERIFICATION_METRICS"
+      ],
+      "aliases": [],
+      "lifecycle_state": "active",
+      "stability_state": "stable",
+      "inventory_state": "inventoried",
+      "capabilities": [],
+      "effect_facets": [
+        "operational.general"
+      ],
+      "evidence_identity_roles": [
+        "operational_only"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "static surface existence; verify --proof-cert emits runtime provenance via mumei.runtime-effective-configuration/v1",
+        "applicable_capabilities": [],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "environment"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "env_registry",
+        "detail": "src/env_registry.rs"
+      },
+      "env_registry": {
+        "category": "user",
+        "default": "off",
+        "sensitive": false,
+        "description": "Emits internal verification phase metrics to stderr when set exactly to `1` or case-insensitively to `true` without surrounding whitespace; intended for debugging and performance investigation."
+      }
+    },
+    {
       "surface_id": "env:MUMEI_ENABLE_BOUNDED_AGGREGATES",
       "canonical_id": "mumei.env.MUMEI_ENABLE_BOUNDED_AGGREGATES",
       "surface_kind": "environment_variable",
@@ -20516,6 +21685,46 @@
         "default": "unset",
         "sensitive": false,
         "description": "Emits one stderr trace line per budgeted machine-TV solver run (tier, result, unknown-reason) so wall-clock backstop firing is visible rather than silent."
+      }
+    },
+    {
+      "surface_id": "env:MUMEI_WAIT_TRACE",
+      "canonical_id": "mumei.env.MUMEI_WAIT_TRACE",
+      "surface_kind": "environment_variable",
+      "spelling": "MUMEI_WAIT_TRACE",
+      "surface_spellings": [
+        "MUMEI_WAIT_TRACE"
+      ],
+      "aliases": [],
+      "lifecycle_state": "active",
+      "stability_state": "stable",
+      "inventory_state": "inventoried",
+      "capabilities": [],
+      "effect_facets": [
+        "operational.general"
+      ],
+      "evidence_identity_roles": [
+        "operational_only"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "static surface existence; verify --proof-cert emits runtime provenance via mumei.runtime-effective-configuration/v1",
+        "applicable_capabilities": [],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "environment"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "env_registry",
+        "detail": "src/env_registry.rs"
+      },
+      "env_registry": {
+        "category": "user",
+        "default": "unset",
+        "sensitive": false,
+        "description": "Read by the C runtime of compiled Mumei programs, not by the `mumei` CLI: appends channel and `task_group:any` wait events (ids only, no payloads) as JSON lines to this regular file (owned by the running user, not a symlink)."
       }
     },
     {
@@ -24043,6 +25252,78 @@
       "value_shape": {
         "annotation": "str",
         "default": "'.'"
+      }
+    },
+    {
+      "surface_id": "mcp:get_assurance_matrix",
+      "canonical_id": "mumei.mcp.get_assurance_matrix",
+      "surface_kind": "mcp_tool",
+      "spelling": "get_assurance_matrix",
+      "surface_spellings": [
+        "get_assurance_matrix"
+      ],
+      "aliases": [],
+      "lifecycle_state": "active",
+      "stability_state": "stable",
+      "inventory_state": "inventoried",
+      "capabilities": [],
+      "effect_facets": [
+        "operational.general"
+      ],
+      "evidence_identity_roles": [
+        "operational_only"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "static surface existence; verify --proof-cert emits runtime provenance via mumei.runtime-effective-configuration/v1",
+        "applicable_capabilities": [],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "explicit_mcp"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "mcp_ast_signature",
+        "detail": "mcp_server.py"
+      }
+    },
+    {
+      "surface_id": "mcp:get_assurance_matrix:parameter:module_path",
+      "canonical_id": "mumei.mcp.get_assurance_matrix.module_path",
+      "surface_kind": "mcp_parameter",
+      "spelling": "module_path",
+      "surface_spellings": [
+        "module_path"
+      ],
+      "aliases": [],
+      "lifecycle_state": "active",
+      "stability_state": "stable",
+      "inventory_state": "inventoried",
+      "capabilities": [],
+      "effect_facets": [
+        "operational.general"
+      ],
+      "evidence_identity_roles": [
+        "operational_only"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "static surface existence; verify --proof-cert emits runtime provenance via mumei.runtime-effective-configuration/v1",
+        "applicable_capabilities": [],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "explicit_mcp"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "mcp_ast_signature",
+        "detail": "get_assurance_matrix signature"
+      },
+      "value_shape": {
+        "annotation": "str",
+        "default": null
       }
     },
     {

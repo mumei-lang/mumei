@@ -614,9 +614,11 @@ fn combine(verdicts: Vec<Verdict>) -> Verdict {
     }
     let mut labels = Vec::new();
     let mut unchecked = None;
+    let mut open = false;
     for verdict in verdicts {
         match verdict {
             Verdict::Agree => (),
+            Verdict::AgreeOpen => open = true,
             Verdict::Disagree(observables) => {
                 for label in observables {
                     if !labels.contains(&label) {
@@ -633,6 +635,8 @@ fn combine(verdicts: Vec<Verdict>) -> Verdict {
         Verdict::Disagree(labels)
     } else if let Some(reason) = unchecked {
         Verdict::Unchecked(reason)
+    } else if open {
+        Verdict::AgreeOpen
     } else {
         Verdict::Agree
     }
@@ -1280,6 +1284,7 @@ fn frame_step<'ctx>(
         Operand::Memory(_) => unreachable!("frame sources are registers or immediates"),
     };
     let sret_buffers = !before.sret_call_buffers.is_empty();
+    let mut open = false;
     let delta = match op {
         Op::Push { source } => {
             expected_slots.insert(offset - 8, value(source));
@@ -1292,6 +1297,7 @@ fn frame_step<'ctx>(
                 // releasing an outgoing argument word yields an unknown value.
                 // A lifter that pins it to a known value is reported.
                 None if before.outgoing_cleanup_slots.contains(&offset) => {
+                    open = true;
                     if unknown_word(&after.registers[destination], seeds, before) {
                         after.registers[destination].clone()
                     } else {
@@ -1443,7 +1449,10 @@ fn frame_step<'ctx>(
             same_flags(context, &before.flags, &after.flags),
         )),
     }
-    decide(context, &observables)
+    match decide(context, &observables) {
+        Verdict::Agree if open => Verdict::AgreeOpen,
+        verdict => verdict,
+    }
 }
 
 fn call_boundary<'ctx>(
@@ -1682,7 +1691,8 @@ fn call_boundary<'ctx>(
         }
     }
     if retained.is_empty() {
-        Verdict::Agree
+        // Caller-saved registers may take any value after the call.
+        Verdict::AgreeOpen
     } else {
         Verdict::Disagree(retained)
     }

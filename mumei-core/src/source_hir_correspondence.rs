@@ -14,7 +14,7 @@ use crate::hir::{
     HirExpr, HirRefKind, HirStmt,
 };
 use crate::parser::{
-    parse_body_expr_checked, parse_expression_checked, Atom, ClauseKind, ClauseTrustMode, Expr, Op,
+    parse_atom_body_checked, parse_expression_checked, Atom, ClauseKind, ClauseTrustMode, Expr, Op,
     Stmt, TrustLevel,
 };
 use crate::transformation_edge::{
@@ -274,7 +274,7 @@ pub(crate) fn check_atom_hir_with_name(
     }
 }
 
-fn admit_atom(atom: &Atom, module_env: &ModuleEnv) -> SourceHirAdmission {
+pub(crate) fn admit_atom(atom: &Atom, module_env: &ModuleEnv) -> SourceHirAdmission {
     let mut reasons = Vec::new();
     let mut unavailable = Vec::new();
 
@@ -370,7 +370,7 @@ fn admit_atom(atom: &Atom, module_env: &ModuleEnv) -> SourceHirAdmission {
         }
     }
 
-    match parse_body_expr_checked(&atom.body_expr) {
+    match parse_atom_body_checked(atom) {
         Ok(body) => {
             if let Err(reason) = supported_stmt(&body) {
                 reasons.push(format!("body_{reason}"));
@@ -914,7 +914,7 @@ fn expected_clauses(atom: &Atom) -> Vec<ExpectedClause> {
 
 fn check_body(atom: &Atom, hir: &HirAtom, module_env: &ModuleEnv) -> SourceHirCheck {
     let mut mismatches = Vec::new();
-    match parse_body_expr_checked(&atom.body_expr) {
+    match parse_atom_body_checked(atom) {
         Ok(source_body) => {
             compare_stmt(&source_body, &hir.body, "body", &mut mismatches, module_env)
         }

@@ -1,5 +1,5 @@
-use serde_json::Value;
-use std::io::Write;
+use serde_json::{json, Value};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -70,6 +70,268 @@ fn did_open_diagnostics(source_path: &Path, source: &str) -> Vec<Value> {
         }
     }
     diagnostics
+}
+
+fn exchange_lsp(dir: &Path, requests: &[Value]) -> Vec<Value> {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_mumei"))
+        .arg("lsp")
+        .current_dir(dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    for request in requests {
+        let body = request.to_string();
+        write!(stdin, "Content-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+    }
+    drop(stdin);
+    let output = child.wait_with_output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let mut stdout = BufReader::new(output.stdout.as_slice());
+    let mut messages = Vec::new();
+    let mut header = String::new();
+    while stdout.read_line(&mut header).unwrap() != 0 {
+        let length = header
+            .trim()
+            .strip_prefix("Content-Length: ")
+            .unwrap()
+            .parse::<usize>()
+            .unwrap();
+        header.clear();
+        stdout.read_line(&mut header).unwrap();
+        assert_eq!(header, "\r\n");
+        let mut body = vec![0; length];
+        stdout.read_exact(&mut body).unwrap();
+        messages.push(serde_json::from_slice(&body).unwrap());
+        header.clear();
+    }
+    messages
+}
+
+#[test]
+fn lsp_status_triage_and_validated_repair_follow_document_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let uri = format!("file://{}/status.mm", dir.path().display());
+    let source = concat!(
+        "atom bitwise(x: i64) -> i64\n  requires: true; ensures: result == x; body: x & x;\n",
+        "atom div(a: i64, b: i64) -> i64\n  ensures: true;\n  body: a / b;\n",
+    );
+    let repaired = source.replace("  body: a / b;", "  requires: b != 0;\n  body: a / b;");
+    let range = json!({
+        "start": {"line": 0, "character": 0},
+        "end": {"line": 4, "character": 14}
+    });
+    let request = |id, method, params| json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
+    let notify = |method, params| json!({"jsonrpc": "2.0", "method": method, "params": params});
+    let doc = json!({"textDocument": {"uri": uri}});
+    let hover =
+        |line| json!({"textDocument": {"uri": uri}, "position": {"line": line, "character": 5}});
+    let action =
+        json!({"textDocument": {"uri": uri}, "range": range, "context": {"diagnostics": []}});
+    let outside_action = json!({
+        "textDocument": {"uri": uri}, "context": {"diagnostics": []},
+        "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}}
+    });
+    let messages = exchange_lsp(
+        dir.path(),
+        &[
+            request(
+                1,
+                "initialize",
+                json!({"capabilities": {"workspace": {"workspaceEdit": {"documentChanges": true}}}}),
+            ),
+            notify(
+                "textDocument/didOpen",
+                json!({"textDocument": {"uri": uri, "languageId": "mumei", "version": 1, "text": source}}),
+            ),
+            request(2, "textDocument/codeLens", doc.clone()),
+            request(3, "textDocument/hover", hover(2)),
+            request(4, "textDocument/codeAction", action.clone()),
+            request(5, "textDocument/codeAction", outside_action),
+            notify(
+                "textDocument/didChange",
+                json!({"textDocument": {"uri": uri, "version": 2}, "contentChanges": [{"text": repaired}]}),
+            ),
+            request(6, "textDocument/hover", hover(2)),
+            request(7, "textDocument/codeAction", action.clone()),
+            notify("textDocument/didClose", doc.clone()),
+            request(8, "textDocument/codeLens", doc),
+            request(9, "textDocument/codeAction", action),
+        ],
+    );
+    let response = |id: i64| &messages.iter().find(|msg| msg["id"] == id).unwrap()["result"];
+    let diagnostics: Vec<_> = messages
+        .iter()
+        .filter(|msg| msg["method"] == "textDocument/publishDiagnostics")
+        .map(|msg| {
+            assert_eq!(msg["params"]["uri"], uri);
+            msg["params"]["diagnostics"].as_array().unwrap()
+        })
+        .collect();
+    assert_eq!(diagnostics.len(), 3);
+    assert_eq!(response(1)["capabilities"]["codeActionProvider"], true);
+    let failure = diagnostics[0]
+        .iter()
+        .find(|diag| diag["source"] == "mumei-z3")
+        .unwrap();
+    assert_eq!(failure["severity"], 1);
+    assert!(failure["range"]["start"]["line"].as_u64().unwrap() >= 2);
+    let data = &failure["data"];
+    assert_eq!(data["verification_status"]["status"], "refuted");
+    assert_eq!(data["failure_triage"]["outcome_class"], "refuted");
+    assert_eq!(
+        data["failure_triage"]["category"],
+        "missing_precondition_or_guard"
+    );
+    assert!(data["counterexample"].is_object());
+    assert!(data["counterexample_provenance"].is_object());
+    assert!(data["failure_triage"]["counterexample_inputs"].is_object());
+    let lens = |atom: &str| {
+        response(2)
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|lens| {
+                lens["data"]["kind"] == "verificationStatus" && lens["data"]["atom"] == atom
+            })
+            .unwrap()
+    };
+    let scoped = lens("bitwise")["command"]["title"].as_str().unwrap();
+    assert!(
+        scoped.contains("verified [scope: i64=bv64/two's-complement"),
+        "{scoped}"
+    );
+    let failed_lens = lens("div");
+    assert_eq!(
+        failed_lens["data"]["failure_triage"],
+        data["failure_triage"]
+    );
+    assert_eq!(
+        failed_lens["command"]["command"],
+        "mumei.showFailureExplainer"
+    );
+    assert_eq!(
+        failed_lens["command"]["arguments"][2]["verification_status"],
+        data["verification_status"]
+    );
+    let hover = response(3)["contents"]["value"].as_str().unwrap();
+    let diagnostic_message = failure["message"].as_str().unwrap();
+    for text in [hover, diagnostic_message] {
+        for part in [
+            "Failure explainer",
+            "counterexample inputs",
+            "likely cause",
+            "1.",
+            "b != 0",
+        ] {
+            assert!(text.contains(part), "{part:?} missing in {text}");
+        }
+    }
+    let fixes = response(4).as_array().unwrap();
+    assert_eq!(fixes.len(), 1, "{fixes:?}");
+    assert_eq!(fixes[0]["kind"], "quickfix");
+    let changes = &fixes[0]["edit"]["documentChanges"][0];
+    assert_eq!(changes["textDocument"], json!({"uri": uri, "version": 1}));
+    let edit = &changes["edits"][0];
+    assert_eq!(
+        edit["range"],
+        json!({
+            "start": {"line": 4, "character": 2}, "end": {"line": 4, "character": 2}
+        })
+    );
+    assert_eq!(edit["newText"], "requires: b != 0;\n  ");
+    assert_eq!(response(5), &json!([]));
+    assert!(diagnostics[1]
+        .iter()
+        .all(|diag| diag["source"] != "mumei-z3"));
+    assert!(response(6)["contents"]["value"]
+        .as_str()
+        .unwrap()
+        .contains("Z3 checks passed; Lean escalation candidate [scope: i64=int/unbounded"));
+    assert_eq!(response(7), &json!([]));
+    assert!(diagnostics[2].is_empty());
+    assert_eq!(response(8), &json!([]));
+    assert_eq!(response(9), &json!([]));
+}
+
+#[test]
+fn lsp_weaker_postcondition_is_review_only_and_rejected_guard_is_not_offered() {
+    let dir = tempfile::tempdir().unwrap();
+    let uri = format!("file://{}/review.mm", dir.path().display());
+    let source =
+        "atom f(x: i64)\n  requires: x < 0;\n  ensures \"negative\": result < 0;\n  body: x + 1;\n";
+    let messages = exchange_lsp(
+        dir.path(),
+        &[
+            json!({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {
+                "textDocument": {"uri": uri, "version": 1, "text": source}
+            }}),
+            json!({"jsonrpc": "2.0", "id": 1, "method": "textDocument/codeAction", "params": {
+                "textDocument": {"uri": uri}, "context": {"diagnostics": []},
+                "range": {"start": {"line": 0, "character": 5}, "end": {"line": 3, "character": 0}}
+            }}),
+        ],
+    );
+    let diagnostics = messages[0]["params"]["diagnostics"].as_array().unwrap();
+    let failure = diagnostics
+        .iter()
+        .find(|diag| diag["source"] == "mumei-z3")
+        .unwrap();
+    let triage = &failure["data"]["failure_triage"];
+    assert_eq!(triage["violated_clause"], "result < 0");
+    assert_eq!(triage["violated_clause_label"], "negative");
+    assert_eq!(triage["counterexample_inputs"]["x"], -1);
+    assert!(triage["next_actions"].as_array().unwrap().len() > 1);
+    assert!(failure["message"]
+        .as_str()
+        .unwrap()
+        .contains("violated clause: negative"));
+    let repairs = messages[1]["result"].as_array().unwrap();
+    assert_eq!(repairs.len(), 1, "{repairs:?}");
+    assert!(repairs[0]["title"]
+        .as_str()
+        .unwrap()
+        .ends_with("[review-only, weakens contract]"));
+    assert!(repairs[0]["disabled"].is_object());
+    assert!(repairs[0].get("edit").is_none());
+    assert_ne!(repairs[0]["isPreferred"], true);
+}
+
+#[test]
+fn lsp_unsupported_quantified_calls_are_inconclusive_without_counterexample() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = concat!(
+        "atom ident(x: i64) requires: true; ensures: result == x; body: x;\n",
+        "atom all_equal(arr: [i64], n: i64)\n",
+        "  requires: n >= 2 && len(arr) >= n && forall(i, 0, n, ident(arr[i]) == arr[i]);\n",
+        "  ensures: arr[0] == arr[1];\n",
+        "  body: n;\n",
+    );
+    let diagnostics = did_open_diagnostics(&dir.path().join("unsupported.mm"), source);
+    let warning = diagnostics
+        .iter()
+        .find(|diag| diag["source"] == "mumei-z3")
+        .unwrap_or_else(|| panic!("expected an unsupported warning: {diagnostics:#?}"));
+    assert_eq!(warning["severity"], 2);
+    assert!(warning["message"]
+        .as_str()
+        .unwrap()
+        .contains("inconclusive (unsupported)"));
+    assert_eq!(
+        warning["data"]["failure_triage"]["outcome_class"],
+        "unsupported_fragment"
+    );
+    assert_eq!(
+        warning["data"]["failure_triage"]["repair_candidates"],
+        json!([])
+    );
+    assert!(warning["data"].get("counterexample").is_none());
 }
 
 /// Rewrite a certificate atom as discharged by mumei-lean: `lean_verified`
@@ -734,6 +996,19 @@ fn inconclusive_z3_failure_is_a_warning_and_a_counterexample_is_an_error() {
         "{:#}",
         unknown[0]
     );
+    assert_eq!(
+        unknown[0]["data"]["verification_status"]["inconclusive"],
+        true
+    );
+    assert!(unknown[0]["message"]
+        .as_str()
+        .unwrap()
+        .contains("inconclusive"));
+    assert!(unknown[0]["data"].get("counterexample").is_none());
+    assert!(unknown[0]["data"]
+        .get("counterexample_provenance")
+        .is_none());
+    assert!(unknown[0]["data"].get("lean_escalation").is_some());
 
     let rejected = z3_diagnostics(&rejected);
     assert_eq!(rejected.len(), 1, "{rejected:#?}");

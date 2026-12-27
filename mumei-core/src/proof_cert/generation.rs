@@ -7,7 +7,7 @@ use super::status;
 use super::validation::{
     compute_certificate_hash, manual_lemma_reason_for_atom, parse_unsat_core_labels,
 };
-use crate::parser::{parse_body_expr, Atom};
+use crate::parser::{parse_atom_body, Atom};
 use crate::reconstruction_loss::ReconstructionLoss;
 use crate::resolver;
 use crate::verification::{self, ModuleEnv};
@@ -114,6 +114,15 @@ pub fn compute_atom_content_hash_v2(atom: &crate::parser::Atom) -> String {
             param.push_str(ens);
         }
         hash_section(&mut hasher, "param", &param);
+        if let Some(resources) = &p.fn_contract_resources {
+            hash_section(&mut hasher, "callback_resources", &p.name);
+            for resource in resources {
+                hash_section(&mut hasher, "callback_resource", resource);
+            }
+        }
+        if let Some(termination) = &p.fn_contract_termination {
+            hash_section(&mut hasher, "callback_termination", termination);
+        }
     }
     hash_section(
         &mut hasher,
@@ -324,7 +333,7 @@ pub fn generate_certificate_with_reconstruction_losses(
                 .iter()
                 .map(|binder| (binder.mumei_name.clone(), binder.lean_name.clone()))
                 .collect();
-            let replay_body = parse_body_expr(&atom.body_expr);
+            let replay_body = parse_atom_body(atom);
             let counterexample_validation = if z3_result == status::Z3_SAT {
                 let validation = verification::validate_counterexample(
                     atom,
@@ -371,7 +380,11 @@ pub fn generate_certificate_with_reconstruction_losses(
             let cover_solver_unknown = z3_result == verification::COVER_SOLVER_UNKNOWN;
             let certificate_z3_result = if cover_solver_unknown {
                 status::Z3_UNKNOWN.to_string()
-            } else if z3_result == verification::TEMPORAL_MERGE_BUDGET_EXCEEDED {
+            } else if matches!(
+                z3_result.as_str(),
+                verification::TEMPORAL_MERGE_BUDGET_EXCEEDED
+                    | verification::TEMPORAL_STATE_LIMIT_EXCEEDED
+            ) {
                 status::Z3_SKIPPED.to_string()
             } else {
                 z3_result.clone()

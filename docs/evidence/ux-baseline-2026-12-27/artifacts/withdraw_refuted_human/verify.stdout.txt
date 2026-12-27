@@ -1,0 +1,4 @@
+🗡️  Mumei verify: verifying 'input.mm'...
+  🧭 Reconstruction loss for 'withdraw': [LossEntry { violated_property: "result >= 0", counter_example: {"amount": Number(1), "balance": Number(0)}, magnitude: 1.0, components: [LossComponent { variable: "amount", observed: Number(1), magnitude: 1.0 }, LossComponent { variable: "balance", observed: Number(0), magnitude: 0.0 }] }]
+  🔗 Cross-spec report written to: ./cross_spec.json
+

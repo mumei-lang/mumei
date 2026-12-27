@@ -1,0 +1,681 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mumei-lang.org/schema/refinement-claim-graph.schema.json",
+  "title": "Mumei refinement claim graph report",
+  "description": "Read-only projection of disclosed per-layer claim evidence. Pinned proof-certificate structure and freshness and pinned runtime-observation inputs are checked only to project bounded evidence; no verification verdict, claim, grade, trust inventory or routing is promoted.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "version",
+    "file",
+    "boundary",
+    "trusted_base",
+    "chain_coverage",
+    "atoms",
+    "summary"
+  ],
+  "properties": {
+    "schema": {
+      "const": "mumei.refinement-claim-graph/v1"
+    },
+    "version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "file": {
+      "$ref": "#/$defs/non_blank"
+    },
+    "boundary": {
+      "enum": [
+        "read-only claim-graph projection of disclosed per-layer evidence; it does not rerun or upgrade verification, establish semantic equivalence or compiler correctness, validate certificates, or promote Proof Certificates, Claim Book entries, Seal Grade, Trust Inventory or routing",
+        "read-only claim-graph projection of disclosed per-layer evidence; it does not rerun verification or establish semantic equivalence or compiler correctness; pinned proof-certificate structure and freshness are checked only to project eligible kernel evidence, never to promote Proof Certificates, Claim Book entries, Seal Grade, Trust Inventory or routing"
+      ]
+    },
+    "trusted_base": {
+      "const": [
+        "mumei parser, resolver and elaborator",
+        "verifier SMT encoding of HIR obligations",
+        "SMT solver",
+        "LLVM code generation outside checked chain-coverage cells",
+        "linker, loader, operating system and hardware"
+      ]
+    },
+    "chain_coverage": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/chain_coverage"
+        }
+      ]
+    },
+    "proof_cert": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/proof_cert"
+        }
+      ]
+    },
+    "runtime_observation": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/runtime_observation"
+        }
+      ]
+    },
+    "atoms": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/atom"
+      }
+    },
+    "summary": {
+      "$ref": "#/$defs/summary"
+    }
+  },
+  "$defs": {
+    "non_blank": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "chain_coverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "sha256"
+      ],
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/non_blank"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "proof_cert": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "sha256"
+      ],
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/non_blank"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "runtime_observation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "record_path",
+        "build_id",
+        "descriptor_path",
+        "descriptor_sha256",
+        "object_sha256",
+        "symbol"
+      ],
+      "properties": {
+        "record_path": {
+          "$ref": "#/$defs/non_blank"
+        },
+        "build_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "descriptor_path": {
+          "$ref": "#/$defs/non_blank"
+        },
+        "descriptor_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "object_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "symbol": {
+          "const": "main"
+        }
+      }
+    },
+    "core_semantics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "in_subset",
+        "exclusions"
+      ],
+      "properties": {
+        "version": {
+          "enum": [
+            "mumei.core-source-semantics/v1",
+            "mumei.core-source-semantics/v2"
+          ]
+        },
+        "in_subset": {
+          "type": "boolean"
+        },
+        "exclusions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/non_blank"
+          },
+          "uniqueItems": true
+        },
+        "definedness_obligations": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "divisor_nonzero",
+              "i64_arithmetic_no_overflow",
+              "signed_division_no_overflow"
+            ]
+          },
+          "uniqueItems": true
+        }
+      }
+    },
+    "claim_edge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "edge_id",
+        "path",
+        "from",
+        "to",
+        "relation_kind",
+        "status",
+        "source",
+        "reason",
+        "bounded_profile",
+        "input_domain",
+        "evidence",
+        "excluded_behavior",
+        "assumptions"
+      ],
+      "properties": {
+        "edge_id": {
+          "$ref": "#/$defs/non_blank"
+        },
+        "path": {
+          "enum": [
+            "verification",
+            "execution"
+          ]
+        },
+        "from": {
+          "$ref": "#/$defs/non_blank"
+        },
+        "to": {
+          "$ref": "#/$defs/non_blank"
+        },
+        "relation_kind": {
+          "$ref": "https://mumei-lang.org/schema/transformation-edge.schema.json#/properties/relation_kind"
+        },
+        "status": {
+          "$ref": "https://mumei-lang.org/schema/transformation-edge.schema.json#/properties/status"
+        },
+        "source": {
+          "enum": [
+            "source_hir_correspondence",
+            "verifier_encoding",
+            "independent_kernel",
+            "chain_coverage_matrix",
+            "native_runtime_observation",
+            "not_supplied"
+          ]
+        },
+        "reason": {
+          "$ref": "#/$defs/non_blank"
+        },
+        "bounded_profile": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/non_blank"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "input_domain": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/non_blank"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "evidence": {
+          "anyOf": [
+            {
+              "$ref": "https://mumei-lang.org/schema/transformation-edge.schema.json#/$defs/evidence_reference"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "excluded_behavior": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/non_blank"
+          }
+        },
+        "assumptions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/non_blank"
+          }
+        }
+      }
+    },
+    "atom": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "core_semantics",
+        "edges",
+        "weakest"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/non_blank"
+        },
+        "core_semantics": {
+          "$ref": "#/$defs/core_semantics"
+        },
+        "edges": {
+          "type": "array",
+          "minItems": 9,
+          "maxItems": 9,
+          "prefixItems": [
+            {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/claim_edge"
+                },
+                {
+                  "properties": {
+                    "path": {
+                      "const": "verification"
+                    },
+                    "from": {
+                      "const": "source_atom"
+                    },
+                    "to": {
+                      "const": "hir"
+                    },
+                    "source": {
+                      "const": "source_hir_correspondence"
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/claim_edge"
+                },
+                {
+                  "properties": {
+                    "path": {
+                      "const": "verification"
+                    },
+                    "from": {
+                      "const": "hir"
+                    },
+                    "to": {
+                      "const": "solver_obligation"
+                    },
+                    "relation_kind": {
+                      "const": "refinement"
+                    },
+                    "source": {
+                      "const": "verifier_encoding"
+                    },
+                    "status": {
+                      "enum": [
+                        "assumed",
+                        "unsupported"
+                      ]
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/claim_edge"
+                },
+                {
+                  "properties": {
+                    "path": {
+                      "const": "verification"
+                    },
+                    "from": {
+                      "const": "solver_obligation"
+                    },
+                    "to": {
+                      "const": "kernel_obligation"
+                    },
+                    "relation_kind": {
+                      "const": "equivalence"
+                    },
+                    "status": {
+                      "enum": [
+                        "assumed",
+                        "unchecked",
+                        "checked"
+                      ]
+                    },
+                    "source": {
+                      "const": "independent_kernel"
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/claim_edge"
+                },
+                {
+                  "properties": {
+                    "path": {
+                      "const": "execution"
+                    },
+                    "from": {
+                      "const": "hir"
+                    },
+                    "to": {
+                      "const": "mir"
+                    },
+                    "relation_kind": {
+                      "const": "identity"
+                    },
+                    "source": {
+                      "enum": [
+                        "chain_coverage_matrix",
+                        "not_supplied"
+                      ]
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/claim_edge"
+                },
+                {
+                  "properties": {
+                    "path": {
+                      "const": "execution"
+                    },
+                    "from": {
+                      "const": "source_atom"
+                    },
+                    "to": {
+                      "const": "llvm_ir"
+                    },
+                    "relation_kind": {
+                      "const": "equivalence"
+                    },
+                    "source": {
+                      "enum": [
+                        "chain_coverage_matrix",
+                        "not_supplied"
+                      ]
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/claim_edge"
+                },
+                {
+                  "properties": {
+                    "path": {
+                      "const": "execution"
+                    },
+                    "from": {
+                      "const": "llvm_ir"
+                    },
+                    "to": {
+                      "const": "object_code"
+                    },
+                    "relation_kind": {
+                      "const": "refinement"
+                    },
+                    "source": {
+                      "enum": [
+                        "chain_coverage_matrix",
+                        "not_supplied"
+                      ]
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/claim_edge"
+                },
+                {
+                  "properties": {
+                    "path": {
+                      "const": "execution"
+                    },
+                    "from": {
+                      "const": "source_atom"
+                    },
+                    "to": {
+                      "const": "machine_code"
+                    },
+                    "relation_kind": {
+                      "const": "equivalence"
+                    },
+                    "source": {
+                      "enum": [
+                        "chain_coverage_matrix",
+                        "not_supplied"
+                      ]
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/claim_edge"
+                },
+                {
+                  "properties": {
+                    "path": {
+                      "const": "execution"
+                    },
+                    "from": {
+                      "const": "machine_code"
+                    },
+                    "to": {
+                      "const": "instruction_observables"
+                    },
+                    "relation_kind": {
+                      "const": "observation"
+                    },
+                    "source": {
+                      "enum": [
+                        "chain_coverage_matrix",
+                        "not_supplied"
+                      ]
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "oneOf": [
+                {
+                  "allOf": [
+                    {
+                      "$ref": "#/$defs/claim_edge"
+                    },
+                    {
+                      "properties": {
+                        "path": {
+                          "const": "execution"
+                        },
+                        "from": {
+                          "const": "object_code"
+                        },
+                        "to": {
+                          "const": "runtime_observation"
+                        },
+                        "relation_kind": {
+                          "const": "observation"
+                        },
+                        "status": {
+                          "const": "unchecked"
+                        },
+                        "source": {
+                          "const": "not_supplied"
+                        }
+                      }
+                    }
+                  ]
+                },
+                {
+                  "allOf": [
+                    {
+                      "$ref": "#/$defs/claim_edge"
+                    },
+                    {
+                      "properties": {
+                        "path": {
+                          "const": "execution"
+                        },
+                        "from": {
+                          "const": "object_code"
+                        },
+                        "to": {
+                          "const": "runtime_observation"
+                        },
+                        "relation_kind": {
+                          "const": "observation"
+                        },
+                        "status": {
+                          "enum": [
+                            "checked",
+                            "unchecked"
+                          ]
+                        },
+                        "source": {
+                          "const": "native_runtime_observation"
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "items": false
+        },
+        "weakest": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "verification",
+            "execution"
+          ],
+          "properties": {
+            "verification": {
+              "$ref": "https://mumei-lang.org/schema/transformation-edge.schema.json#/properties/status"
+            },
+            "execution": {
+              "$ref": "https://mumei-lang.org/schema/transformation-edge.schema.json#/properties/status"
+            }
+          }
+        }
+      }
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "total_atoms",
+        "edges_by_status"
+      ],
+      "properties": {
+        "total_atoms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "edges_by_status": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "checked",
+            "assumed",
+            "unchecked",
+            "unsupported",
+            "inconsistent"
+          ],
+          "properties": {
+            "checked": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "assumed": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "unchecked": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "unsupported": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "inconsistent": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      }
+    }
+  }
+}

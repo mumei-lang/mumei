@@ -1,0 +1,70 @@
+{
+  "schema_version": "mumei.effect-trace/v1",
+  "trace_id": "trace-write-partial",
+  "subject": {
+    "kind": "fixture",
+    "identity": "single-file-line-writer"
+  },
+  "capture": {
+    "observation_kind": "finite_runtime_observation",
+    "runtime_observed": true,
+    "capture_complete": true,
+    "producer": "effect-trace-fixture"
+  },
+  "events": [
+    {
+      "sequence": 1,
+      "visibility": "observable",
+      "kind": "file_line_write_request",
+      "effect": "file_line_write",
+      "request_id": "w1",
+      "arguments": {
+        "path": "output.txt",
+        "line": "first line"
+      },
+      "result": null
+    },
+    {
+      "sequence": 2,
+      "visibility": "observable",
+      "kind": "file_line_write_response",
+      "effect": "file_line_write",
+      "request_id": "w1",
+      "arguments": null,
+      "result": {
+        "status": "committed",
+        "bytes_written": 11
+      }
+    },
+    {
+      "sequence": 3,
+      "visibility": "observable",
+      "kind": "file_line_write_request",
+      "effect": "file_line_write",
+      "request_id": "w2",
+      "arguments": {
+        "path": "output.txt",
+        "line": "next line"
+      },
+      "result": null
+    },
+    {
+      "sequence": 4,
+      "visibility": "observable",
+      "kind": "file_line_write_response",
+      "effect": "file_line_write",
+      "request_id": "w2",
+      "arguments": null,
+      "result": {
+        "status": "partial",
+        "bytes_written": 4,
+        "error": "short write"
+      }
+    }
+  ],
+  "termination": {
+    "kind": "normal",
+    "detail": null
+  },
+  "boundary": "finite runtime observation only: checked means this trace satisfies the declared narrow profile, not that all executions satisfy it deductively; profile-external behavior, OS/filesystem semantics, runtime capture completeness, loader behavior and producer authenticity remain outside the check unless separately evidenced"
+}

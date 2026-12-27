@@ -1,0 +1,923 @@
+{
+  "binary_version": "mumei 0.7.7",
+  "cases": [
+    {
+      "final_tree": {
+        "sample/.gitignore": {
+          "sha256": "eba4587aacd43eb3d621876194d25c57ce41dd9307bb9010c82292121a76cba5",
+          "size": 196
+        },
+        "sample/mumei.toml": {
+          "sha256": "8370c47cf45623d5669df92d2b7a540b5d7ea9a0eb77f02fd75fe6a0b8ea895e",
+          "size": 521
+        },
+        "sample/src/.mumei_cache": {
+          "sha256": "1f45991061632f4e2a3a23e7d6315a3b72e4f75ce36d521cd7e2f9979f36dfc2",
+          "size": 835
+        },
+        "sample/src/main.mm": {
+          "sha256": "1f1030a6139695c27638a4760c96977a208aabd26f254f3a99b34dec8bfd587f",
+          "size": 1687
+        }
+      },
+      "id": "init_verify",
+      "invocations": [
+        "init",
+        "verify"
+      ],
+      "kind": "init_verify"
+    },
+    {
+      "final_tree": {
+        ".mumei/cache/verification_cache.json": {
+          "sha256": "67f73369791cb72f50b45a1d88a28af6f4bf28a9bedf2cf66947196ac9eabe2f",
+          "size": 320
+        },
+        ".mumei/execution-log.jsonl": {
+          "sha256": "84ac6748f2863eddd793e2de77ae02c84344d6c50d0a5da38339459c4409e6ff",
+          "size": 409
+        },
+        ".mumei_cache": {
+          "sha256": "d639d8e7433b4f1121a55353ae260cc47397641a5fb6ef3bc1ebe0fb3972fc61",
+          "size": 19
+        },
+        "cross_spec.json": {
+          "sha256": "5eb6c40d8d09154a76ffbeb591346f8ef065405b783c71bff7f52792c527fedb",
+          "size": 2628
+        },
+        "input.mm": {
+          "sha256": "4f59af221d74e9f3bd1738ab3faba34573ebb01bd601908ec115673fe4fea29a",
+          "size": 95
+        },
+        "report.json": {
+          "sha256": "b9ad5fe73d3a069e1a6311a9d0f19b12dd330edfb9a9c80e4d3afa9276ea3040",
+          "size": 700
+        }
+      },
+      "id": "success_human",
+      "invocations": [
+        "verify"
+      ],
+      "kind": "verify",
+      "mode": "human",
+      "source_case": "success"
+    },
+    {
+      "final_tree": {
+        ".mumei/cache/verification_cache.json": {
+          "sha256": "67f73369791cb72f50b45a1d88a28af6f4bf28a9bedf2cf66947196ac9eabe2f",
+          "size": 320
+        },
+        ".mumei/execution-log.jsonl": {
+          "sha256": "84ac6748f2863eddd793e2de77ae02c84344d6c50d0a5da38339459c4409e6ff",
+          "size": 409
+        },
+        ".mumei_cache": {
+          "sha256": "d639d8e7433b4f1121a55353ae260cc47397641a5fb6ef3bc1ebe0fb3972fc61",
+          "size": 19
+        },
+        "cross_spec.json": {
+          "sha256": "5eb6c40d8d09154a76ffbeb591346f8ef065405b783c71bff7f52792c527fedb",
+          "size": 2628
+        },
+        "input.mm": {
+          "sha256": "4f59af221d74e9f3bd1738ab3faba34573ebb01bd601908ec115673fe4fea29a",
+          "size": 95
+        },
+        "report.json": {
+          "sha256": "b9ad5fe73d3a069e1a6311a9d0f19b12dd330edfb9a9c80e4d3afa9276ea3040",
+          "size": 700
+        }
+      },
+      "id": "success_json",
+      "invocations": [
+        "verify"
+      ],
+      "kind": "verify",
+      "mode": "json",
+      "source_case": "success"
+    },
+    {
+      "final_tree": {
+        ".mumei/cache/verification_cache.json": {
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+          "size": 2
+        },
+        ".mumei/execution-log.jsonl": {
+          "sha256": "55748053ef0e1d77663820d2f994382528fc39b895425fb3c3cae129e6103d67",
+          "size": 409
+        },
+        ".mumei_cache": {
+          "sha256": "d639d8e7433b4f1121a55353ae260cc47397641a5fb6ef3bc1ebe0fb3972fc61",
+          "size": 19
+        },
+        "cross_spec.json": {
+          "sha256": "8dace51bd87d941353a269dd1529461be774d361d0faa64fd872fd1d2cb79659",
+          "size": 2666
+        },
+        "input.mm": {
+          "sha256": "0143057937cb4885e64d540fd704eb849f5094b64692163d1684a2ee8701800d",
+          "size": 146
+        },
+        "report.json": {
+          "sha256": "cad4d62432e3c31cfbf70f5705a202c132ab7d991f5659d40d8eca47f461e77d",
+          "size": 4644
+        }
+      },
+      "id": "withdraw_refuted_human",
+      "invocations": [
+        "verify"
+      ],
+      "kind": "verify",
+      "mode": "human",
+      "source_case": "withdraw_refuted"
+    },
+    {
+      "final_tree": {
+        ".mumei/cache/verification_cache.json": {
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+          "size": 2
+        },
+        ".mumei/execution-log.jsonl": {
+          "sha256": "55748053ef0e1d77663820d2f994382528fc39b895425fb3c3cae129e6103d67",
+          "size": 409
+        },
+        ".mumei_cache": {
+          "sha256": "d639d8e7433b4f1121a55353ae260cc47397641a5fb6ef3bc1ebe0fb3972fc61",
+          "size": 19
+        },
+        "cross_spec.json": {
+          "sha256": "8dace51bd87d941353a269dd1529461be774d361d0faa64fd872fd1d2cb79659",
+          "size": 2666
+        },
+        "input.mm": {
+          "sha256": "0143057937cb4885e64d540fd704eb849f5094b64692163d1684a2ee8701800d",
+          "size": 146
+        },
+        "report.json": {
+          "sha256": "cad4d62432e3c31cfbf70f5705a202c132ab7d991f5659d40d8eca47f461e77d",
+          "size": 4644
+        }
+      },
+      "id": "withdraw_refuted_json",
+      "invocations": [
+        "verify"
+      ],
+      "kind": "verify",
+      "mode": "json",
+      "source_case": "withdraw_refuted"
+    },
+    {
+      "final_tree": {
+        ".mumei/cache/verification_cache.json": {
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+          "size": 2
+        },
+        ".mumei/execution-log.jsonl": {
+          "sha256": "b97d62dc68b6b5197aead85d3f72f59fbdd95b480d4f7e0d309c7758c82b83f3",
+          "size": 409
+        },
+        ".mumei_cache": {
+          "sha256": "d639d8e7433b4f1121a55353ae260cc47397641a5fb6ef3bc1ebe0fb3972fc61",
+          "size": 19
+        },
+        "cross_spec.json": {
+          "sha256": "f02c4747e614a7da665cb38227b3b7778c4a1ffa94e908f6a7ad462c8a72373f",
+          "size": 2627
+        },
+        "input.mm": {
+          "sha256": "79209aaec912fe8ae0f5239125c3d201ed844e4a860ff6e892387bed1f65fef9",
+          "size": 99
+        },
+        "report.json": {
+          "sha256": "4d57fda7faac46c2fff945c9e3068a721ef3816a1b477c69a7918991e3de5f70",
+          "size": 1218
+        }
+      },
+      "id": "contradictory_spec_human",
+      "invocations": [
+        "verify"
+      ],
+      "kind": "verify",
+      "mode": "human",
+      "source_case": "contradictory_spec"
+    },
+    {
+      "final_tree": {
+        ".mumei/cache/verification_cache.json": {
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+          "size": 2
+        },
+        ".mumei/execution-log.jsonl": {
+          "sha256": "b97d62dc68b6b5197aead85d3f72f59fbdd95b480d4f7e0d309c7758c82b83f3",
+          "size": 409
+        },
+        ".mumei_cache": {
+          "sha256": "d639d8e7433b4f1121a55353ae260cc47397641a5fb6ef3bc1ebe0fb3972fc61",
+          "size": 19
+        },
+        "cross_spec.json": {
+          "sha256": "f02c4747e614a7da665cb38227b3b7778c4a1ffa94e908f6a7ad462c8a72373f",
+          "size": 2627
+        },
+        "input.mm": {
+          "sha256": "79209aaec912fe8ae0f5239125c3d201ed844e4a860ff6e892387bed1f65fef9",
+          "size": 99
+        },
+        "report.json": {
+          "sha256": "4d57fda7faac46c2fff945c9e3068a721ef3816a1b477c69a7918991e3de5f70",
+          "size": 1218
+        }
+      },
+      "id": "contradictory_spec_json",
+      "invocations": [
+        "verify"
+      ],
+      "kind": "verify",
+      "mode": "json",
+      "source_case": "contradictory_spec"
+    },
+    {
+      "final_tree": {
+        "input.mm": {
+          "sha256": "97da2db5481d0aa6ffaa586376d38b49b10d6117d920823f5dac232d310638e7",
+          "size": 88
+        }
+      },
+      "id": "parse_error_human",
+      "invocations": [
+        "verify"
+      ],
+      "kind": "verify",
+      "mode": "human",
+      "source_case": "parse_error"
+    },
+    {
+      "final_tree": {
+        "input.mm": {
+          "sha256": "97da2db5481d0aa6ffaa586376d38b49b10d6117d920823f5dac232d310638e7",
+          "size": 88
+        }
+      },
+      "id": "parse_error_json",
+      "invocations": [
+        "verify"
+      ],
+      "kind": "verify",
+      "mode": "json",
+      "source_case": "parse_error"
+    },
+    {
+      "final_tree": {
+        ".mumei/cache/verification_cache.json": {
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+          "size": 2
+        },
+        ".mumei/execution-log.jsonl": {
+          "sha256": "25c2e285c53db603158ab2fdd410565ffc093137e637a0dfc27ce133e67f2046",
+          "size": 409
+        },
+        ".mumei_cache": {
+          "sha256": "d639d8e7433b4f1121a55353ae260cc47397641a5fb6ef3bc1ebe0fb3972fc61",
+          "size": 19
+        },
+        "cross_spec.json": {
+          "sha256": "b0b0ea86f35f7c460c522fed35bb1fab3ca95db98c78e94f40f768e7d2a846f9",
+          "size": 2662
+        },
+        "input.mm": {
+          "sha256": "908f8abd3dfbac467aeb2b83119caccfdad84a6ce0c7fd3e3644ad7d03b6173a",
+          "size": 92
+        }
+      },
+      "id": "unsupported_nested_array_human",
+      "invocations": [
+        "verify"
+      ],
+      "kind": "verify",
+      "mode": "human",
+      "source_case": "unsupported_nested_array"
+    },
+    {
+      "final_tree": {
+        ".mumei/cache/verification_cache.json": {
+          "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+          "size": 2
+        },
+        ".mumei/execution-log.jsonl": {
+          "sha256": "25c2e285c53db603158ab2fdd410565ffc093137e637a0dfc27ce133e67f2046",
+          "size": 409
+        },
+        ".mumei_cache": {
+          "sha256": "d639d8e7433b4f1121a55353ae260cc47397641a5fb6ef3bc1ebe0fb3972fc61",
+          "size": 19
+        },
+        "cross_spec.json": {
+          "sha256": "b0b0ea86f35f7c460c522fed35bb1fab3ca95db98c78e94f40f768e7d2a846f9",
+          "size": 2662
+        },
+        "input.mm": {
+          "sha256": "908f8abd3dfbac467aeb2b83119caccfdad84a6ce0c7fd3e3644ad7d03b6173a",
+          "size": 92
+        }
+      },
+      "id": "unsupported_nested_array_json",
+      "invocations": [
+        "verify"
+      ],
+      "kind": "verify",
+      "mode": "json",
+      "source_case": "unsupported_nested_array"
+    }
+  ],
+  "created_at": "2026-12-26T17:30:25.532514+00:00",
+  "digest_pins": [
+    {
+      "path": "artifacts/contradictory_spec_human/verify.stderr.txt",
+      "sha256": "7295b2fae5767791a9a83820f69a838b717142888d3e4d0508b4c511b9679c45",
+      "size": 934
+    },
+    {
+      "path": "artifacts/contradictory_spec_human/verify.stdout.txt",
+      "sha256": "03a7606e420d7ae97c206076cea3154cd306bc24d88ae63f9e4fbfdbd69101f5",
+      "size": 103
+    },
+    {
+      "path": "artifacts/contradictory_spec_json/verify.stderr.txt",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0
+    },
+    {
+      "path": "artifacts/contradictory_spec_json/verify.stdout.txt",
+      "sha256": "c2c9760a8e69b247731f6f808929e51c8b96185c60189ae52575c18c7d060362",
+      "size": 1880
+    },
+    {
+      "path": "artifacts/help_surface/help.stderr.txt",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0
+    },
+    {
+      "path": "artifacts/help_surface/help.stdout.txt",
+      "sha256": "e2627c5b779e7a1a7e61977cea79ab6b8fbc17d5740cab21af4d053b6ebc1587",
+      "size": 2954
+    },
+    {
+      "path": "artifacts/init_verify/init.stderr.txt",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0
+    },
+    {
+      "path": "artifacts/init_verify/init.stdout.txt",
+      "sha256": "a6f99bc39b12695c1d8576cdcb49e061ccf8ed79effb51d0144b2428ce54b817",
+      "size": 344
+    },
+    {
+      "path": "artifacts/init_verify/verify.stderr.txt",
+      "sha256": "212b0c5a3e45fdea9d3d94bc8c5f92b5e76fa80b50ea23c95afd0e121c03c900",
+      "size": 213
+    },
+    {
+      "path": "artifacts/init_verify/verify.stdout.txt",
+      "sha256": "b4d4630851a78be70df72e7a9488578c59e7dc6b5b1036875888ac7534833314",
+      "size": 50
+    },
+    {
+      "path": "artifacts/parse_error_human/verify.stderr.txt",
+      "sha256": "639f2bb2105a2d35a60829ee586d18b9a3e262eb861f74428efa6c0acba02313",
+      "size": 191
+    },
+    {
+      "path": "artifacts/parse_error_human/verify.stdout.txt",
+      "sha256": "4c38c4a0e5b2c6c1dd468041230d88e0370735b9ea0899262fd9005a616833ef",
+      "size": 47
+    },
+    {
+      "path": "artifacts/parse_error_json/verify.stderr.txt",
+      "sha256": "639f2bb2105a2d35a60829ee586d18b9a3e262eb861f74428efa6c0acba02313",
+      "size": 191
+    },
+    {
+      "path": "artifacts/parse_error_json/verify.stdout.txt",
+      "sha256": "f3aba63d7efde288207bc197d3ee02b93930af5db225be4ea9058465733a01ff",
+      "size": 815
+    },
+    {
+      "path": "artifacts/success_human/verify.stderr.txt",
+      "sha256": "973548a63d4e1e3b4efdc9350a08f85ec8ec3169ab09d71b38e6cad07499a9d8",
+      "size": 1022
+    },
+    {
+      "path": "artifacts/success_human/verify.stdout.txt",
+      "sha256": "5453bca90aed7c705793735adbcd79880c08cd86eaae594187491abce3b93ebc",
+      "size": 215
+    },
+    {
+      "path": "artifacts/success_json/verify.stderr.txt",
+      "sha256": "e94716642339c5d2e48b62d3251335f7014a4032e522505e337a951fc712049a",
+      "size": 1022
+    },
+    {
+      "path": "artifacts/success_json/verify.stdout.txt",
+      "sha256": "c032ca92475952385d0a520d9e05216fd1938b733c507c9f13fbc85a6ead05cd",
+      "size": 953
+    },
+    {
+      "path": "artifacts/unsupported_nested_array_human/verify.stderr.txt",
+      "sha256": "cbef40c293721ce400a5754e97a3bf7e8f0a959f3da77aae1b0e504f22771f4d",
+      "size": 601
+    },
+    {
+      "path": "artifacts/unsupported_nested_array_human/verify.stdout.txt",
+      "sha256": "03a7606e420d7ae97c206076cea3154cd306bc24d88ae63f9e4fbfdbd69101f5",
+      "size": 103
+    },
+    {
+      "path": "artifacts/unsupported_nested_array_json/verify.stderr.txt",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0
+    },
+    {
+      "path": "artifacts/unsupported_nested_array_json/verify.stdout.txt",
+      "sha256": "6a990fb5d1b1c18ff340e510a4d8107c8c9045981dc48ba54968be8ec3238e1a",
+      "size": 1190
+    },
+    {
+      "path": "artifacts/withdraw_refuted_human/verify.stderr.txt",
+      "sha256": "ce748ecade4a3fa8a66eac409cebddce53467277ee69cd71d1b1220f22f86d8a",
+      "size": 1683
+    },
+    {
+      "path": "artifacts/withdraw_refuted_human/verify.stdout.txt",
+      "sha256": "d346d5e3b05d6fbae30db154947af36e2701fb68610164eed10dd4fddf25da06",
+      "size": 438
+    },
+    {
+      "path": "artifacts/withdraw_refuted_json/verify.stderr.txt",
+      "sha256": "59cf710eb30cf37e0161081729104549999a3a0abd547b849b30e0344e9904a3",
+      "size": 955
+    },
+    {
+      "path": "artifacts/withdraw_refuted_json/verify.stdout.txt",
+      "sha256": "2b40aff89d85a91a4f9603acb1c8f167a83ed03c5843cb05aa0cd4240f6a425f",
+      "size": 7157
+    }
+  ],
+  "environment": {
+    "dyld_library_path_set": false,
+    "ld_library_path_set": true
+  },
+  "help_surface": {
+    "invocation": "help",
+    "top_level_command_count": 30
+  },
+  "invocations": [
+    {
+      "ansi_escape_bytes": 0,
+      "argv": [
+        "<mumei-bin>",
+        "--help"
+      ],
+      "case": "help_surface",
+      "cwd": "help_surface",
+      "debug_representation_present": false,
+      "exit_code": 0,
+      "file_changes": {
+        "changed": [],
+        "created": [],
+        "deleted": []
+      },
+      "internal_metrics_present": false,
+      "json_parse_note": "stdout is not a JSON object",
+      "json_top_level_key_count": null,
+      "name": "help",
+      "stderr_artifact": "artifacts/help_surface/help.stderr.txt",
+      "stderr_bytes": 0,
+      "stderr_lines": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout_artifact": "artifacts/help_surface/help.stdout.txt",
+      "stdout_bytes": 2954,
+      "stdout_lines": 51,
+      "stdout_sha256": "e2627c5b779e7a1a7e61977cea79ab6b8fbc17d5740cab21af4d053b6ebc1587",
+      "wall_seconds": 0.011305
+    },
+    {
+      "ansi_escape_bytes": 0,
+      "argv": [
+        "<mumei-bin>",
+        "init",
+        "sample"
+      ],
+      "case": "init_verify",
+      "cwd": "init_verify",
+      "debug_representation_present": false,
+      "exit_code": 0,
+      "file_changes": {
+        "changed": [],
+        "created": [
+          "sample/.gitignore",
+          "sample/mumei.toml",
+          "sample/src/main.mm"
+        ],
+        "deleted": []
+      },
+      "internal_metrics_present": false,
+      "json_parse_note": "stdout is not a JSON object",
+      "json_top_level_key_count": null,
+      "name": "init",
+      "stderr_artifact": "artifacts/init_verify/init.stderr.txt",
+      "stderr_bytes": 0,
+      "stderr_lines": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout_artifact": "artifacts/init_verify/init.stdout.txt",
+      "stdout_bytes": 344,
+      "stdout_lines": 15,
+      "stdout_sha256": "a6f99bc39b12695c1d8576cdcb49e061ccf8ed79effb51d0144b2428ce54b817",
+      "wall_seconds": 0.009964
+    },
+    {
+      "ansi_escape_bytes": 0,
+      "argv": [
+        "<mumei-bin>",
+        "verify",
+        "src/main.mm"
+      ],
+      "case": "init_verify",
+      "cwd": "init_verify/sample",
+      "debug_representation_present": false,
+      "exit_code": 4,
+      "file_changes": {
+        "changed": [],
+        "created": [
+          "src/.mumei_cache"
+        ],
+        "deleted": []
+      },
+      "internal_metrics_present": false,
+      "json_parse_note": "stdout is not a JSON object",
+      "json_top_level_key_count": null,
+      "name": "verify",
+      "stderr_artifact": "artifacts/init_verify/verify.stderr.txt",
+      "stderr_bytes": 213,
+      "stderr_lines": 3,
+      "stderr_sha256": "212b0c5a3e45fdea9d3d94bc8c5f92b5e76fa80b50ea23c95afd0e121c03c900",
+      "stdout_artifact": "artifacts/init_verify/verify.stdout.txt",
+      "stdout_bytes": 50,
+      "stdout_lines": 1,
+      "stdout_sha256": "b4d4630851a78be70df72e7a9488578c59e7dc6b5b1036875888ac7534833314",
+      "wall_seconds": 0.013358
+    },
+    {
+      "ansi_escape_bytes": 0,
+      "argv": [
+        "<mumei-bin>",
+        "verify",
+        "input.mm"
+      ],
+      "case": "success_human",
+      "cwd": "success_human",
+      "debug_representation_present": false,
+      "exit_code": 0,
+      "file_changes": {
+        "changed": [],
+        "created": [
+          ".mumei/cache/verification_cache.json",
+          ".mumei/execution-log.jsonl",
+          ".mumei_cache",
+          "cross_spec.json",
+          "report.json"
+        ],
+        "deleted": []
+      },
+      "internal_metrics_present": true,
+      "json_parse_note": "stdout is not a JSON object",
+      "json_top_level_key_count": null,
+      "name": "verify",
+      "stderr_artifact": "artifacts/success_human/verify.stderr.txt",
+      "stderr_bytes": 1022,
+      "stderr_lines": 22,
+      "stderr_sha256": "973548a63d4e1e3b4efdc9350a08f85ec8ec3169ab09d71b38e6cad07499a9d8",
+      "stdout_artifact": "artifacts/success_human/verify.stdout.txt",
+      "stdout_bytes": 215,
+      "stdout_lines": 5,
+      "stdout_sha256": "5453bca90aed7c705793735adbcd79880c08cd86eaae594187491abce3b93ebc",
+      "wall_seconds": 0.040902
+    },
+    {
+      "ansi_escape_bytes": 0,
+      "argv": [
+        "<mumei-bin>",
+        "verify",
+        "--json",
+        "input.mm"
+      ],
+      "case": "success_json",
+      "cwd": "success_json",
+      "debug_representation_present": false,
+      "exit_code": 0,
+      "file_changes": {
+        "changed": [],
+        "created": [
+          ".mumei/cache/verification_cache.json",
+          ".mumei/execution-log.jsonl",
+          ".mumei_cache",
+          "cross_spec.json",
+          "report.json"
+        ],
+        "deleted": []
+      },
+      "internal_metrics_present": true,
+      "json_parse_note": null,
+      "json_top_level_key_count": 19,
+      "name": "verify",
+      "stderr_artifact": "artifacts/success_json/verify.stderr.txt",
+      "stderr_bytes": 1022,
+      "stderr_lines": 22,
+      "stderr_sha256": "e94716642339c5d2e48b62d3251335f7014a4032e522505e337a951fc712049a",
+      "stdout_artifact": "artifacts/success_json/verify.stdout.txt",
+      "stdout_bytes": 953,
+      "stdout_lines": 42,
+      "stdout_sha256": "c032ca92475952385d0a520d9e05216fd1938b733c507c9f13fbc85a6ead05cd",
+      "wall_seconds": 0.03729
+    },
+    {
+      "ansi_escape_bytes": 18,
+      "argv": [
+        "<mumei-bin>",
+        "verify",
+        "input.mm"
+      ],
+      "case": "withdraw_refuted_human",
+      "cwd": "withdraw_refuted_human",
+      "debug_representation_present": true,
+      "exit_code": 1,
+      "file_changes": {
+        "changed": [],
+        "created": [
+          ".mumei/cache/verification_cache.json",
+          ".mumei/execution-log.jsonl",
+          ".mumei_cache",
+          "cross_spec.json",
+          "report.json"
+        ],
+        "deleted": []
+      },
+      "internal_metrics_present": true,
+      "json_parse_note": "stdout is not a JSON object",
+      "json_top_level_key_count": null,
+      "name": "verify",
+      "stderr_artifact": "artifacts/withdraw_refuted_human/verify.stderr.txt",
+      "stderr_bytes": 1683,
+      "stderr_lines": 34,
+      "stderr_sha256": "ce748ecade4a3fa8a66eac409cebddce53467277ee69cd71d1b1220f22f86d8a",
+      "stdout_artifact": "artifacts/withdraw_refuted_human/verify.stdout.txt",
+      "stdout_bytes": 438,
+      "stdout_lines": 4,
+      "stdout_sha256": "d346d5e3b05d6fbae30db154947af36e2701fb68610164eed10dd4fddf25da06",
+      "wall_seconds": 0.037545
+    },
+    {
+      "ansi_escape_bytes": 0,
+      "argv": [
+        "<mumei-bin>",
+        "verify",
+        "--json",
+        "input.mm"
+      ],
+      "case": "withdraw_refuted_json",
+      "cwd": "withdraw_refuted_json",
+      "debug_representation_present": false,
+      "exit_code": 1,
+      "file_changes": {
+        "changed": [],
+        "created": [
+          ".mumei/cache/verification_cache.json",
+          ".mumei/execution-log.jsonl",
+          ".mumei_cache",
+          "cross_spec.json",
+          "report.json"
+        ],
+        "deleted": []
+      },
+      "internal_metrics_present": true,
+      "json_parse_note": null,
+      "json_top_level_key_count": 26,
+      "name": "verify",
+      "stderr_artifact": "artifacts/withdraw_refuted_json/verify.stderr.txt",
+      "stderr_bytes": 955,
+      "stderr_lines": 20,
+      "stderr_sha256": "59cf710eb30cf37e0161081729104549999a3a0abd547b849b30e0344e9904a3",
+      "stdout_artifact": "artifacts/withdraw_refuted_json/verify.stdout.txt",
+      "stdout_bytes": 7157,
+      "stdout_lines": 257,
+      "stdout_sha256": "2b40aff89d85a91a4f9603acb1c8f167a83ed03c5843cb05aa0cd4240f6a425f",
+      "wall_seconds": 0.038755
+    },
+    {
+      "ansi_escape_bytes": 18,
+      "argv": [
+        "<mumei-bin>",
+        "verify",
+        "input.mm"
+      ],
+      "case": "contradictory_spec_human",
+      "cwd": "contradictory_spec_human",
+      "debug_representation_present": false,
+      "exit_code": 1,
+      "file_changes": {
+        "changed": [],
+        "created": [
+          ".mumei/cache/verification_cache.json",
+          ".mumei/execution-log.jsonl",
+          ".mumei_cache",
+          "cross_spec.json",
+          "report.json"
+        ],
+        "deleted": []
+      },
+      "internal_metrics_present": false,
+      "json_parse_note": "stdout is not a JSON object",
+      "json_top_level_key_count": null,
+      "name": "verify",
+      "stderr_artifact": "artifacts/contradictory_spec_human/verify.stderr.txt",
+      "stderr_bytes": 934,
+      "stderr_lines": 14,
+      "stderr_sha256": "7295b2fae5767791a9a83820f69a838b717142888d3e4d0508b4c511b9679c45",
+      "stdout_artifact": "artifacts/contradictory_spec_human/verify.stdout.txt",
+      "stdout_bytes": 103,
+      "stdout_lines": 3,
+      "stdout_sha256": "03a7606e420d7ae97c206076cea3154cd306bc24d88ae63f9e4fbfdbd69101f5",
+      "wall_seconds": 0.028952
+    },
+    {
+      "ansi_escape_bytes": 0,
+      "argv": [
+        "<mumei-bin>",
+        "verify",
+        "--json",
+        "input.mm"
+      ],
+      "case": "contradictory_spec_json",
+      "cwd": "contradictory_spec_json",
+      "debug_representation_present": false,
+      "exit_code": 1,
+      "file_changes": {
+        "changed": [],
+        "created": [
+          ".mumei/cache/verification_cache.json",
+          ".mumei/execution-log.jsonl",
+          ".mumei_cache",
+          "cross_spec.json",
+          "report.json"
+        ],
+        "deleted": []
+      },
+      "internal_metrics_present": false,
+      "json_parse_note": null,
+      "json_top_level_key_count": 18,
+      "name": "verify",
+      "stderr_artifact": "artifacts/contradictory_spec_json/verify.stderr.txt",
+      "stderr_bytes": 0,
+      "stderr_lines": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout_artifact": "artifacts/contradictory_spec_json/verify.stdout.txt",
+      "stdout_bytes": 1880,
+      "stdout_lines": 55,
+      "stdout_sha256": "c2c9760a8e69b247731f6f808929e51c8b96185c60189ae52575c18c7d060362",
+      "wall_seconds": 0.024975
+    },
+    {
+      "ansi_escape_bytes": 0,
+      "argv": [
+        "<mumei-bin>",
+        "verify",
+        "input.mm"
+      ],
+      "case": "parse_error_human",
+      "cwd": "parse_error_human",
+      "debug_representation_present": false,
+      "exit_code": 4,
+      "file_changes": {
+        "changed": [],
+        "created": [],
+        "deleted": []
+      },
+      "internal_metrics_present": false,
+      "json_parse_note": "stdout is not a JSON object",
+      "json_top_level_key_count": null,
+      "name": "verify",
+      "stderr_artifact": "artifacts/parse_error_human/verify.stderr.txt",
+      "stderr_bytes": 191,
+      "stderr_lines": 3,
+      "stderr_sha256": "639f2bb2105a2d35a60829ee586d18b9a3e262eb861f74428efa6c0acba02313",
+      "stdout_artifact": "artifacts/parse_error_human/verify.stdout.txt",
+      "stdout_bytes": 47,
+      "stdout_lines": 1,
+      "stdout_sha256": "4c38c4a0e5b2c6c1dd468041230d88e0370735b9ea0899262fd9005a616833ef",
+      "wall_seconds": 0.009656
+    },
+    {
+      "ansi_escape_bytes": 0,
+      "argv": [
+        "<mumei-bin>",
+        "verify",
+        "--json",
+        "input.mm"
+      ],
+      "case": "parse_error_json",
+      "cwd": "parse_error_json",
+      "debug_representation_present": false,
+      "exit_code": 4,
+      "file_changes": {
+        "changed": [],
+        "created": [],
+        "deleted": []
+      },
+      "internal_metrics_present": false,
+      "json_parse_note": null,
+      "json_top_level_key_count": 14,
+      "name": "verify",
+      "stderr_artifact": "artifacts/parse_error_json/verify.stderr.txt",
+      "stderr_bytes": 191,
+      "stderr_lines": 3,
+      "stderr_sha256": "639f2bb2105a2d35a60829ee586d18b9a3e262eb861f74428efa6c0acba02313",
+      "stdout_artifact": "artifacts/parse_error_json/verify.stdout.txt",
+      "stdout_bytes": 815,
+      "stdout_lines": 24,
+      "stdout_sha256": "f3aba63d7efde288207bc197d3ee02b93930af5db225be4ea9058465733a01ff",
+      "wall_seconds": 0.010358
+    },
+    {
+      "ansi_escape_bytes": 18,
+      "argv": [
+        "<mumei-bin>",
+        "verify",
+        "input.mm"
+      ],
+      "case": "unsupported_nested_array_human",
+      "cwd": "unsupported_nested_array_human",
+      "debug_representation_present": false,
+      "exit_code": 1,
+      "file_changes": {
+        "changed": [],
+        "created": [
+          ".mumei/cache/verification_cache.json",
+          ".mumei/execution-log.jsonl",
+          ".mumei_cache",
+          "cross_spec.json"
+        ],
+        "deleted": []
+      },
+      "internal_metrics_present": false,
+      "json_parse_note": "stdout is not a JSON object",
+      "json_top_level_key_count": null,
+      "name": "verify",
+      "stderr_artifact": "artifacts/unsupported_nested_array_human/verify.stderr.txt",
+      "stderr_bytes": 601,
+      "stderr_lines": 12,
+      "stderr_sha256": "cbef40c293721ce400a5754e97a3bf7e8f0a959f3da77aae1b0e504f22771f4d",
+      "stdout_artifact": "artifacts/unsupported_nested_array_human/verify.stdout.txt",
+      "stdout_bytes": 103,
+      "stdout_lines": 3,
+      "stdout_sha256": "03a7606e420d7ae97c206076cea3154cd306bc24d88ae63f9e4fbfdbd69101f5",
+      "wall_seconds": 0.012721
+    },
+    {
+      "ansi_escape_bytes": 0,
+      "argv": [
+        "<mumei-bin>",
+        "verify",
+        "--json",
+        "input.mm"
+      ],
+      "case": "unsupported_nested_array_json",
+      "cwd": "unsupported_nested_array_json",
+      "debug_representation_present": false,
+      "exit_code": 1,
+      "file_changes": {
+        "changed": [],
+        "created": [
+          ".mumei/cache/verification_cache.json",
+          ".mumei/execution-log.jsonl",
+          ".mumei_cache",
+          "cross_spec.json"
+        ],
+        "deleted": []
+      },
+      "internal_metrics_present": false,
+      "json_parse_note": null,
+      "json_top_level_key_count": 16,
+      "name": "verify",
+      "stderr_artifact": "artifacts/unsupported_nested_array_json/verify.stderr.txt",
+      "stderr_bytes": 0,
+      "stderr_lines": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout_artifact": "artifacts/unsupported_nested_array_json/verify.stdout.txt",
+      "stdout_bytes": 1190,
+      "stdout_lines": 42,
+      "stdout_sha256": "6a990fb5d1b1c18ff340e510a4d8107c8c9045981dc48ba54968be8ec3238e1a",
+      "wall_seconds": 0.012919
+    }
+  ],
+  "schema": "mumei.ux-baseline/v1"
+}

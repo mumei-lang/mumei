@@ -11,6 +11,9 @@ const ERROR_PROFILE: &str = include_str!("fixtures/effect_trace/world_error_prof
 const ERROR_TRACE: &str = include_str!("fixtures/effect_trace/world_error_trace.json");
 const KILL_PROFILE: &str = include_str!("fixtures/effect_trace/world_kill_profile.json");
 const KILL_TRACE: &str = include_str!("fixtures/effect_trace/world_kill_trace.json");
+// Byte-identical to mumei-lean's tests/fixtures/effect_trace_world/corpus.json,
+// which its independent Lean model replays (#2117).
+const LEAN_CORPUS: &str = include_str!("fixtures/effect_trace/world_lean_corpus.json");
 
 fn profile_value() -> Value {
     serde_json::from_str(PROFILE).unwrap()
@@ -59,6 +62,45 @@ fn parse_fixture(fixture: &str) -> Value {
     serde_json::from_str(fixture).unwrap()
 }
 
+fn overlay(base: &Value, overrides: &Value) -> Value {
+    let mut value = base.clone();
+    for (key, replacement) in overrides.as_object().unwrap() {
+        value[key] = replacement.clone();
+    }
+    value
+}
+
+#[test]
+fn lean_conformance_corpus_matches_the_checker() {
+    let corpus = parse_fixture(LEAN_CORPUS);
+    let cases = corpus["cases"].as_array().unwrap();
+    assert!(!cases.is_empty());
+    for case in cases {
+        let name = case["name"].as_str().unwrap();
+        let traces = &corpus["traces"][case["trace"].as_str().unwrap()];
+        let (_, report) = check_with_profile(
+            overlay(&corpus["base_trace"], traces),
+            overlay(&corpus["base_profile"], &case["profile"]),
+        );
+        let failures: Vec<&Value> = report["failures"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|failure| &failure["kind"])
+            .collect();
+        let actual = json!({
+            "status": report["status"],
+            "failures": failures,
+            "runtime_observation_present": report["runtime_observation_present"],
+            "total_event_count": report["total_event_count"],
+            "observable_event_count": report["observable_event_count"],
+            "internal_event_count": report["internal_event_count"],
+            "world": report["world"],
+        });
+        assert_eq!(actual, case["expected"], "{name}");
+    }
+}
+
 #[test]
 fn line_read_worlds_distinguish_observations_from_uncovered_responses() {
     for (profile, trace, code, effect, uncovered, terminal) in [
@@ -97,6 +139,108 @@ fn line_read_worlds_distinguish_observations_from_uncovered_responses() {
             json!(["io.trace-capture-fidelity"])
         );
     }
+}
+
+#[test]
+fn line_write_fixture_worlds_project_state_changes_and_pending_acknowledgement() {
+    for (profile, trace, code, effects, uncovered, terminal) in [
+        (
+            "world_write_ideal_profile.json",
+            "world_write_valid_trace.json",
+            0,
+            &["request", "state_commit", "request", "state_commit"][..],
+            json!([]),
+            true,
+        ),
+        (
+            "world_write_partial_profile.json",
+            "world_write_partial_trace.json",
+            0,
+            &["request", "state_commit", "request", "partial_commit"][..],
+            json!([]),
+            false,
+        ),
+        (
+            "world_write_exhaustion_profile.json",
+            "world_write_exhaustion_trace.json",
+            0,
+            &["request", "state_commit", "request", "resource_exhausted"][..],
+            json!([]),
+            false,
+        ),
+        (
+            "world_write_kill_profile.json",
+            "world_write_kill_trace.json",
+            3,
+            &["request", "state_commit", "request"][..],
+            json!([{"request_sequence": 3, "kind": "aborted", "classification": "incomplete_execution"}]),
+            false,
+        ),
+    ] {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/effect_trace");
+        let profile_path = fixtures.join(profile);
+        let expected_profile = parse_fixture(&fs::read_to_string(&profile_path).unwrap());
+        let output = run(&fixtures.join(trace), &profile_path);
+        assert_eq!(output.status.code(), Some(code), "{profile}");
+        let diagnostic = report(&output);
+        if code == 0 {
+            assert!(output.stderr.is_empty(), "{profile}");
+            assert_eq!(diagnostic["status"], "checked", "{profile}");
+        } else {
+            assert!(
+                String::from_utf8_lossy(&output.stderr).contains("Effect trace unchecked"),
+                "{profile}"
+            );
+            assert_eq!(diagnostic["status"], "unchecked", "{profile}");
+        }
+        let world = &diagnostic["world"];
+        assert_eq!(world["parameters"], expected_profile["world"], "{profile}");
+        assert_eq!(world["projection_available"], true, "{profile}");
+        assert_eq!(
+            world["terminal_postconditions_evaluated"], terminal,
+            "{profile}"
+        );
+        let expected_effects: Vec<_> = effects
+            .iter()
+            .enumerate()
+            .map(|(index, kind)| json!({"sequence": index + 1, "kind": kind}))
+            .collect();
+        assert_eq!(
+            world["observed_effects"],
+            json!(expected_effects),
+            "{profile}"
+        );
+        assert_eq!(world["uncovered_responses"], uncovered, "{profile}");
+        let mut premises = vec!["io.trace-capture-fidelity", "io.write-commit-observability"];
+        if expected_profile["world"]["resources"] == "exhaustible" {
+            premises.push("io.resource-exhaustion-reporting");
+        }
+        assert_eq!(
+            world["environment_premise_ids"],
+            json!(premises),
+            "{profile}"
+        );
+    }
+}
+
+#[test]
+fn write_partial_response_is_unchecked_when_not_modeled() {
+    let trace = parse_fixture(include_str!(
+        "fixtures/effect_trace/world_write_partial_trace.json"
+    ));
+    let profile = parse_fixture(include_str!(
+        "fixtures/effect_trace/world_write_ideal_profile.json"
+    ));
+    let (output, report) = check_with_profile(trace, profile);
+    assert_eq!(output.status.code(), Some(3));
+    assert_eq!(report["status"], "unchecked");
+    assert_eq!(
+        report["world"]["uncovered_responses"],
+        json!([
+            {"request_sequence": 3, "kind": "partial_write", "classification": "model_unsupported"}
+        ])
+    );
+    assert_eq!(report["world"]["terminal_postconditions_evaluated"], false);
 }
 
 #[test]

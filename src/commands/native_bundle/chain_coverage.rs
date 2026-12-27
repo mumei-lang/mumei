@@ -582,7 +582,14 @@ pub(crate) fn claim_reference(
     args: &[String],
     input: &Path,
     source: &str,
-) -> Result<Option<(ChainCoverageReference, Vec<TransformationCellSummary>)>, BundleError> {
+) -> Result<
+    Option<(
+        ChainCoverageReference,
+        Vec<TransformationCellSummary>,
+        String,
+    )>,
+    BundleError,
+> {
     let Some((matrix, reference)) = matrix_reference(args)? else {
         return Ok(None);
     };
@@ -616,7 +623,11 @@ pub(crate) fn claim_reference(
             return Err(mismatch());
         }
     }
-    Ok(Some((reference, project_transformation_rows(&matrix))))
+    Ok(Some((
+        reference,
+        project_transformation_rows(&matrix),
+        matrix.native_bundle_build_id,
+    )))
 }
 
 pub(super) fn bundle_reference(

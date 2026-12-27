@@ -21,6 +21,134 @@ pub enum OutcomeClass {
     Unknown,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FailureTriageCategory {
+    ContractViolation,
+    MissingPreconditionOrGuard,
+    ContradictorySpec,
+    VacuousSpec,
+    SolverInconclusive,
+    UnsupportedFragment,
+    EncodingOrTypeError,
+    UnderspecifiedIntent,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RepairCandidateKind {
+    AddPrecondition,
+    AddDomainGuard,
+    PostconditionWeakeningReview,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RepairValidationStatus {
+    Validated,
+    Rejected,
+    NotValidated,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RepairCandidate {
+    pub kind: RepairCandidateKind,
+    pub clause: String,
+    pub rationale: String,
+    pub weakens_contract: bool,
+    pub review_only: bool,
+    pub validation: RepairValidationStatus,
+    pub original_clause: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FailureTriage {
+    pub category: FailureTriageCategory,
+    pub outcome_class: OutcomeClass,
+    pub requires_human_review: bool,
+    pub weakening_warning: bool,
+    pub guidance: Vec<String>,
+    pub repair_candidates: Vec<RepairCandidate>,
+}
+
+impl FailureTriage {
+    fn derive(feedback: &StructuredFeedback) -> Option<Self> {
+        use FailureTriageCategory as Category;
+        let (category, guidance) = match feedback.outcome_class {
+            OutcomeClass::Passed => return None,
+            OutcomeClass::Refuted => match feedback.error_type.as_deref() {
+                Some("division_by_zero" | "precondition_violated") => (
+                    Category::MissingPreconditionOrGuard,
+                    "Check whether the input should be excluded by the caller contract or handled by the implementation.",
+                ),
+                Some("underspecified_intent") => (
+                    Category::UnderspecifiedIntent,
+                    "Confirm the intended behavior with a human before changing the contract.",
+                ),
+                _ => (
+                    Category::ContractViolation,
+                    "Compare the counterexample with the intended behavior before changing the implementation or contract.",
+                ),
+            },
+            OutcomeClass::ContradictorySpec => (
+                Category::ContradictorySpec,
+                "Resolve conflicting clauses with the specification owner before editing the implementation.",
+            ),
+            OutcomeClass::Vacuous => (
+                Category::VacuousSpec,
+                "Check whether the obligation is reachable and whether it constrains the result.",
+            ),
+            OutcomeClass::Timeout => (
+                Category::SolverInconclusive,
+                "Simplify or split the obligation, or retry with a larger solver timeout.",
+            ),
+            OutcomeClass::ResourceLimit => (
+                Category::SolverInconclusive,
+                "Reduce obligation complexity or retry with a larger solver resource budget.",
+            ),
+            OutcomeClass::UnsupportedFragment => (
+                Category::UnsupportedFragment,
+                "Isolate the unsupported fragment and use a supported encoding or a different proof backend.",
+            ),
+            OutcomeClass::EncodingError => (
+                Category::EncodingOrTypeError,
+                "Fix the type or encoding issue before treating the result as a contract refutation.",
+            ),
+            OutcomeClass::Unknown if feedback.error_type.as_deref() == Some("underspecified_intent") => (
+                Category::UnderspecifiedIntent,
+                "Confirm the intended behavior with a human before changing the contract.",
+            ),
+            OutcomeClass::Unknown => (
+                Category::SolverInconclusive,
+                "Inspect solver diagnostics, isolate the proof fragment, or retry with a bounded timeout.",
+            ),
+        };
+        Some(Self {
+            category,
+            outcome_class: feedback.outcome_class,
+            requires_human_review: matches!(
+                category,
+                Category::ContradictorySpec | Category::UnderspecifiedIntent
+            ),
+            weakening_warning: false,
+            guidance: vec![guidance.to_string()],
+            repair_candidates: Vec::new(),
+        })
+    }
+
+    pub(crate) fn set_repair_candidates(&mut self, candidates: Vec<RepairCandidate>) {
+        self.weakening_warning = candidates
+            .iter()
+            .any(|candidate| candidate.weakens_contract);
+        self.requires_human_review |= self.weakening_warning
+            && !candidates.iter().any(|candidate| {
+                !candidate.weakens_contract
+                    && candidate.validation == RepairValidationStatus::Validated
+            });
+        self.repair_candidates = candidates;
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub enum OutcomeEvidence<'a> {
     Passed,
@@ -152,6 +280,8 @@ pub struct StructuredFeedback {
     pub failed_clause: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failed_clause_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure_triage: Option<FailureTriage>,
 }
 
 impl StructuredFeedback {
@@ -167,6 +297,7 @@ impl StructuredFeedback {
             violated_constraints: Vec::new(),
             failed_clause: None,
             failed_clause_label: None,
+            failure_triage: None,
         }
     }
 
@@ -212,7 +343,7 @@ impl StructuredFeedback {
                 .and_then(|report| report[key].as_str())
                 .map(str::to_string)
         };
-        Self {
+        let mut feedback = Self {
             status: STATUS_VERIFICATION_FAILED.to_string(),
             error_type,
             location,
@@ -223,7 +354,15 @@ impl StructuredFeedback {
             violated_constraints,
             failed_clause: report_string("failed_clause"),
             failed_clause_label: report_string("failed_clause_label"),
-        }
+            failure_triage: None,
+        };
+        feedback.set_outcome_class(outcome_class);
+        feedback
+    }
+
+    pub fn set_outcome_class(&mut self, outcome_class: OutcomeClass) {
+        self.outcome_class = outcome_class;
+        self.failure_triage = FailureTriage::derive(self);
     }
 
     pub fn from_report(report: &Value) -> Self {
@@ -445,6 +584,33 @@ impl StructuredFeedback {
             json!({"type": "array", "items": {"type": "object"}});
         schema["properties"]["failed_clause"] = json!({"type": "string"});
         schema["properties"]["failed_clause_label"] = json!({"type": "string"});
+        schema["properties"]["failure_triage"] = json!({
+            "type": "object",
+            "required": ["category", "outcome_class", "requires_human_review",
+                "weakening_warning", "guidance", "repair_candidates"],
+            "properties": {
+                "category": {"type": "string"},
+                "outcome_class": schema["properties"]["outcome_class"].clone(),
+                "requires_human_review": {"type": "boolean"},
+                "weakening_warning": {"type": "boolean"},
+                "guidance": {"type": "array", "items": {"type": "string"}},
+                "repair_candidates": {"type": "array", "items": {
+                    "type": "object",
+                    "required": ["kind", "clause", "rationale", "weakens_contract",
+                        "review_only", "validation", "original_clause"],
+                    "properties": {
+                        "kind": {"type": "string", "enum": ["add_precondition",
+                            "add_domain_guard", "postcondition_weakening_review"]},
+                        "clause": {"type": "string"},
+                        "rationale": {"type": "string"},
+                        "weakens_contract": {"type": "boolean"},
+                        "review_only": {"type": "boolean"},
+                        "validation": {"type": "string", "enum": ["validated", "rejected", "not_validated"]},
+                        "original_clause": {"type": ["string", "null"]}
+                    }
+                }}
+            }
+        });
         schema
     }
 }
@@ -625,8 +791,99 @@ fn is_contextual_suggestion(suggestion: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::StructuredFeedback;
+    use super::{FailureTriageCategory as Category, OutcomeClass as Outcome, StructuredFeedback};
     use serde_json::json;
+
+    #[test]
+    fn triage_uses_structured_outcomes_without_interpreting_prose() {
+        for (outcome, category, review, guidance) in [
+            (
+                Outcome::Refuted,
+                Category::ContractViolation,
+                false,
+                "counterexample",
+            ),
+            (
+                Outcome::ContradictorySpec,
+                Category::ContradictorySpec,
+                true,
+                "conflicting",
+            ),
+            (Outcome::Vacuous, Category::VacuousSpec, false, "reachable"),
+            (
+                Outcome::Timeout,
+                Category::SolverInconclusive,
+                false,
+                "timeout",
+            ),
+            (
+                Outcome::ResourceLimit,
+                Category::SolverInconclusive,
+                false,
+                "resource budget",
+            ),
+            (
+                Outcome::UnsupportedFragment,
+                Category::UnsupportedFragment,
+                false,
+                "fragment",
+            ),
+            (
+                Outcome::EncodingError,
+                Category::EncodingOrTypeError,
+                false,
+                "encoding",
+            ),
+            (
+                Outcome::Unknown,
+                Category::SolverInconclusive,
+                false,
+                "fragment",
+            ),
+        ] {
+            let feedback = StructuredFeedback::from_report(&json!({
+                "status": "failed",
+                "outcome_class": outcome,
+                "reason": "timeout or division by zero",
+            }));
+            let triage = feedback.failure_triage.unwrap();
+            assert_eq!(triage.outcome_class, outcome);
+            assert_eq!(triage.category, category);
+            assert_eq!(triage.requires_human_review, review);
+            assert!(triage.guidance.iter().any(|item| item.contains(guidance)));
+            assert!(triage.repair_candidates.is_empty());
+            assert!(!triage.weakening_warning);
+        }
+        let success = json!(StructuredFeedback::verification_passed());
+        assert!(success.get("failure_triage").is_none());
+    }
+
+    #[test]
+    fn triage_recognizes_explicit_missing_guards_and_underspecified_intent() {
+        for (kind, category, review) in [
+            (
+                "division_by_zero",
+                Category::MissingPreconditionOrGuard,
+                false,
+            ),
+            (
+                "precondition_violated",
+                Category::MissingPreconditionOrGuard,
+                false,
+            ),
+            (
+                "underspecified_intent",
+                Category::UnderspecifiedIntent,
+                true,
+            ),
+        ] {
+            let feedback =
+                StructuredFeedback::verification_failed(Some(kind.to_string()), None, None, None);
+            let triage = feedback.failure_triage.unwrap();
+            assert_eq!(triage.category, category);
+            assert_eq!(triage.requires_human_review, review);
+        }
+    }
 
     #[test]
     fn report_failure_types_produce_specific_structured_feedback() {

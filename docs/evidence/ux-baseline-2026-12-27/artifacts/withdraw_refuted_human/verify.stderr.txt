@@ -1,0 +1,34 @@
+  [metrics] atom 'withdraw' verification phases:
+    Phase 0-units: unit consistency: 0.001ms
+    Phase 0-nominal: nominal struct types: 0.016ms
+    Phase 0a: spec validation: 14.086ms
+    Phase 1a: resource hierarchy: 0.000ms
+    Phase 1f: effect containment: 0.014ms
+    Phase 1f-1: replayability: 0.007ms
+    Phase 1b: BMC resource safety: 0.001ms
+    Phase 1c: async recursion depth: 0.000ms
+    Phase 1d: atom invariant: 0.000ms
+    Phase 1e: call graph cycles: 0.021ms
+    Phase 1g: effect params: 0.000ms
+    Phase 1h-2: structured concurrency ownership: 0.008ms
+    Phase 1h: MIR move analysis: 0.168ms
+    Phase 1i: vacuity checking: 0.000ms
+    Phase 1j: temporal effects: 0.003ms
+    Phase 4: body evaluation: 0.162ms
+    Phase 5: ensures verification (failed): 1.341ms
+    total_constraints: 6, z3_check: 0.000ms
+    task_id: None, timeout_ms: 10000, solver_config_fingerprint: 4eb8092c0cb08dd4c8d6494173a480c7fae3ce88feef61311d32f80092aad8dc
+  ✓ Counterexample validated for atom 'withdraw'
+[31mmumei::verification[0m
+
+  [31m×[0m Verification Error: Postcondition (ensures) is not satisfied.
+   ╭─[[36;1;4minput.mm:1:1[0m]
+ [2m1[0m │ atom withdraw(balance: i64, amount: i64) -> i64
+   · [35;1m──┬─[0m
+   ·   [35;1m╰── [35;1mverification failed here[0m[0m
+ [2m2[0m │ requires: balance >= 0 && amount >= 0;
+   ╰────
+[36m  help: [0mensures の条件を確認してください。body の返り値が事後条件を満たすか検討してください
+        The postcondition holds for some inputs but not all.
+
+❌ Verification: 0 passed, 1 failed, 0 unverifiable, 0 skipped (cached), 0 Lean escalation candidate(s)

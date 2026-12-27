@@ -3,6 +3,7 @@ use super::super::support::*;
 use super::super::*;
 use super::*;
 use crate::lowering::{lower, LoweredType};
+use crate::verification::higher_order::CallbackEnv;
 
 pub const DEFAULT_CONSTRAINT_BUDGET: usize = 1000;
 
@@ -359,6 +360,7 @@ pub(crate) struct VCtx<'a> {
     /// when both sides left the same binding in place (`Rc::ptr_eq`).
     pub(crate) local_lambdas:
         std::cell::RefCell<std::collections::HashMap<String, std::rc::Rc<LocalLambda<'a>>>>,
+    pub(crate) callback_bindings: std::cell::RefCell<CallbackEnv>,
     /// Len symbol minted for an array-returning call, keyed by the result
     /// array's raw `Z3_ast` pointer. A callee's `ensures: len(result) == k`
     /// asserts on that symbol; the map lets `let t = f(..)` bind `len_t` to
@@ -642,6 +644,7 @@ impl<'a> VCtx<'a> {
             vc: self,
             saved: Vec::new(),
             params_pushed: 0,
+            _callback_frame: self.callback_frame(CallbackEnv::default()),
         })
     }
 
@@ -688,7 +691,31 @@ impl<'a> VCtx<'a> {
             vc: self,
             saved,
             params_pushed: atom.params.len(),
+            _callback_frame: self.callback_frame(CallbackEnv::for_atom(atom)),
         }
+    }
+
+    pub(crate) fn callback_frame(&self, bindings: CallbackEnv) -> CallbackFrame<'_> {
+        CallbackFrame {
+            saved: self.callback_bindings.replace(bindings),
+            bindings: &self.callback_bindings,
+        }
+    }
+
+    pub(crate) fn isolated_callback_frame(&self) -> CallbackFrame<'_> {
+        let bindings = self.callback_bindings.borrow().clone();
+        self.callback_frame(bindings)
+    }
+}
+
+pub(crate) struct CallbackFrame<'a> {
+    bindings: &'a std::cell::RefCell<CallbackEnv>,
+    saved: CallbackEnv,
+}
+
+impl Drop for CallbackFrame<'_> {
+    fn drop(&mut self) {
+        self.bindings.replace(std::mem::take(&mut self.saved));
     }
 }
 
@@ -696,6 +723,7 @@ pub(crate) struct ContractInstantiationGuard<'v, 'a> {
     vc: &'v VCtx<'a>,
     saved: Vec<(String, Option<String>, Option<String>)>,
     params_pushed: usize,
+    _callback_frame: CallbackFrame<'v>,
 }
 
 impl Drop for ContractInstantiationGuard<'_, '_> {
