@@ -70,6 +70,8 @@ This index assigns every top-level Markdown document in `docs/` to one category.
 - [Refinement Claim Graph](https://github.com/mumei-lang/mumei/blob/develop/docs/REFINEMENT_CLAIM_GRAPH.md) — Read-only projection of disclosed refinement evidence.
 - [Claim-Graph TCB Inventory](https://github.com/mumei-lang/mumei/blob/develop/docs/TCB_INVENTORY.md) — Trusted infrastructure and reachable-status inventory for claim graphs.
 - [Evidence Outcome Projection](https://github.com/mumei-lang/mumei/blob/develop/docs/EVIDENCE_OUTCOME_PROJECTION.md) — Separate projection of claim, execution, and consumer-evaluation facts.
+- [Assurance Matrix](https://github.com/mumei-lang/mumei/blob/develop/docs/ASSURANCE_MATRIX.md) — Canonical assurance rows, states, scope, and consumer rules.
+- [Assurance Rendering](https://github.com/mumei-lang/mumei/blob/develop/docs/ASSURANCE_RENDERING.md) — Persona-specific projection contract for machine, practitioner, and adopter surfaces.
 - [Artifact Identity](https://github.com/mumei-lang/mumei/blob/develop/docs/ARTIFACT_IDENTITY.md) — Freshness keys and comparison of loaded evidence against regenerated results.
 - [Charter](https://github.com/mumei-lang/mumei/blob/develop/docs/CHARTER.md) — Human-owned requirements and the gate's signature/refinement checks.
 - [Contract Controls](https://github.com/mumei-lang/mumei/blob/develop/docs/CONTROLS.md) — Mutant-based checks that contracts reject selected implementation changes.

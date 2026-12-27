@@ -139,7 +139,7 @@ Edges by status:
   source_atom -> machine_code [inconsistent]: 0 .rs files, 0 nonblank lines; mumei_code=[]; external_repo=0 []; external_tool=0 []; platform=0 []
 ```
 
-The baseline includes **34 active schema files** against `max_active: 34`.
+The baseline includes **36 active schema files** against `max_active: 36`.
 
 ## Schema-family budget
 

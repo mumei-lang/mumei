@@ -397,7 +397,7 @@
     }
   ],
   "schema_budget": {
-    "max_active": 35,
+    "max_active": 36,
     "budget_history": [
       {
         "max_active": 34,
@@ -406,9 +406,18 @@
       {
         "max_active": 35,
         "reason": "#2123 adds a separately versioned caller input for provider assumptions and the optional static region policy; the link-closure report remains an output schema"
+      },
+      {
+        "max_active": 36,
+        "reason": "#3239 adds assurance-rendering as a separately versioned persona presentation projection; canonical evidence remains owned by assurance-matrix/proof-certificate schemas"
       }
     ],
     "schemas": [
+      {
+        "file": "schema/assurance-rendering.schema.json",
+        "family": "assurance-rendering",
+        "status": "active"
+      },
       {
         "file": "schema/capability-contract.schema.json",
         "family": "capability-contract",
