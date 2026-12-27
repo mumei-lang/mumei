@@ -438,6 +438,8 @@ fn refutation_output_has_counterexample_scope_fidelity_and_next_actions() {
         "1. inspect the counterexample inputs against the body and failed clause",
         "2. fix the body, strengthen requires, or correct the ensures clause",
         "3. rerun `mumei verify` after the edit",
+        "repair candidates:",
+        "`amount <= balance` [validated for this atom; review caller impact]",
     ] {
         assert!(stdout.contains(expected), "missing {expected:?}:\n{stdout}");
     }
@@ -653,7 +655,68 @@ fn machine_json_output_does_not_include_human_scope_renderer() {
         "stdout:\n{stdout}\nstderr:\n{}",
         stderr(&output)
     );
-    serde_json::from_str::<serde_json::Value>(&stdout).expect("stdout remains one JSON document");
+    let payload = serde_json::from_str::<serde_json::Value>(&stdout)
+        .expect("stdout remains one JSON document");
+    assert!(payload["structured_feedback"]
+        .get("failure_triage")
+        .is_none());
     assert!(!stdout.contains("failure triage"), "{stdout}");
     assert!(!stdout.contains("artifacts: report directory"), "{stdout}");
+}
+
+#[test]
+fn machine_refutation_json_adds_triage_without_replacing_legacy_feedback() {
+    let dir = temp_case("json-refutation");
+    let output = run_verify(dir.path(), REFUTED_SOURCE, &["--json"]);
+    let stdout = stdout(&output);
+    let payload: serde_json::Value = serde_json::from_str(&stdout).expect("one JSON document");
+    assert_eq!(output.status.code(), Some(1), "{stdout}");
+    assert_eq!(payload["exit_code"], 1);
+    assert_eq!(payload["atom"], "withdraw");
+    assert_eq!(payload["failure_type"], "postcondition_violated");
+    assert_eq!(payload["outcome_class"], "refuted");
+    assert_eq!(payload["failed_clause"], "result >= 0");
+    assert!(payload["counterexample"].is_object());
+    let feedback = &payload["structured_feedback"];
+    assert_eq!(feedback["status"], "verification_failed");
+    assert_eq!(feedback["error_type"], "postcondition_violated");
+    assert_eq!(feedback["outcome_class"], "refuted");
+    assert_eq!(feedback["failed_clause"], "result >= 0");
+    assert!(feedback["location"].is_object());
+    assert!(feedback["feedback_instruction"].is_string());
+    assert!(feedback["reconstruction_loss"].is_object());
+    let triage = &feedback["failure_triage"];
+    assert_eq!(triage["category"], "contract_violation");
+    assert_eq!(triage["outcome_class"], "refuted");
+    assert_eq!(triage["weakening_warning"], false);
+    let candidates = triage["repair_candidates"]
+        .as_array()
+        .expect("repair candidates");
+    assert!(candidates.iter().any(|candidate| {
+        candidate["clause"] == "amount <= balance" && candidate["validation"] == "validated"
+    }));
+}
+
+#[test]
+fn human_rendering_explicitly_warns_about_a_weakened_postcondition() {
+    let dir = temp_case("weakening-review");
+    let output = run_verify(
+        dir.path(),
+        "atom f(x: i64) -> i64
+         requires: x < 0; ensures: result < 0; effects: []; body: x + 1;",
+        &[],
+    );
+    let stdout = stdout(&output);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "{stdout}\n{}",
+        stderr(&output)
+    );
+    assert!(stdout.contains("repair candidates:"), "{stdout}");
+    assert!(
+        stdout.contains("`(result < 0) || (x == -1)` [review-only, weakens contract]"),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("`x >= 0` [validated"), "{stdout}");
 }

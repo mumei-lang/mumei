@@ -1,5 +1,5 @@
 use mumei_core::parser;
-use mumei_core::structured_feedback::{OutcomeClass, StructuredFeedback};
+use mumei_core::structured_feedback::{OutcomeClass, RepairValidationStatus, StructuredFeedback};
 use serde_json::Value;
 use std::path::Path;
 
@@ -335,6 +335,23 @@ pub(crate) fn failure_triage_lines(
     lines.push("    next actions:".to_string());
     for (index, action) in next_actions(feedback, cover_unreachable).iter().enumerate() {
         lines.push(format!("      {}. {action}", index + 1));
+    }
+    if let Some(triage) = &feedback.failure_triage {
+        let candidates = triage.repair_candidates.iter().filter(|candidate| {
+            candidate.validation == RepairValidationStatus::Validated || candidate.weakens_contract
+        });
+        let mut candidates = candidates.peekable();
+        if candidates.peek().is_some() {
+            lines.push("    repair candidates:".to_string());
+            for candidate in candidates {
+                let label = if candidate.weakens_contract {
+                    "review-only, weakens contract"
+                } else {
+                    "validated for this atom; review caller impact"
+                };
+                lines.push(format!("      - `{}` [{label}]", candidate.clause));
+            }
+        }
     }
     lines
 }
