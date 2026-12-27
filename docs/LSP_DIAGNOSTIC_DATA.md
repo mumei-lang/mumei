@@ -47,6 +47,13 @@ Z3 diagnostics may carry:
 }
 ```
 
+Live verification failures also include `verification_status`, an object
+with a `status`, its `scope`, a display `label`, and an `inconclusive` flag.
+When available, `failure_triage` includes the structured verifier triage
+and explainer details: `violated_clause`, `violated_clause_label`,
+`likely_cause`, and `next_actions`. For refutations it also includes
+`counterexample_inputs`, which is null if no inputs were recorded.
+
 A `mumei-z3` diagnostic is a warning (severity `2`) when the result is
 inconclusive in the same sense as `mumei verify` exit code `3`: Z3 returned
 `unknown` / `timeout` / `resource_limit`, its model was a
@@ -158,12 +165,17 @@ CodeLens entries use the following literal `kind` values:
 }
 ```
 
+The Verification CodeLens uses `kind: "verificationStatus"`, the atom name
+in `atom`, and the same `verification_status` and optional `failure_triage`
+objects as the live verification diagnostic.
+
 ## Renderer rules
 
 Renderers reflect `lean_verified`, `escalation_reason`, `z3_result_class`, and
-`disallowed` verbatim.  Do not introduce alternate names.  The only `status`
-values are `pending`, `lean_verified`, and `axiom_rejected`.  Unknown keys must
-be ignored, not remapped.
+`disallowed` verbatim.  Do not introduce alternate names.  The
+`lean_escalation.status` values are `pending`, `lean_verified`,
+`axiom_rejected`, and `stale_translator`, separate from the scoped
+`verification_status`. Unknown keys must be ignored, not remapped.
 
 ## Editor reference implementations
 
