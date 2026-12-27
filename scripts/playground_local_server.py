@@ -62,6 +62,8 @@ OUTCOME_CLASSES = frozenset(
 # keyword right after a digit (`1import`), so only the trailing side is bounded.
 IMPORT_KEYWORD = re.compile(r"import(?![A-Za-z0-9_])")
 ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;]*m")
+# Per-item lines the CLI prints only for solver-checked, caller-trusted results.
+SOLVER_VERIFIED = re.compile(r"^\s*(?:⚖️\s+'[^']+': verified ✅|✅ Laws verified)", re.MULTILINE)
 
 LIMITER = """
 import os, resource, sys
@@ -296,8 +298,12 @@ def project(
     message = None
     if outcome not in OUTCOME_CLASSES or (outcome == "passed") != (json_exit == 0):
         outcome = "unknown"
-    elif outcome == "passed" and re.search(r"passed: 0 item\(s\) verified", transcript):
-        outcome, message = "unknown", "No atom was checked, so nothing is established."
+    elif outcome == "passed" and not SOLVER_VERIFIED.search(transcript):
+        outcome = "unknown"
+        message = (
+            "Nothing was verified by Z3 (no atoms, or only trusted/unverified ones), "
+            "so nothing is established."
+        )
     scopes = re.findall(r"\[(scope: [^\]]*)\]", transcript)
     return {
         "outcome_class": outcome,

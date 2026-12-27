@@ -353,6 +353,17 @@ def test_projection_fails_closed(exit_code, outcome):
     assert runner.project("x", exit_code, "", exit_code, report)["outcome_class"] == "unknown"
 
 
+@pytest.mark.parametrize("level", ["trusted", "unverified"])
+def test_runs_without_z3_verification_are_not_passed(mumei, level):
+    atom = "atom t(x: i64) -> i64\n    requires: true;\n    ensures: result == x;\n    body: x;\n"
+    result = runner.run_verification(f"{level} {atom}", mumei)
+    assert (result["outcome_class"], result["exit_code"]) == ("unknown", 0)
+    assert "Nothing was verified by Z3" in result["message"]
+    mixed = runner.run_verification(f"{level} {atom}" + atom.replace("atom t", "atom v"), mumei)
+    assert mixed["outcome_class"] == "passed"
+    assert mixed["run_boundaries"]
+
+
 def test_live_runner_reports_every_atom_and_boundaries(mumei):
     failing = "atom {}(x: i64) -> i64\n    requires: true;\n    ensures: result > x;\n    body: x;\n"
     with serving(mumei, timeout=30, memory_mb=2048) as server:
