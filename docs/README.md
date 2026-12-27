@@ -23,41 +23,23 @@ Start at the layer that answers your question. The full reference and categorize
 1. Open the [Browser Playground](https://mumei-lang.github.io/mumei/docs/playground/) and select **Balance guard (withdraw) → Refuted**. Read the counterexample, the suggested precondition `amount <= balance`, and **What is NOT established**.
 2. Select **Repaired** and compare the result within the declared scope. The browser shows recorded results for the presets; edits are not verified in static mode.
 
-![Playground showing the refuted withdraw preset, its counterexample, suggested precondition, and evidence limits](assets/playground-preview.png)
+![Playground showing the refuted withdraw preset, its counterexample, suggested precondition, and evidence limits](https://mumei-lang.github.io/mumei/docs/assets/playground-preview.png)
 
 To verify your own edits on Linux or macOS, run `python3 scripts/playground_local_server.py` from a Mumei checkout with `mumei` installed. Open the localhost URL it prints and select **Verify locally**.
 
 ## Ecosystem
 
-```mermaid
-%%{init: {"flowchart": {"wrappingWidth": 240}}}%%
-flowchart TB
-  dev["<b>Developer or AI coding agent</b><br/>[Person]"]
-  subgraph eco["Mumei ecosystem [Software System]"]
-    agent["<b>mumei-agent</b><br/>[Container: Python CLI, MCP]<br/>Proposes: audit, extract-spec, migrate, heal"]
-    core["<b>mumei</b><br/>[Container: Rust CLI, Z3]<br/>Decides .mm contracts"]
-    lean["<b>mumei-lean</b><br/>[Container: Python, Lean 4]<br/>Decides selected Z3 unknowns"]
-    demo["<b>mumei-demo</b><br/>[Container: scenarios, benchmarks]<br/>Measures; never strengthens evidence"]
-  end
-  llm["<b>LLM provider</b><br/>[External System, optional]"]
-  ci["<b>Consumer or CI</b><br/>[External System]<br/>verify-cert, claims"]
-  dev -- "existing code or spec" --> agent
-  dev -- ".mm contracts" --> core
-  agent -- "candidate .mm" --> core
-  agent -. "generation, repair" .-> llm
-  core -- "unknown obligations" --> lean
-  lean -- "lean_verified" --> core
-  core -- "counterexample → heal" --> agent
-  core -- "proof certificate" --> ci
-  demo -. "measures" .-> core
-  classDef person fill:#08427b,stroke:#073b6f,color:#fff
-  classDef container fill:#438dd5,stroke:#3c7fc0,color:#fff
-  classDef ext fill:#999999,stroke:#8a8a8a,color:#fff
-  class dev person
-  class agent,core,lean,demo container
-  class llm,ci ext
-  style eco fill:none,stroke:#444,stroke-dasharray:5 5
-```
+| From | To | Purpose |
+| --- | --- | --- |
+| Developer or AI coding agent | `mumei-agent` | Existing code or a specification for audit, extraction, migration, or healing |
+| Developer or AI coding agent | `mumei` | `.mm` contracts to verify |
+| `mumei-agent` | `mumei` | Candidate `.mm` contracts |
+| `mumei-agent` | LLM provider (optional) | Requests for generation or repair |
+| `mumei` | `mumei-lean` | Selected obligations that Z3 marked `unknown` |
+| `mumei-lean` | `mumei` | `lean_verified` results for Mumei to evaluate |
+| `mumei` | `mumei-agent` | Counterexamples for healing |
+| `mumei` | Consumer or CI | Proof certificates to inspect with `verify-cert` and `claims` |
+| `mumei-demo` | `mumei` | Measures verifier behavior without strengthening evidence |
 
 Zoom in or out: [C4 context, container and component views](https://github.com/mumei-lang/mumei/blob/develop/docs/ARCHITECTURE.md#c4-views).
 
