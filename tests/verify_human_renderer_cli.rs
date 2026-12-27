@@ -64,6 +64,13 @@ effects: [];
 body: external_nonce(x) + 1;
 "#;
 
+const ASSUMED_REQUIRES_SOURCE: &str = r#"atom positive(x: i64) -> i64
+requires assume: x > 0;
+ensures: result > 0;
+effects: [];
+body: x;
+"#;
+
 const REFUTED_SOURCE: &str = r#"atom withdraw(balance: i64, amount: i64) -> i64
 requires: balance >= 0 && amount >= 0;
 ensures: result >= 0;
@@ -191,6 +198,26 @@ fn trusted_atoms_are_not_rendered_as_deductively_verified() {
         stdout.contains("boundaries in this run: 1 trusted"),
         "{stdout}"
     );
+}
+
+#[test]
+fn assumed_clause_modes_are_explicit_unchecked_boundaries() {
+    let dir = temp_case("clause-mode");
+    let output = run_verify(dir.path(), ASSUMED_REQUIRES_SOURCE, &[]);
+    let stdout = stdout(&output);
+
+    assert!(
+        output.status.success(),
+        "stdout:\n{stdout}\nstderr:\n{}",
+        stderr(&output)
+    );
+    assert!(
+        stdout.contains(
+            "clause boundary: requires `x > 0` is assumed in the body and not enforced at call sites"
+        ),
+        "{stdout}"
+    );
+    assert!(stdout.contains("1 clause-mode override(s)"), "{stdout}");
 }
 
 #[test]

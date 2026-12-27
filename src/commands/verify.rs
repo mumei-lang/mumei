@@ -305,6 +305,30 @@ fn find_atom_span<'a>(items: &'a [Item], name: &str) -> Option<&'a parser::Span>
     None
 }
 
+fn print_clause_mode_boundaries(atom: &parser::Atom, quiet_output: bool) {
+    if quiet_output {
+        return;
+    }
+    for line in verify_human::clause_mode_boundary_lines(atom) {
+        println!("{line}");
+    }
+}
+
+fn count_clause_mode_overrides(items: &[Item]) -> usize {
+    items
+        .iter()
+        .map(|item| match item {
+            Item::Atom(atom) => atom.clause_modes.len(),
+            Item::ImplBlock(impl_block) => impl_block
+                .methods
+                .iter()
+                .map(|method| method.clause_modes.len())
+                .sum(),
+            _ => 0,
+        })
+        .sum()
+}
+
 fn find_atom_trust_level<'a>(items: &'a [Item], name: &str) -> Option<&'a parser::TrustLevel> {
     for item in items {
         match item {
@@ -1428,6 +1452,7 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
                 name
             );
         }
+        print_clause_mode_boundaries(atom, ctx.quiet_output);
         if ctx.emit_structured_feedback {
             ctx.structured_feedbacks
                 .push(structured_feedback_for_passed_atom(atom).into());
@@ -1562,6 +1587,7 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
                 );
             }
         }
+        print_clause_mode_boundaries(atom, ctx.quiet_output);
         ctx.module_env.mark_verified(name);
         let (z3_result, status) = if atom.trust_level == parser::TrustLevel::Trusted {
             (
@@ -1764,6 +1790,7 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
                     ),
                 }
             }
+            print_clause_mode_boundaries(atom, ctx.quiet_output);
             ctx.module_env.mark_verified(name);
             let (z3_result, status) = if atom.trust_level == parser::TrustLevel::Trusted {
                 (
@@ -1877,6 +1904,7 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
                         name
                     );
                 }
+                print_clause_mode_boundaries(atom, ctx.quiet_output);
                 proof_cert::status::UNVERIFIABLE
             } else if ctx.emit_lean_artifacts && classification.should_escalate {
                 if !ctx.quiet_output {
@@ -2080,6 +2108,7 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
                 ctx.structured_feedbacks.push(feedback.into());
             }
             if !ctx.quiet_output {
+                print_clause_mode_boundaries(atom, false);
                 for line in triage_lines {
                     println!("{line}");
                 }
@@ -5351,6 +5380,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                 unverifiable,
                 solver_inconclusive,
                 skipped_clauses: skipped_clause_details.len(),
+                clause_mode_overrides: count_clause_mode_overrides(&items),
                 session_skips: session_analysis_skips.len(),
                 open_escalations,
             },

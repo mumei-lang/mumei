@@ -67,6 +67,37 @@ fn loss_inputs(loss: &mumei_core::reconstruction_loss::ReconstructionLoss) -> (S
     (violated_property, format_inputs(counter_example))
 }
 
+pub(crate) fn clause_mode_boundary_lines(atom: &parser::Atom) -> Vec<String> {
+    let mut lines = Vec::new();
+    for (view, kind, impact) in [
+        (
+            mumei_core::verification::ContractView::CallerRequires,
+            "requires",
+            "is assumed in the body and not enforced at call sites",
+        ),
+        (
+            mumei_core::verification::ContractView::BodyRequires,
+            "requires",
+            "is enforced at call sites and not assumed inside the body",
+        ),
+        (
+            mumei_core::verification::ContractView::BodyEnsures,
+            "ensures",
+            "is assumed for callers and not proved from the body",
+        ),
+        (
+            mumei_core::verification::ContractView::CallerEnsures,
+            "ensures",
+            "is proved from the body and not assumed for callers",
+        ),
+    ] {
+        for clause in mumei_core::verification::dropped_conjuncts(atom, view) {
+            lines.push(format!("    clause boundary: {kind} `{clause}` {impact}"));
+        }
+    }
+    lines
+}
+
 fn report_str<'a>(report: Option<&'a Value>, key: &str) -> Option<&'a str> {
     report
         .and_then(|report| report.get(key))
@@ -258,6 +289,7 @@ pub(crate) struct BoundaryCounts {
     pub unverifiable: usize,
     pub solver_inconclusive: usize,
     pub skipped_clauses: usize,
+    pub clause_mode_overrides: usize,
     pub session_skips: usize,
     pub open_escalations: usize,
 }
@@ -303,6 +335,12 @@ pub(crate) fn final_scope_lines(
     }
     if counts.skipped_clauses > 0 {
         boundaries.push(format!("{} skipped clause(s)", counts.skipped_clauses));
+    }
+    if counts.clause_mode_overrides > 0 {
+        boundaries.push(format!(
+            "{} clause-mode override(s)",
+            counts.clause_mode_overrides
+        ));
     }
     if counts.session_skips > 0 {
         boundaries.push(format!(
