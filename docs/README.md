@@ -68,6 +68,14 @@ This index assigns every top-level Markdown document in `docs/` to one category.
 - [Troubleshooting](https://github.com/mumei-lang/mumei/blob/develop/docs/TROUBLESHOOTING.md) — CI and dev container starters, first-run setup, and verification scope.
 - [Language tutorial](https://github.com/mumei-lang/mumei/blob/develop/docs/instruction.md) — English tutorial for Mumei language concepts and usage.
 
+## Tutorials
+
+Short, progressive walkthroughs. CI runs their Mumei examples.
+
+1. [Scalar contracts](https://github.com/mumei-lang/mumei/blob/develop/docs/tutorials/01-scalar-contracts.md) — From counterexample to scoped verification in 10 minutes.
+2. [Triage and repro](https://github.com/mumei-lang/mumei/blob/develop/docs/tutorials/02-triage-and-repro.md) — Read `failure_triage`, judge repair candidates, and replay a counterexample.
+3. [State-transition mapping](https://github.com/mumei-lang/mumei/blob/develop/docs/tutorials/03-state-transition-mapping.md) — Map TLA+/Quint models to atoms, with explicit proof boundaries.
+
 ## Using the tools
 
 - [Architecture](https://github.com/mumei-lang/mumei/blob/develop/docs/ARCHITECTURE.md) — Compiler stages from parsing through verification and code generation.

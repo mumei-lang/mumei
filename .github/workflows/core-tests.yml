@@ -18,6 +18,8 @@ on:
       - 'tests/**'
       - 'docs/CLI_REFERENCE.md'
       - 'docs/ENV_REFERENCE.md'
+      - 'docs/README.md'
+      - 'docs/tutorials/**'
       - 'std/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
