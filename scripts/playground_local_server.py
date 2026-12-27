@@ -369,14 +369,7 @@ def run_verification(
 class PlaygroundServer(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(
-        self,
-        port: int,
-        mumei: str,
-        timeout: float,
-        memory_mb: int,
-        allow_null_origin: bool = False,
-    ):
+    def __init__(self, port: int, mumei: str, timeout: float, memory_mb: int):
         super().__init__((HOST, port), PlaygroundHandler)
         self.mumei = mumei
         self.verify_timeout = timeout
@@ -386,9 +379,6 @@ class PlaygroundServer(ThreadingHTTPServer):
         self.allowed_hosts = {f"{HOST}:{bound}", f"localhost:{bound}"}
         self.allowed_origins = {f"http://{host}" for host in self.allowed_hosts}
         self.allowed_origins.update(EXTRA_ORIGINS)
-        # "null" is sent by file:// pages, but also by any site's sandboxed iframe.
-        if allow_null_origin:
-            self.allowed_origins.add("null")
 
 
 class PlaygroundHandler(BaseHTTPRequestHandler):
@@ -514,8 +504,6 @@ def main(argv: list[str] | None = None) -> int:
                         help="seconds per verifier process (default: %(default)s)")
     parser.add_argument("--memory-mb", type=int, default=DEFAULT_MEMORY_MB,
                         help="address-space limit per verifier process (default: %(default)s)")
-    parser.add_argument("--allow-null-origin", action="store_true",
-                        help="accept `Origin: null` (file:// pages, and any sandboxed iframe)")
     args = parser.parse_args(argv)
     if os.name != "posix":
         print("The playground runner needs Linux or macOS to bound memory.", file=sys.stderr)
@@ -528,9 +516,7 @@ def main(argv: list[str] | None = None) -> int:
     if mumei is None:
         print("mumei binary not found; build it or pass --mumei.", file=sys.stderr)
         return 1
-    with PlaygroundServer(
-        args.port, mumei, args.timeout, args.memory_mb, args.allow_null_origin
-    ) as server:
+    with PlaygroundServer(args.port, mumei, args.timeout, args.memory_mb) as server:
         print(f"Using {mumei}")
         print(f"Playground: http://{HOST}:{server.server_address[1]}/  (Ctrl+C to stop)")
         try:
