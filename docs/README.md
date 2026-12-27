@@ -13,10 +13,19 @@ Start at the layer that answers your question. The full reference and categorize
 | Layer | What you want to do | Start here |
 | --- | --- | --- |
 | **L0 Decision** | Decide whether Mumei fits your use case and what its evidence can establish. | [Adopter Decision Pack](https://github.com/mumei-lang/mumei/blob/develop/docs/ADOPTER_DECISION_PACK.md) |
-| **L1 Try** | Inspect a counterexample and a repaired contract before installing anything. | [Browser Playground](https://mumei-lang.github.io/mumei/docs/playground/) · [Shareable scalar examples](https://mumei-lang.github.io/mumei/docs/scalar-examples/) |
-| **L2 Task guide** | Verify a contract, read failure triage, replay a counterexample, map a state model, or set up CI. | [CI-checked tutorials](#tutorials) · [Model interoperability](https://github.com/mumei-lang/mumei/blob/develop/docs/MODEL_INTEROP.md) · [Troubleshooting and CI setup](https://github.com/mumei-lang/mumei/blob/develop/docs/TROUBLESHOOTING.md) · [CI and dev container templates](https://github.com/mumei-lang/mumei/tree/develop/templates) |
+| **L1 Try** | Inspect a counterexample and a repaired contract before installing anything. | [Browser Playground walkthrough](#l1-try-browser-playground) · [Shareable scalar examples](https://mumei-lang.github.io/mumei/docs/scalar-examples/) |
+| **L2 Task guide** | Verify a contract, replay a counterexample, audit existing code, map a state model, or set up CI. | [CI-checked Mumei tutorials](#tutorials) · [Mumei Agent: audit and fix Go, Rust, Python, TypeScript, and Solidity](https://github.com/mumei-lang/mumei-agent/blob/develop/docs/tutorials/multi-language-audit.md) · [Model interoperability](https://github.com/mumei-lang/mumei/blob/develop/docs/MODEL_INTEROP.md) · [Troubleshooting and CI setup](https://github.com/mumei-lang/mumei/blob/develop/docs/TROUBLESHOOTING.md) · [CI and dev container templates](https://github.com/mumei-lang/mumei/tree/develop/templates) |
 | **L3 Reference** | Look up exact commands, language semantics, and evidence labels. | [CLI reference](https://github.com/mumei-lang/mumei/blob/develop/docs/CLI_REFERENCE.md) · [Language guide](https://github.com/mumei-lang/mumei/blob/develop/docs/LANGUAGE.md) · [Assurance rendering](https://github.com/mumei-lang/mumei/blob/develop/docs/ASSURANCE_RENDERING.md) |
-| **L4 Architecture/research** | Understand how the verifier works, where its trust boundary lies, and what has been measured. | [Architecture](https://github.com/mumei-lang/mumei/blob/develop/docs/ARCHITECTURE.md) · [Verification-native boundary](https://github.com/mumei-lang/mumei/blob/develop/docs/VERIFICATION_NATIVE.md) · [Research and analysis](https://github.com/mumei-lang/mumei/tree/develop/docs/analysis) |
+| **L4 Architecture/research** | Understand the verifier, its trust boundary, and how selected inconclusive obligations reach Lean. | [Architecture](https://github.com/mumei-lang/mumei/blob/develop/docs/ARCHITECTURE.md) · [Verification-native boundary](https://github.com/mumei-lang/mumei/blob/develop/docs/VERIFICATION_NATIVE.md) · [Lean escalation policy](https://github.com/mumei-lang/mumei/blob/develop/docs/SPEC_GUIDE.md#lean-escalation-policy) · [Mumei Lean: runnable Lean 4 proof case](https://github.com/mumei-lang/mumei-lean/blob/develop/README.md#try-it) · [Research and analysis](https://github.com/mumei-lang/mumei/tree/develop/docs/analysis) |
+
+### L1 Try: Browser Playground
+
+1. Open the [Browser Playground](https://mumei-lang.github.io/mumei/docs/playground/) and select **Balance guard (withdraw) → Refuted**. Read the counterexample, the suggested precondition `amount <= balance`, and **What is NOT established**.
+2. Select **Repaired** and compare the result within the declared scope. The browser shows recorded results for the presets; edits are not verified in static mode.
+
+![Playground showing the refuted withdraw preset, its counterexample, suggested precondition, and evidence limits](assets/playground-preview.png)
+
+To verify your own edits on Linux or macOS, run `python3 scripts/playground_local_server.py` from a Mumei checkout with `mumei` installed. Open the localhost URL it prints and select **Verify locally**.
 
 ## Ecosystem
 
