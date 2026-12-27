@@ -122,7 +122,7 @@ Pages workflow は `scripts/install.sh` を `/install.sh` として公開しま�
 
 ```bash
 curl -fsSL https://mumei-lang.github.io/mumei/install.sh | bash
-curl -fsSL https://mumei-lang.github.io/mumei/install.sh | bash -s -- --version v0.7.7
+curl -fsSL https://mumei-lang.github.io/mumei/install.sh | bash -s -- --version v0.7.8
 ```
 
 ソースから build する場合は LLVM 17 と Z3 をインストールし、Rust binding が使う LLVM path を設定します。
