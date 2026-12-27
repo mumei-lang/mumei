@@ -1,4 +1,6 @@
-use clap::{Parser, Subcommand, ValueEnum};
+use std::fmt::Write as _;
+
+use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct RuntimeInputCapture {
@@ -101,6 +103,65 @@ pub(crate) struct Cli {
     /// Output base name (for .ll)
     #[arg(short, long, default_value = "katana")]
     pub(crate) output: String,
+}
+
+pub(crate) fn command_with_workflow_help() -> clap::Command {
+    let command = Cli::command();
+    let core = ["init", "verify", "build", "check", "run"];
+    let mut core_commands = Vec::new();
+    let mut evidence = Vec::new();
+    let mut advanced = Vec::new();
+    for subcommand in command.get_subcommands().filter(|sub| !sub.is_hide_set()) {
+        let name = subcommand.get_name();
+        if let Some(order) = core.iter().position(|entry| *entry == name) {
+            core_commands.push((order, subcommand));
+        } else {
+            match name {
+                "inspect"
+                | "inspect-contract"
+                | "inspect-source-hir"
+                | "inspect-claim-graph"
+                | "doc"
+                | "claims"
+                | "evidence"
+                | "execution-log"
+                | "verify-cert" => {
+                    evidence.push(subcommand);
+                }
+                _ => advanced.push(subcommand),
+            }
+        }
+    }
+    core_commands.sort_unstable_by_key(|(order, _)| *order);
+    let mut workflows = String::new();
+    for (heading, commands) in [
+        (
+            "Core workflow",
+            core_commands.into_iter().map(|(_, sub)| sub).collect(),
+        ),
+        ("Inspection & evidence", evidence),
+        ("Advanced, toolchain & maintenance", advanced),
+    ] {
+        writeln!(workflows, "{heading}:").unwrap();
+        for subcommand in commands {
+            let name = subcommand.get_name();
+            if let Some(about) = subcommand.get_about() {
+                writeln!(workflows, "  {name:19} {about}").unwrap();
+            } else {
+                writeln!(workflows, "  {name}").unwrap();
+            }
+        }
+        if heading == "Advanced, toolchain & maintenance" {
+            workflows.push_str("  help                Print help for a command\n");
+        }
+        workflows.push('\n');
+    }
+    workflows
+        .push_str("Use 'mumei help <command>' or 'mumei <command> --help' for command options.");
+
+    command.before_help(workflows).help_template(
+        "{about-with-newline}\n{usage-heading} {usage}\n\n{before-help}Arguments:\n{positionals}\n\nOptions:\n{options}{after-help}",
+    )
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -1417,4 +1478,87 @@ pub(crate) enum CharterCommand {
         #[arg(long)]
         json: bool,
     },
+}
+
+#[cfg(test)]
+mod workflow_help_tests {
+    use std::collections::BTreeSet;
+
+    use clap::error::ErrorKind;
+
+    use super::*;
+
+    fn on_cli_stack(test: impl FnOnce() + Send + 'static) {
+        std::thread::Builder::new()
+            .stack_size(16 * 1024 * 1024)
+            .spawn(test)
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    #[test]
+    fn top_level_help_groups_all_visible_subcommands() {
+        on_cli_stack(check_top_level_help);
+    }
+
+    fn check_top_level_help() {
+        let mut original = Cli::command();
+        original.build();
+        let expected: BTreeSet<_> = original
+            .get_subcommands()
+            .filter(|sub| !sub.is_hide_set())
+            .map(clap::Command::get_name)
+            .collect();
+
+        for args in [["mumei", "--help"], ["mumei", "-h"], ["mumei", "help"]] {
+            let error = command_with_workflow_help()
+                .try_get_matches_from(args)
+                .unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::DisplayHelp);
+            let help = error.to_string();
+            let core = help.split_once("Core workflow:\n").unwrap().1;
+            let (core, rest) = core.split_once("Inspection & evidence:\n").unwrap();
+            let (evidence, advanced) = rest
+                .split_once("Advanced, toolchain & maintenance:\n")
+                .unwrap();
+            let advanced = advanced.split_once("\n\n").unwrap().0;
+            let names = |section: &str| {
+                section
+                    .lines()
+                    .filter_map(|line| line.split_whitespace().next().map(str::to_owned))
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(names(core), ["init", "verify", "build", "check", "run"]);
+            assert!(names(evidence).contains(&"claims".to_owned()));
+            assert!(names(advanced).contains(&"setup".to_owned()));
+            let displayed = [names(core), names(evidence), names(advanced)].concat();
+            assert_eq!(displayed.len(), expected.len());
+            assert_eq!(
+                displayed
+                    .iter()
+                    .map(String::as_str)
+                    .collect::<BTreeSet<_>>(),
+                expected
+            );
+            assert!(help.contains("[INPUT]"));
+            assert!(help.contains("--output"));
+        }
+    }
+
+    #[test]
+    fn subcommand_help_still_shows_its_own_options() {
+        on_cli_stack(|| {
+            for args in [["mumei", "verify", "--help"], ["mumei", "help", "verify"]] {
+                let error = command_with_workflow_help()
+                    .try_get_matches_from(args)
+                    .unwrap_err();
+                assert_eq!(error.kind(), ErrorKind::DisplayHelp);
+                let help = error.to_string();
+                assert!(help.contains("Profile and strictness:"));
+                assert!(help.contains("--profile"));
+                assert!(!help.contains("Core workflow:"));
+            }
+        });
+    }
 }

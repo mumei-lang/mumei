@@ -16,7 +16,7 @@ mod pipeline;
 mod setup;
 mod telemetry;
 
-use clap::{CommandFactory, FromArgMatches};
+use clap::FromArgMatches;
 use cli::{Cli, Command};
 
 /// Verification and compilation recurse deeply over nested expressions on
@@ -66,7 +66,7 @@ fn main() {
 
     telemetry::init_telemetry();
 
-    let matches = Cli::command().get_matches();
+    let matches = cli::command_with_workflow_help().get_matches();
     let runtime_capture =
         cli::RuntimeInputCapture::capture_process_env().with_verify_matches(&matches);
     let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
