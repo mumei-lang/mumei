@@ -2,8 +2,8 @@ use super::{
     bounded_source_text, collect_multifile_sources, ensure_module_loop_exit_domains,
     evaluate_rechecked_object, linked_llvm_ir, object_call_edges_correspond,
     object_link_corresponds_with_providers, object_symbol_surface, object_symbols_correspond,
-    publish, read_regular, write, ObjectAcceptance, ObjectRecheckData, RecordFamily,
-    MAX_COMPONENT_BYTES,
+    print_source_verification_failure, publish, read_regular, write, ObjectAcceptance,
+    ObjectRecheckData, RecordFamily, MAX_COMPONENT_BYTES,
 };
 use crate::linker;
 use mumei_core::native_bundle::{
@@ -131,7 +131,10 @@ fn compile_unit(
                 ..Default::default()
             },
         )
-        .map_err(|_| BundleError("source verification failed"))?;
+        .map_err(|error| {
+            print_source_verification_failure(&atom.name, &error);
+            BundleError("source verification failed")
+        })?;
         env.mark_verified(&atom.name);
         lowered.push(hir_atom);
         exports.insert(

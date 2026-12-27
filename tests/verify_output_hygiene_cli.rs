@@ -1,0 +1,178 @@
+use std::fs;
+use std::path::Path;
+use std::process::{Command, Output};
+
+fn mumei_command(current_dir: &Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_mumei"));
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().starts_with("MUMEI_") {
+            command.env_remove(name);
+        }
+    }
+    command.current_dir(current_dir);
+    command
+}
+
+fn run(current_dir: &Path, args: &[&str]) -> Output {
+    mumei_command(current_dir)
+        .args(args)
+        .output()
+        .expect("run mumei")
+}
+
+fn stdout(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+fn stderr(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+const SUCCESS_SOURCE: &str = r#"atom increment(n: i64) -> i64
+requires: n >= 0;
+ensures: result > n;
+effects: [];
+body: n + 1;
+"#;
+
+const REFUTED_SOURCE: &str = r#"atom withdraw(balance: i64, amount: i64) -> i64
+requires: balance >= 0 && amount >= 0;
+ensures: result >= 0;
+effects: [];
+body: balance - amount;
+"#;
+
+#[test]
+fn init_template_verifies_successfully() {
+    let dir = tempfile::tempdir().expect("create init test directory");
+
+    let init = run(dir.path(), &["init", "sample"]);
+    assert!(
+        init.status.success(),
+        "init failed\nstdout:\n{}\nstderr:\n{}",
+        stdout(&init),
+        stderr(&init)
+    );
+
+    let project = dir.path().join("sample");
+    let verify = run(&project, &["verify", "src/main.mm"]);
+    assert!(
+        verify.status.success(),
+        "generated project did not verify\nstdout:\n{}\nstderr:\n{}",
+        stdout(&verify),
+        stderr(&verify)
+    );
+    assert!(stdout(&verify).contains("'clamp': verified"));
+    assert!(!stderr(&verify).contains("[metrics]"));
+    let gitignore = fs::read_to_string(project.join(".gitignore")).expect("read .gitignore");
+    for ignored in [".mumei/", "report.json", "cross_spec.json"] {
+        assert!(gitignore.lines().any(|line| line == ignored));
+    }
+}
+
+#[test]
+fn successful_verification_hides_internal_metrics_by_default() {
+    let dir = tempfile::tempdir().expect("create verify test directory");
+    let input = dir.path().join("input.mm");
+    fs::write(&input, SUCCESS_SOURCE).expect("write input");
+
+    let verify = run(
+        dir.path(),
+        &[
+            "verify",
+            input.to_str().expect("utf8 input path"),
+            "--report-dir",
+            dir.path().to_str().expect("utf8 report path"),
+        ],
+    );
+
+    assert!(
+        verify.status.success(),
+        "verify failed\nstdout:\n{}\nstderr:\n{}",
+        stdout(&verify),
+        stderr(&verify)
+    );
+    assert!(!stderr(&verify).contains("[metrics]"));
+}
+
+#[test]
+fn verification_metrics_are_available_through_explicit_debug_opt_in() {
+    let dir = tempfile::tempdir().expect("create verify test directory");
+    let input = dir.path().join("input.mm");
+    fs::write(&input, SUCCESS_SOURCE).expect("write input");
+
+    let output = mumei_command(dir.path())
+        .env("MUMEI_ENABLE_VERIFICATION_METRICS", "1")
+        .args([
+            "verify",
+            input.to_str().expect("utf8 input path"),
+            "--report-dir",
+            dir.path().to_str().expect("utf8 report path"),
+        ])
+        .output()
+        .expect("run mumei");
+
+    assert!(
+        output.status.success(),
+        "verify failed\nstdout:\n{}\nstderr:\n{}",
+        stdout(&output),
+        stderr(&output)
+    );
+    assert!(stderr(&output).contains("[metrics] atom 'increment'"));
+}
+
+#[test]
+fn refuted_atom_prints_counterexample_values_without_debug_structures() {
+    let dir = tempfile::tempdir().expect("create verify test directory");
+    let input = dir.path().join("input.mm");
+    fs::write(&input, REFUTED_SOURCE).expect("write input");
+
+    let verify = run(
+        dir.path(),
+        &[
+            "verify",
+            input.to_str().expect("utf8 input path"),
+            "--report-dir",
+            dir.path().to_str().expect("utf8 report path"),
+        ],
+    );
+    let stdout = stdout(&verify);
+    let stderr = stderr(&verify);
+
+    assert_eq!(
+        verify.status.code(),
+        Some(1),
+        "unexpected status\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    assert!(stdout.contains("counterexample inputs for 'withdraw'"));
+    assert!(!stdout.contains("LossEntry {"));
+    assert!(!stdout.contains("LossComponent {"));
+    assert!(!stderr.contains("[metrics]"));
+}
+
+#[test]
+fn json_stdout_stays_machine_readable_without_metrics_noise() {
+    let dir = tempfile::tempdir().expect("create verify test directory");
+    let input = dir.path().join("input.mm");
+    fs::write(&input, SUCCESS_SOURCE).expect("write input");
+
+    let verify = run(
+        dir.path(),
+        &[
+            "verify",
+            input.to_str().expect("utf8 input path"),
+            "--json",
+            "--report-dir",
+            dir.path().to_str().expect("utf8 report path"),
+        ],
+    );
+
+    assert!(
+        verify.status.success(),
+        "verify failed\nstdout:\n{}\nstderr:\n{}",
+        stdout(&verify),
+        stderr(&verify)
+    );
+    serde_json::from_slice::<serde_json::Value>(&verify.stdout).expect("valid stdout JSON");
+    assert!(!stderr(&verify).contains("[metrics]"));
+}

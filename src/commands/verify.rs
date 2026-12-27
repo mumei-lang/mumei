@@ -1007,6 +1007,36 @@ fn first_error_line(error_text: &str) -> String {
         .to_string()
 }
 
+fn format_counterexample_inputs(
+    counter_example: &std::collections::HashMap<String, serde_json::Value>,
+) -> String {
+    let mut assignments: Vec<_> = counter_example.iter().collect();
+    assignments.sort_by_key(|(name, _)| name.as_str());
+    assignments
+        .iter()
+        .map(|(name, value)| format!("{name} = {value}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn reconstruction_loss_human_summary(name: &str, loss: &ReconstructionLoss) -> String {
+    let (violated_property, counter_example) = loss
+        .loss_vector
+        .first()
+        .map(|entry| (&entry.violated_property, &entry.counter_example))
+        .unwrap_or((&loss.violated_property, &loss.counter_example));
+    let violated_property = violated_property
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let inputs = format_counterexample_inputs(counter_example);
+    if inputs.is_empty() {
+        format!("reconstruction loss for '{name}': violates `{violated_property}`")
+    } else {
+        format!("counterexample inputs for '{name}': {inputs} (violates `{violated_property}`)")
+    }
+}
+
 struct AssuranceRefreshInputs<'a> {
     atom_refs: &'a [&'a parser::Atom],
     module_env: &'a verification::ModuleEnv,
@@ -1853,10 +1883,7 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
             if z3_result == "sat" {
                 if let Some(loss) = reconstruction_loss {
                     if !ctx.quiet_output {
-                        println!(
-                            "  🧭 Reconstruction loss for '{}': {:?}",
-                            name, loss.loss_vector
-                        );
+                        println!("  🧭 {}", reconstruction_loss_human_summary(name, &loss));
                     }
                     ctx.reconstruction_losses.insert(name.to_string(), loss);
                 }

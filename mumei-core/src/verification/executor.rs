@@ -423,8 +423,14 @@ impl VerificationMetrics {
         super::phase_artifacts::complete_phase(name);
     }
 
-    /// Print metrics to stderr (for --verbose / debug output).
+    /// Print metrics to stderr only when explicitly requested for debugging.
     pub fn print_summary(&self) {
+        let enabled = std::env::var("MUMEI_ENABLE_VERIFICATION_METRICS")
+            .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
+            .unwrap_or(false);
+        if !enabled {
+            return;
+        }
         eprintln!("  [metrics] atom '{}' verification phases:", self.atom_name);
         for (name, dur) in &self.phase_times {
             eprintln!("    {}: {:.3}ms", name, dur.as_secs_f64() * 1000.0);

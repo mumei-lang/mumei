@@ -33,6 +33,7 @@ max_unroll = 3
 [proof]
 cache = true
 timeout_ms = 10000
+# Cross-contract consistency checks write cross_spec.json.
 cross_spec_verify = true
 [effects]
 # allowed = ["Log", "FileRead"]
@@ -47,9 +48,12 @@ cross_spec_verify = true
 dist/
 *.ll
 
-# Verification cache (regenerated automatically)
+# Verification reports and caches (regenerated automatically)
+.mumei/
 .mumei_build_cache
 .mumei_cache
+report.json
+cross_spec.json
 
 # OS files
 .DS_Store
@@ -62,7 +66,7 @@ Thumbs.db
 "#;
     fs::write(project_dir.join(".gitignore"), gitignore_content).unwrap();
 
-    // src/main.mm — 充実したテンプレート（検証成功例 + 標準ライブラリ使用例）
+    // src/main.mm — 充実したテンプレート（検証成功例）
     let main_content = format!(
         r#"// =============================================================
 // {} — Mumei Project
@@ -75,8 +79,6 @@ Thumbs.db
 //   mumei build src/main.mm -o dist/output
 //   mumei verify src/main.mm
 //   mumei check src/main.mm
-
-import "std/option" as option;
 
 // --- 精緻型（Refinement Type） ---
 // 型に述語制約を付与し、Z3 で自動検証します
@@ -111,9 +113,9 @@ requires:
 ensures:
     result >= min_val && result <= max_val;
 body: {{
-    if value < min_val then min_val
-    else if value > max_val then max_val
-    else value
+    if value < min_val {{ min_val }} else {{
+        if value > max_val {{ max_val }} else {{ value }}
+    }}
 }};
 
 // --- スタック操作（契約による安全性保証） ---
@@ -150,8 +152,8 @@ body: {{
     println!();
     println!("Get started:");
     println!("  cd {}", name);
-    println!("  mumei build src/main.mm -o dist/output");
     println!("  mumei verify src/main.mm");
+    println!("  mumei build src/main.mm -o dist/output");
     println!("  mumei check src/main.mm");
     println!("  mumei inspect                           # inspect environment");
 }
