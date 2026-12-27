@@ -276,7 +276,7 @@ The immediate actions are tracked as implementation issues and must remain small
 6. implement the first persona-specific usability/adoption surface
    ([#3239](https://github.com/mumei-lang/mumei/issues/3239)), using the analysis
    in [#3238](https://github.com/mumei-lang/mumei/issues/3238) as its source.
-   **U0/U1 — In review:** [#3242](https://github.com/mumei-lang/mumei/pull/3242)
+   **U0/U1 implementation:** [#3242](https://github.com/mumei-lang/mumei/pull/3242)
    pins the first-run UX baseline and [#3243](https://github.com/mumei-lang/mumei/pull/3243)
    implements the initial first-run and output-hygiene slice.
 
