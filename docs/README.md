@@ -82,6 +82,7 @@ This index assigns every top-level Markdown document in `docs/` to one category.
 - [Diagnostics](https://github.com/mumei-lang/mumei/blob/develop/docs/DIAGNOSTICS.md) — Diagnostic structure and multi-span reporting.
 - [Diagnostic Fix Catalog](https://github.com/mumei-lang/mumei/blob/develop/docs/DIAGNOSTIC_FIX_CATALOG.md) — Interpret structured feedback and select repair actions.
 - [Verification Patterns](https://github.com/mumei-lang/mumei/blob/develop/docs/PATTERNS.md) — Practical patterns for writing verifiable programs.
+- [State-Transition Model Interoperability](https://github.com/mumei-lang/mumei/blob/develop/docs/MODEL_INTEROP.md) — Map TLA+/Quint state invariants and actions to Mumei atom contracts.
 - [Feature Matrix](https://github.com/mumei-lang/mumei/blob/develop/docs/FEATURES.md) — Current language, verifier, emitter, and tooling feature inventory.
 - [Standard Library](https://github.com/mumei-lang/mumei/blob/develop/docs/STDLIB.md) — Standard-library modules and their interfaces.
 - [Toolchain](https://github.com/mumei-lang/mumei/blob/develop/docs/TOOLCHAIN.md) — CLI commands, package management, and CI/release workflow.
