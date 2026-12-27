@@ -283,7 +283,7 @@ fn trusted_atoms_are_not_rendered_as_deductively_verified() {
     );
     assert!(
         stdout.contains(
-            "trusted/unverified atoms are accepted boundaries, not deductively verified bodies"
+            "trusted/unverified atoms are explicit trust boundaries, not caller-trusted deductive evidence"
         ),
         "{stdout}"
     );
@@ -302,7 +302,7 @@ fn unverified_atoms_distinguish_checked_contracts_from_caller_trust() {
     );
     assert!(
         stdout.contains(
-            "'legacy_identity': unverified ⚠️ [scope: declared unverified; i64=int/unbounded, f64=exact-rational, effects=none; solver-checked contract evidence is not accepted as caller trust]"
+            "'legacy_identity': unverified ⚠️ [scope: declared unverified; i64=int/unbounded, f64=exact-rational, effects=none; solver-checked evidence is not accepted as caller trust]"
         ),
         "{stdout}"
     );

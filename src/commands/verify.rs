@@ -1789,7 +1789,7 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
                             "no nontrivial contract/body obligation checked".to_string()
                         } else {
                             format!(
-                                "{atom_scope}; solver-checked contract evidence is not accepted as caller trust"
+                                "{atom_scope}; solver-checked evidence is not accepted as caller trust"
                             )
                         };
                         println!(
@@ -5383,7 +5383,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
             })
             .count();
         let verification_breakdown = if trusted + unverified_declared > 0 {
-            " (trusted/unverified atoms are accepted boundaries, not deductively verified bodies)"
+            " (trusted/unverified atoms are explicit trust boundaries, not caller-trusted deductive evidence)"
         } else {
             ""
         };

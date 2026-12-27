@@ -161,8 +161,8 @@ fn likely_cause(feedback: &StructuredFeedback, report: Option<&Value>) -> String
     }
 }
 
-fn next_actions(feedback: &StructuredFeedback) -> Vec<&'static str> {
-    if feedback.error_type.as_deref() == Some("cover_unreachable") {
+fn next_actions(feedback: &StructuredFeedback, cover_unreachable: bool) -> Vec<&'static str> {
+    if cover_unreachable {
         return vec![
             "compare the cover predicate with states reachable under requires and the body",
             "correct the cover predicate, or relax requires / adjust the body when the state should be reachable",
@@ -333,7 +333,7 @@ pub(crate) fn failure_triage_lines(
         likely_cause(feedback, report)
     ));
     lines.push("    next actions:".to_string());
-    for (index, action) in next_actions(feedback).iter().enumerate() {
+    for (index, action) in next_actions(feedback, cover_unreachable).iter().enumerate() {
         lines.push(format!("      {}. {action}", index + 1));
     }
     lines
