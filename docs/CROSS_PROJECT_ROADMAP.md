@@ -535,6 +535,51 @@ specification validity is handled by the `mumei-demo` formalization-support
 gate and recorded human judgment; developer-facing summaries remain under the
 Claim Book and existing developer-experience items.
 
+#### Nested datatype and indexed-invariant research candidates (not yet scheduled)
+
+The [nested datatype literature review](analysis/2026-12-27-nested-datatypes.md)
+is relevant to Semantic Depth, but it does not create a new implementation
+wave. Its immediate use is conceptual: recursive structure often needs an
+indexed family of invariants rather than one global contract, and kernel-side
+checking often becomes easier when non-uniform recursive structure is
+elaborated into an indexed inductive representation the kernel already
+accepts. This is design input to S1/S2/S5, not a
+request to add polymorphic recursion, generalized nested datatypes or a new
+surface type system now.
+
+If this line is revisited, evaluate it in this order:
+
+| Priority | Candidate | Primary owner | Purpose | Boundary |
+| ---: | --- | --- | --- | --- |
+| 1 | Indexed invariant-family probe | `mumei`, `mumei-lean` | Test whether one small recursive or syntax-shaped obligation can be represented as an indexed invariant family and elaborated into existing solver/kernel obligations. | Design memo only; no syntax, schema, verdict or proof-grade change. |
+| 2 | Kernel elimination feasibility | `mumei-lean` | Assess whether eliminators or induction principles for that indexed encoding can be generated or reused inside the independent-kernel path. | No certificate promotion, kernel-backend expansion or claim-graph upgrade. |
+| 3 | Well-scoped syntax and substitution profiles | `mumei-demo`, `mumei-lean` | Evaluate binder/syntax-shaped examples as a later field corpus where capture, scope and substitution invariants matter. | Deferred until the deterministic scalar beachhead demonstrates useful discrimination. |
+| 4 | Structure-invariant data profiles | `mumei-demo` | Evaluate balanced/persistent data-structure examples whose shape invariants are part of the specification. | Deferred; not an initial beachhead and not a broad data-structure library commitment. |
+| 5 | Structure-preserving optimization claims | `mumei` | Consider whether future fold/fusion-style transformations can expose explicit `checked` / `assumed` / `unchecked` claim-graph edges. | Do not rewrite the toolchain as a verified compiler or prioritize optimization before semantic depth is consumable. |
+
+After the initial Mumei applicability probe, this ordering preserves the
+review's application priority: kernel/proof-assistant automation first, then
+well-scoped syntax and compiler verification, structure-invariant data profiles
+and structure-preserving optimization.
+Numerical, cyclic/shared, hardware and parallel uses remain exploratory rather
+than scheduled adoption targets.
+
+Guardrails for that future review:
+
+- Do not treat nested datatypes as a replacement for dependent or refinement
+  types, or as a general-purpose language expansion.
+- Do not assume that generated elimination or induction principles make proof
+  search automatic; finding sufficiently strong generalized lemmas remains a
+  human/agent problem.
+- Do not claim runtime performance benefits from type-level structure alone;
+  erasure, specialization, allocation and memory layout need separate evidence.
+- Do not expose raw index encodings in user-facing contracts unless the
+  surface-to-index correspondence is checked, versioned and reflected in the
+  claim graph.
+- Numerical self-similar structures, cyclic/shared structures, hardware and
+  parallel DSL applications remain exploratory and are not adoption
+  beachheads.
+
 ### Wave 2 explicit result-contract routing follow-up
 
 Agent's opt-in C04/C11 planner now supports an optional exact `ResultContract`
