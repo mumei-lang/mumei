@@ -31,6 +31,8 @@ mumei verify withdraw.mm
 ## Go deeper
 
 - [CLI guide](docs/CLI.md) · [Full command and option reference](docs/CLI_REFERENCE.md)
+- [Replay a scalar counterexample](docs/CLI.md#replay-a-scalar-counterexample) with `--emit repro`, or open the Failure Explainer from the **Verification** CodeLens in [VS Code](editors/vscode/README.md).
+- [Adopter decision pack](docs/ADOPTER_DECISION_PACK.md) · [State-transition model interoperability](docs/MODEL_INTEROP.md)
 - [Language guide](docs/LANGUAGE.md) · [Scalar examples](https://mumei-lang.github.io/mumei/docs/scalar-examples/) · [Examples](docs/EXAMPLES.md) · [Evidence and trust boundary](docs/VERIFICATION_NATIVE.md)
 - [Ecosystem and documentation index](docs/README.md) · [Docs site](https://mumei-lang.github.io/mumei/) · [Paper](https://mumei-lang.github.io/mumei/paper/)
 
