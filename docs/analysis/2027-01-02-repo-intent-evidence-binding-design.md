@@ -79,11 +79,14 @@ an aggregate score; evidence for one claim never promotes another.
   to its atom and explicit `effect_pre` / `effect_post`. Distinguish declared
   operation transitions from whole-atom pre/post steps. Use the verifier's
   effect-conformance evidence for the actual `.mm` bodies and
-  [`cross_spec.json`](../REPORT_SCHEMA.md#cross_specjson-schema) for the
-  cross-specification checks in that run. A clean report alone proves neither
-  body conformance nor entry-point coverage. Record which checks ran and
-  their limits; an analysis skip, ambiguous transition or missing pre/post
-  must not pass this binding. Follow the
+  [`cross_spec.json`](../REPORT_SCHEMA.md#cross_specjson-schema) for specific
+  results such as `contract_consistency` for a named caller/callee pair.
+  Inferred `global_invariants` are not declared or proven invariants, and
+  the report's atom dependency graph is not the repository build graph.
+  A clean report alone proves neither body conformance nor entry-point
+  coverage. Record which checks ran and their limits; a session-analysis
+  skip, skipped body-conformance check, ambiguous transition or missing
+  pre/post must not pass this binding. Follow the
   [state-machine projection policy](2026-12-25-state-machine-protocol-projection-policy.md)
   when distinguishing conformance from session analysis. If the entry point
   is host code, bind its correspondence as a separate edge, not as a consequence
@@ -98,8 +101,8 @@ an aggregate score; evidence for one claim never promotes another.
   consistency, not intent fidelity. A passing test, useful negative control,
   or approved intent record does not establish equivalence to the host code.
 
-The following JSON is illustrative and unregistered. It describes references
-and gaps, not a proposed wire format or a producer-reported verdict.
+This example uses fictional paths and placeholder values. It shows references
+and gaps, not a registered schema, proposed wire format or producer verdict.
 
 ```json
 {
@@ -112,8 +115,17 @@ and gaps, not a proposed wire format or a producer-reported verdict.
   "predicate": "The listed entry point enforces the referenced effect rule",
   "subject": {
     "profile": "<declared build and semantic scope>",
-    "host": ["ledger/entry.go", "ledger.Submit", "<source digest>"],
-    "contract": ["spec/ledger.mm", "submit", "Ledger", "<source digest>"]
+    "host": {
+      "path": "ledger/entry.go",
+      "symbol": "ledger.Submit",
+      "digest": "<host source digest>"
+    },
+    "contract": {
+      "path": "spec/ledger.mm",
+      "atom": "submit",
+      "effect": "Ledger",
+      "digest": "<.mm source digest>"
+    }
   },
   "evidence": {
     "source_contract": "<pinned Proof Certificate entry and Claim Book row>",
@@ -138,7 +150,9 @@ and gaps, not a proposed wire format or a producer-reported verdict.
 For repository checks, the trusted computing base includes snapshot and digest
 handling, build-scope selection, source/build readers and resolvers, graph or
 subject derivation, and the checker and consumer policy that interpret the
-predicate and coverage. Each claim discloses which of those it relies on. Test
+predicate and coverage. Each claim discloses which of those it relies on. A
+producer-supplied inventory is an input, not a trusted assertion of coverage;
+the consumer's resolver and coverage checks define the checked scope. Test
 or observation claims additionally rely on their harness, fixtures or oracle
 and execution environment. Human review is trusted for interpretation of
 intent, not as a semantic checker. The function-level trusted base remains the
@@ -157,17 +171,23 @@ check cannot remove those premises or add trust to an unchecked edge.
    the semantic profile, bounds, checker and toolchain versions and effective
    configuration and policy. A path, branch, timestamp or symbol name alone
    is not an identity.
-2. **Pin each evidence item.** Name its artifact digest and the exact
-   obligation, certificate entry, report check or Claim Book row it supports.
+2. **Pin each evidence item.** Name its artifact digest and its exact
+   obligation, certificate entry, report check or Claim Book row. Verify
+   that the referenced result applies to this claim revision, resolved
+   subject and scope. Unreferenced evidence, evidence for another subject
+   and evidence for a narrower domain cannot discharge the claim as stated.
    Bind a projected Assurance Matrix row to its Claim Book and the inputs
    consumed to produce it, including the Proof Certificate and any
    correspondence or other evidence actually used. Record producer,
    invocation or generation procedure and review provenance separately from
    the byte pins; matching digests establish identity only, not producer
    authenticity, checker completion or validity.
-3. **Re-resolve before reuse.** A file edit, a moved, renamed or deleted
-   symbol, a change in ownership, dependencies, enabled targets, generated
-   inputs, build configuration, a `.mm` contract or its dependencies,
+3. **Re-resolve before reuse.** Re-expand selectors and derive the current
+   input inventory and dependency closure; checking hashes of only the
+   previously listed files would miss new files or entry points. A file edit,
+   a moved, renamed or deleted symbol, a change in ownership, dependencies,
+   enabled targets, generated inputs, build configuration, a `.mm` contract
+   or its dependencies,
    toolchain or semantics version, checker, bounds or policy, an intent
    revision, a changed test, or replaced, stale or orphaned evidence can
    invalidate the prior binding. A known mismatch or orphan is `stale`;
@@ -182,8 +202,11 @@ check cannot remove those premises or add trust to an unchecked edge.
    procedure. For Proof Certificate acceptance use the existing strict
    `mumei verify-cert <certificate> <input> --strict` path with the intended
    policy. A fresh Claim Book or matrix row is a projection, not independent
-   acceptance. Missing, unfamiliar or incomplete evidence remains explicit;
-   producer prose cannot supply a missing check.
+   acceptance. A positive claim requires all its required checks to establish
+   their respective predicates at the declared scope. For example, current
+   conformance of the listed atoms does not establish that every in-scope
+   entry point was listed. Missing, unfamiliar or incomplete evidence remains
+   explicit; producer prose cannot supply a missing check.
 5. **Keep correspondence separate.** Following the
    [Beachhead Profile](../BEACHHEAD_PROFILE.md#admission-boundary), host-to-`.mm`
    correspondence stays `unchecked` unless separately supported. Any
