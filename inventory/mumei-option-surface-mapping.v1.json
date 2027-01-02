@@ -19290,6 +19290,52 @@
       }
     },
     {
+      "surface_id": "cli:claims:option:assurance_rendering",
+      "canonical_id": "mumei.cli.claims.assurance_rendering",
+      "surface_kind": "cli_option",
+      "spelling": "--assurance-rendering",
+      "surface_spellings": [
+        "--assurance-rendering"
+      ],
+      "aliases": [],
+      "lifecycle_state": "active",
+      "stability_state": "stable",
+      "inventory_state": "inventoried",
+      "capabilities": [],
+      "effect_facets": [
+        "operational.general"
+      ],
+      "evidence_identity_roles": [
+        "operational_only"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "static surface existence; verify --proof-cert emits runtime provenance via mumei.runtime-effective-configuration/v1",
+        "applicable_capabilities": [],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "explicit_cli"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "clap_introspection",
+        "detail": "claims assurance_rendering"
+      },
+      "command_path": "claims",
+      "value_shape": {
+        "required": false,
+        "takes_value": true,
+        "action": "Set",
+        "default_values": [],
+        "possible_values": [
+          "machine",
+          "practitioner",
+          "adopter"
+        ]
+      }
+    },
+    {
       "surface_id": "cli:claims:option:trust_inventory",
       "canonical_id": "mumei.cli.claims.trust_inventory",
       "surface_kind": "cli_option",

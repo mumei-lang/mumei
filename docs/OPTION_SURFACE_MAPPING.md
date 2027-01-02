@@ -10,7 +10,7 @@ This is static producer-local mapping, not runtime effective configuration evide
 | Surface kind | Count |
 |---|---:|
 | `cli_command` | 82 |
-| `cli_option` | 309 |
+| `cli_option` | 310 |
 | `cli_positional` | 91 |
 | `config_key` | 25 |
 | `environment_variable` | 57 |

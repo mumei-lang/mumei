@@ -1,11 +1,11 @@
 use crate::pipeline::{read_source_file, try_load_and_prepare_with_full_options_and_persistence};
-use mumei_core::claimbook::assurance_matrix;
 use mumei_core::claimbook::dual_checker::{self, Blocker};
 use mumei_core::claimbook::external_check::{
     CurrentInputs, ExternalCheckClaim, ExternalCheckProjection,
 };
 use mumei_core::claimbook::trust_gate::TrustGate;
 use mumei_core::claimbook::trust_inventory::TrustInventory;
+use mumei_core::claimbook::{assurance_matrix, assurance_rendering};
 use mumei_core::claimbook::{
     attach_controls, attach_observations, attach_transformation_cells, create_claimbook,
     fails_discrimination_gate, limiting_premises_text, refresh_upper_summary,
@@ -35,12 +35,14 @@ const MAX_EXTERNAL_CHECK_INPUT_BYTES: u64 = 32 * 1024 * 1024;
 const CLAIMBOOK_JSON: &str = "claimbook.json";
 const TRUST_INVENTORY_JSON: &str = "trust-inventory.json";
 const CLAIMBOOK_MARKDOWN: &str = "CLAIMBOOK.md";
+const ASSURANCE_RENDERING_JSON: &str = "assurance-rendering.json";
 
 pub(crate) struct ClaimsOptions<'a> {
     pub(crate) cert_arg: Option<&'a str>,
     pub(crate) allow_lean_verified: bool,
     pub(crate) format: &'a str,
     pub(crate) out_dir: &'a str,
+    pub(crate) assurance_rendering: Option<&'a str>,
     pub(crate) trust_inventory: bool,
     pub(crate) trust_baseline: Option<&'a str>,
     pub(crate) trust_approvals: Option<&'a str>,
@@ -315,6 +317,7 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
         allow_lean_verified,
         format,
         out_dir,
+        assurance_rendering: assurance_rendering_arg,
         trust_inventory,
         trust_baseline,
         trust_approvals,
@@ -352,6 +355,18 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
         };
         Some(parsed)
     };
+    let rendering_audience = match assurance_rendering_arg {
+        Some(value) => match assurance_rendering::Audience::parse(value) {
+            Some(audience) => Some(audience),
+            None => {
+                eprintln!(
+                    "❌ --assurance-rendering must be one of: machine, practitioner, adopter"
+                );
+                std::process::exit(super::verify::EXIT_INPUT_ERROR);
+            }
+        },
+        None => None,
+    };
     let output_dir = Path::new(out_dir);
     let write_json = matches!(format, "json" | "both");
     let write_markdown = matches!(format, "md" | "both");
@@ -362,6 +377,7 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
             TRUST_INVENTORY_JSON,
         ),
         (write_markdown, CLAIMBOOK_MARKDOWN),
+        (rendering_audience.is_some(), ASSURANCE_RENDERING_JSON),
     ];
     for (enabled, artifact) in report_outputs {
         if enabled
@@ -561,6 +577,7 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
         std::process::exit(super::verify::EXIT_INTERNAL_ERROR);
     }
 
+    let mut claimbook_json_sha256: Option<String> = None;
     if write_json {
         let path = output_dir.join(CLAIMBOOK_JSON);
         let json = match serde_json::to_string_pretty(&ClaimBookReport {
@@ -573,6 +590,7 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
                 std::process::exit(super::verify::EXIT_INTERNAL_ERROR);
             }
         };
+        claimbook_json_sha256 = Some(sha256(json.as_bytes()));
         if let Err(error) = fs::write(&path, json) {
             eprintln!("❌ Could not write '{}': {error}", path.display());
             std::process::exit(super::verify::EXIT_INTERNAL_ERROR);
@@ -594,6 +612,59 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
             eprintln!("❌ Could not write '{}': {error}", path.display());
             std::process::exit(super::verify::EXIT_INTERNAL_ERROR);
         }
+    }
+    if let Some(audience) = rendering_audience {
+        let (matrix_artifact_path, matrix_artifact_sha256, matrix_artifact_description) =
+            if let Some(digest) = claimbook_json_sha256 {
+                (Some(CLAIMBOOK_JSON.to_owned()), Some(digest), None)
+            } else {
+                let matrix_bytes = match serde_json::to_vec(&matrix) {
+                    Ok(bytes) => bytes,
+                    Err(error) => {
+                        eprintln!("❌ Could not serialize Assurance Matrix: {error}");
+                        std::process::exit(super::verify::EXIT_INTERNAL_ERROR);
+                    }
+                };
+                (
+                    None,
+                    Some(sha256(&matrix_bytes)),
+                    Some(
+                        "in-memory mumei.assurance-matrix/v1 projection (claimbook.json not written under --format md)"
+                            .to_owned(),
+                    ),
+                )
+            };
+        let cert_sha256 = cert
+            .as_ref()
+            .and_then(|_| fs::read(&cert_path).ok())
+            .map(|bytes| sha256(&bytes));
+        let ctx = assurance_rendering::RenderingContext {
+            matrix_artifact_path,
+            matrix_artifact_sha256,
+            matrix_artifact_description,
+            input_sha256: Some(sha256(source.as_bytes())),
+            certificate_path: cert.as_ref().map(|_| cert_path.display().to_string()),
+            certificate_sha256: cert_sha256,
+            producer_version: Some(env!("CARGO_PKG_VERSION").to_owned()),
+        };
+        let rendering = assurance_rendering::project(&book, &matrix, audience, &ctx);
+        let path = output_dir.join(ASSURANCE_RENDERING_JSON);
+        let json = match serde_json::to_string_pretty(&rendering) {
+            Ok(json) => json,
+            Err(error) => {
+                eprintln!("❌ Could not serialize Assurance Rendering: {error}");
+                std::process::exit(super::verify::EXIT_INTERNAL_ERROR);
+            }
+        };
+        if let Err(error) = fs::write(&path, json) {
+            eprintln!("❌ Could not write '{}': {error}", path.display());
+            std::process::exit(super::verify::EXIT_INTERNAL_ERROR);
+        }
+        println!(
+            "Assurance Rendering ({}): {}",
+            audience.as_str(),
+            path.display()
+        );
     }
 
     println!("Assurance Matrix rows: {}", matrix.counts());

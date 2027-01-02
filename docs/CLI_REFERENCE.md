@@ -85,7 +85,7 @@ description: "Generated exhaustive reference for visible Mumei commands, argumen
 | `mumei infer-effects` | 0 | Infer required effects for all atoms (JSON output, for MCP integration) |
 | `mumei infer-contracts` | 0 | Infer contracts (requires/ensures) for all atoms (JSON output, Plan 13) |
 | `mumei verify-cert` | 7 | Verify a proof certificate against current source |
-| `mumei claims` | 19 | Summarize atom evidence and its freshness in a Claim Book |
+| `mumei claims` | 20 | Summarize atom evidence and its freshness in a Claim Book |
 | `mumei controls` | 3 | Check whether atom contracts reject deterministic implementation mutations |
 | `mumei observe` | 2 | Check harvested examples, relations, rejections, and property tests against atom contracts |
 | `mumei charter` | 0 | Lock or check human-owned charter contracts |
@@ -1868,6 +1868,7 @@ Usage: mumei claims [OPTIONS] <INPUT>
 | `--allow-lean-verified` | false | — | Accept current Lean-verified certificate evidence |
 | `--format <FORMAT>` | both | json, md, both | Output format: json, md, or both |
 | `--out-dir <OUT_DIR>` | . | — | Directory for Claim Book artifacts (default: current directory) |
+| `--assurance-rendering <AUDIENCE>` | — | machine, practitioner, adopter | Emit a mumei.assurance-rendering/v1 projection artifact (`assurance-rendering.json`) for the chosen audience |
 | `--trust-inventory` | false | — | Inventory trust boundaries by module and list their dependent atoms |
 | `--trust-baseline <PATH>` | — | — | Require approval for additions to this trust inventory baseline (implies --trust-inventory) |
 | `--trust-approvals <PATH>` | — | — | Approval records for added trust boundaries (requires --trust-baseline) |

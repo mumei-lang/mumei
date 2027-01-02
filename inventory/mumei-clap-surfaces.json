@@ -6609,6 +6609,26 @@
           "value_name": "OUT_DIR"
         },
         {
+          "action": "Set",
+          "default_values": [],
+          "help": "Emit a mumei.assurance-rendering/v1 projection artifact (`assurance-rendering.json`) for the chosen audience",
+          "help_heading": null,
+          "id": "assurance_rendering",
+          "kind": "option",
+          "long": "assurance-rendering",
+          "long_aliases": [],
+          "possible_values": [
+            "machine",
+            "practitioner",
+            "adopter"
+          ],
+          "required": false,
+          "short": null,
+          "short_aliases": [],
+          "takes_value": true,
+          "value_name": "AUDIENCE"
+        },
+        {
           "action": "SetTrue",
           "default_values": [
             "false"

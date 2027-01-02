@@ -6,7 +6,9 @@ evidence promotion, implementation approval, or host-language correspondence.
 from __future__ import annotations
 
 import json
+import os
 import re
+import subprocess
 from collections import Counter
 from copy import deepcopy
 from pathlib import Path
@@ -189,3 +191,66 @@ SCHEMA_MUTATION_CASES = schema_mutation_cases()
 )
 def test_schema_versioning_and_required_shape_mutations(name: str, document: dict) -> None:
     assert schema_errors(document), name
+
+
+def _find_mumei_binary() -> Path | None:
+    for candidate in (
+        ROOT / "target" / "debug" / "mumei",
+        ROOT / "target" / "release" / "mumei",
+    ):
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return candidate
+    return None
+
+
+@pytest.mark.parametrize("audience", ["machine", "practitioner", "adopter"])
+def test_cli_emitted_assurance_rendering_satisfies_schema_and_contract(
+    tmp_path: Path, audience: str
+) -> None:
+    binary = _find_mumei_binary()
+    if binary is None:
+        pytest.skip("compiled mumei binary not present in target/{debug,release}")
+
+    source = tmp_path / "sample.mm"
+    source.write_text(
+        "atom increment(n: i64) -> i64\n"
+        "  requires: n >= 0;\n"
+        "  ensures: result == n + 1;\n"
+        "  effects: [];\n"
+        "  body: n + 1;\n",
+        encoding="utf-8",
+    )
+    out_dir = tmp_path / f"out-{audience}"
+
+    verify_proc = subprocess.run(
+        [str(binary), "verify", "sample.mm", "--proof-cert"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert verify_proc.returncode == 0, verify_proc.stderr
+
+    claims_proc = subprocess.run(
+        [
+            str(binary),
+            "claims",
+            "sample.mm",
+            "--out-dir",
+            str(out_dir),
+            "--assurance-rendering",
+            audience,
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert claims_proc.returncode == 0, claims_proc.stderr
+
+    rendering_path = out_dir / "assurance-rendering.json"
+    assert rendering_path.is_file()
+    document = json.loads(rendering_path.read_text(encoding="utf-8"))
+    assert document["audience"] == audience
+    assert schema_errors(document) == []
+    assert contract_errors(document) == []
