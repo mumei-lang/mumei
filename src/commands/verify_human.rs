@@ -1,5 +1,6 @@
 use mumei_core::parser;
 use mumei_core::structured_feedback::{OutcomeClass, RepairValidationStatus, StructuredFeedback};
+use mumei_core::verification::{dropped_conjuncts, ContractView};
 use serde_json::Value;
 use std::path::Path;
 
@@ -67,38 +68,67 @@ fn loss_inputs(loss: &mumei_core::reconstruction_loss::ReconstructionLoss) -> (S
     (violated_property, format_inputs(counter_example))
 }
 
-pub(crate) fn clause_mode_boundary_lines(atom: &parser::Atom) -> Vec<String> {
-    let mut lines = Vec::new();
-    for (view, kind, impact) in [
+#[derive(PartialEq, Eq, serde::Serialize)]
+pub(crate) struct ClauseModeBoundary {
+    pub(crate) kind: &'static str,
+    pub(crate) mode: &'static str,
+    pub(crate) clause: String,
+    pub(crate) impact: &'static str,
+}
+
+pub(crate) fn clause_mode_boundaries(atom: &parser::Atom) -> Vec<ClauseModeBoundary> {
+    let mut boundaries = Vec::new();
+    for (view, kind, mode, impact) in [
         (
-            mumei_core::verification::ContractView::CallerRequires,
+            ContractView::CallerRequires,
             "requires",
+            "assume",
             "is a body assumption and not a caller obligation",
         ),
         (
-            mumei_core::verification::ContractView::BodyRequires,
+            ContractView::BodyRequires,
             "requires",
+            "check",
             "is a caller obligation and not a body assumption",
         ),
         (
-            mumei_core::verification::ContractView::BodyEnsures,
+            ContractView::BodyEnsures,
             "ensures",
+            "assume",
             "is a caller assumption and not a body proof obligation",
         ),
         (
-            mumei_core::verification::ContractView::CallerEnsures,
+            ContractView::CallerEnsures,
             "ensures",
+            "check",
             "is a body proof obligation and not a caller assumption",
         ),
     ] {
-        for clause in mumei_core::verification::dropped_conjuncts(atom, view) {
-            let line = format!("    clause boundary: {kind} `{clause}` {impact}");
-            if !lines.contains(&line) {
-                lines.push(line);
+        for clause in dropped_conjuncts(atom, view) {
+            let boundary = ClauseModeBoundary {
+                kind,
+                mode,
+                clause,
+                impact,
+            };
+            if !boundaries.contains(&boundary) {
+                boundaries.push(boundary);
             }
         }
     }
-    lines
+    boundaries
+}
+
+pub(crate) fn clause_mode_boundary_lines(atom: &parser::Atom) -> Vec<String> {
+    clause_mode_boundaries(atom)
+        .into_iter()
+        .map(|boundary| {
+            format!(
+                "    clause boundary: {} `{}` {}",
+                boundary.kind, boundary.clause, boundary.impact
+            )
+        })
+        .collect()
 }
 
 fn report_str<'a>(report: Option<&'a Value>, key: &str) -> Option<&'a str> {
