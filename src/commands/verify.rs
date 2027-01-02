@@ -5262,9 +5262,11 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
         });
         let report_path = atom_report_dir.join("report.json");
         // report.json only reflects the last atom. Keep the legacy JSON shape
-        // for homogeneous statuses, even if the normalized classes differ.
+        // for other homogeneous statuses, even if the normalized classes differ.
         let mixed_results = (failed > 0 || unverifiable > 0) && (verified > 0 || skipped > 0)
             || (failed > 0 && unverifiable > 0);
+        let multiple_inconclusive_atoms =
+            outcome == VerifyOutcome::Inconclusive && failed + unverifiable > 1;
         let run_status = match outcome {
             VerifyOutcome::Inconclusive if failed == 0 && unverifiable > 0 => "unverifiable",
             other => other.json_status(),
@@ -5287,9 +5289,11 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
             .iter()
             .chain(failure_diagnostics.iter())
             .collect();
-        let report_content =
-            (!mixed_results && !outcome_beyond_atom_results && report_path.exists())
-                .then(|| std::fs::read_to_string(&report_path));
+        let report_content = (!mixed_results
+            && !multiple_inconclusive_atoms
+            && !outcome_beyond_atom_results
+            && report_path.exists())
+        .then(|| std::fs::read_to_string(&report_path));
         let report = report_content
             .as_ref()
             .and_then(|result| result.as_ref().ok())

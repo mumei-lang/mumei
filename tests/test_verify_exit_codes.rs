@@ -797,6 +797,66 @@ fn counterexample_rejection_keeps_exit_code_one() {
 }
 
 #[test]
+fn json_summarizes_multiple_inconclusive_atoms_that_write_reports() {
+    let mixed_ensures = UNKNOWN_SRC.replace("!= z * z * z;", "!= z * z * z && result > 0;");
+    for (source, extra_args, expected_class, expected_failure_type) in [
+        (mixed_ensures.as_str(), &[][..], "timeout", None),
+        (
+            UNKNOWN_SRC,
+            &["--verifier-resource-limit", "10000"][..],
+            "resource_limit",
+            Some("resource_limit"),
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let source = format!("{source}{}", source.replace("fermat3", "fermat3_again"));
+        write(dir.path(), "case.mm", &source);
+        let mut args = vec!["--json", "--report-dir", ".", "case.mm"];
+        args.extend_from_slice(extra_args);
+        let output = verify(dir.path(), &args);
+        assert_exit(&output, EXIT_INCONCLUSIVE);
+        let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let report: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(dir.path().join("report.json")).expect("last atom writes a report"),
+        )
+        .unwrap();
+        assert_eq!(report["atom"], "fermat3_again", "{report}");
+        assert_eq!(report["status"], "inconclusive", "{report}");
+        assert_eq!(payload["status"], "inconclusive", "{payload}");
+        assert_eq!(payload["exit_code"], EXIT_INCONCLUSIVE, "{payload}");
+        assert_eq!(payload["outcome_class"], expected_class, "{payload}");
+        assert_eq!(payload["failed"], 2, "{payload}");
+        for count in ["verified", "unverifiable", "skipped", "skipped_clauses"] {
+            assert_eq!(payload[count], 0, "{count}: {payload}");
+        }
+        assert_eq!(
+            payload["failure_type"].as_str(),
+            expected_failure_type,
+            "{payload}"
+        );
+        let diagnostics = payload["diagnostics"].as_array().expect("run diagnostics");
+        for name in ["fermat3", "fermat3_again"] {
+            assert!(
+                diagnostics.iter().any(|entry| entry["atom"] == name),
+                "{payload}"
+            );
+        }
+        let feedback = payload["structured_feedback"]
+            .as_array()
+            .expect("run feedback");
+        assert_eq!(feedback.len(), 2, "{payload}");
+        for entry in feedback {
+            assert_eq!(entry["outcome_class"], expected_class, "{entry}");
+            assert_eq!(
+                entry["error_type"].as_str(),
+                expected_failure_type,
+                "{entry}"
+            );
+        }
+    }
+}
+
+#[test]
 fn json_run_status_matches_exit_code_in_both_atom_orders() {
     let dir = tempfile::tempdir().unwrap();
     let budget = format!(
