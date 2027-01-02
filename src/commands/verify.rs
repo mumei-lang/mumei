@@ -1261,25 +1261,19 @@ fn refresh_assurance_classification(
 }
 
 fn failure_classification_for_diagnostic(
-    output_dir: &Path,
-    atom_name: &str,
+    report: Option<&serde_json::Value>,
+    error: &verification::MumeiError,
     error_text: &str,
     is_encoding_error: bool,
 ) -> (Option<String>, Option<String>) {
     if is_encoding_error {
         return (Some(verification::FAILURE_ENCODING_ERROR.to_string()), None);
     }
-    let report = std::fs::read_to_string(output_dir.join("report.json"))
-        .ok()
-        .and_then(|contents| serde_json::from_str::<serde_json::Value>(&contents).ok())
-        .filter(|report| report["atom"].as_str() == Some(atom_name));
     let failure_type = report
-        .as_ref()
         .and_then(|report| report["failure_type"].as_str())
         .map(str::to_string)
-        .or_else(|| infer_failure_type_from_error_text(error_text).map(str::to_string));
+        .or_else(|| infer_failure_type_from_error(error, error_text).map(str::to_string));
     let violation_type = report
-        .as_ref()
         .and_then(|report| report["violation_type"].as_str())
         .map(str::to_string);
     (failure_type, violation_type)
@@ -1404,13 +1398,17 @@ fn verify_single_atom(atom: &parser::Atom, name: &str, ctx: &mut VerifyContext<'
     let diagnostic_start = ctx.diagnostics.len();
     let imported_contract_trusted = ctx.module_env.is_verified(name);
     verify_single_atom_inner(atom, name, ctx);
+    let cert_result = ctx.cert_results.get(name);
     let report = std::fs::read_to_string(ctx.output_dir.join("report.json"))
         .ok()
         .and_then(|contents| serde_json::from_str::<serde_json::Value>(&contents).ok())
-        .filter(|report| report["atom"].as_str() == Some(name));
+        .filter(|report| {
+            report["atom"].as_str() == Some(name)
+                && !(is_postcondition_refutation_report(report)
+                    && cert_result.is_some_and(|(result, _)| is_solver_inconclusive(result)))
+        });
     let failure_diagnostics = ctx.failure_diagnostics[failure_start..].to_vec();
     let diagnostics = ctx.diagnostics[diagnostic_start..].to_vec();
-    let cert_result = ctx.cert_results.get(name);
     sarif
         .borrow_mut()
         .collect_atom(super::verify_sarif::AtomFindings {
@@ -2104,10 +2102,18 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
                     ctx.loss_vectors.push(loss_vector);
                 }
             }
+            let report = if ctx.verifier_resource_limit.is_some() {
+                captured_report.filter(|report| report["atom"].as_str() == Some(name))
+            } else {
+                report_cleared
+                    .then(|| read_atom_report(ctx.output_dir, name))
+                    .flatten()
+            }
+            .filter(|report| report_matches_error(report, &e, &z3_result));
             let (failure_type, violation_type) = if status == "failed" {
                 failure_classification_for_diagnostic(
-                    ctx.output_dir,
-                    name,
+                    report.as_ref(),
+                    &e,
                     &error_text,
                     is_encoding_error,
                 )
@@ -2158,13 +2164,6 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
             let definite_rejection = status == "failed" && !is_solver_inconclusive(&z3_result);
             ctx.cert_results
                 .insert(name.to_string(), (z3_result.clone(), status.to_string()));
-            let report = if ctx.verifier_resource_limit.is_some() {
-                captured_report.filter(|report| report["atom"].as_str() == Some(name))
-            } else {
-                report_cleared
-                    .then(|| read_atom_report(ctx.output_dir, name))
-                    .flatten()
-            };
             if let Some(results) = report
                 .as_ref()
                 .and_then(|report| report.get("cover_results"))
@@ -2179,7 +2178,7 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
                 if is_encoding_error {
                     Some(verification::FAILURE_ENCODING_ERROR)
                 } else {
-                    infer_failure_type_from_error_text(&error_text)
+                    infer_failure_type_from_error(&e, &error_text)
                 },
                 &e,
             );
@@ -2296,7 +2295,9 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
                     );
                 }
                 feedback.attach_outcome(&mut report);
-                if let Some(envelope) = report.get_mut("structured_feedback") {
+                if report["status"] == "inconclusive" && report.get("failure_type").is_none() {
+                    report["structured_feedback"] = serde_json::json!(&feedback);
+                } else if let Some(envelope) = report.get_mut("structured_feedback") {
                     feedback.attach_outcome(envelope);
                     if let Some(triage) = &feedback.failure_triage {
                         envelope["failure_triage"] = serde_json::json!(triage);
@@ -5339,9 +5340,11 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
         });
         let report_path = atom_report_dir.join("report.json");
         // report.json only reflects the last atom. Keep the legacy JSON shape
-        // for homogeneous statuses, even if the normalized classes differ.
+        // for other homogeneous statuses, even if the normalized classes differ.
         let mixed_results = (failed > 0 || unverifiable > 0) && (verified > 0 || skipped > 0)
             || (failed > 0 && unverifiable > 0);
+        let multiple_inconclusive_atoms =
+            outcome == VerifyOutcome::Inconclusive && failed + unverifiable > 1;
         let run_status = match outcome {
             VerifyOutcome::Inconclusive if failed == 0 && unverifiable > 0 => "unverifiable",
             other => other.json_status(),
@@ -5364,26 +5367,27 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
             .iter()
             .chain(failure_diagnostics.iter())
             .collect();
-        let report_content =
-            (!mixed_results && !outcome_beyond_atom_results && report_path.exists())
-                .then(|| std::fs::read_to_string(&report_path));
+        let report_content = (!mixed_results
+            && !multiple_inconclusive_atoms
+            && !outcome_beyond_atom_results
+            && report_path.exists())
+        .then(|| std::fs::read_to_string(&report_path));
         let report = report_content
             .as_ref()
             .and_then(|result| result.as_ref().ok())
             .and_then(|content| serde_json::from_str::<serde_json::Value>(content).ok());
-        let last_report_is_inconclusive = outcome == VerifyOutcome::Rejected
-            && report
-                .as_ref()
-                .and_then(|report| report["atom"].as_str())
-                .is_some_and(|name| {
+        let report_conflicts_with_outcome = report.as_ref().is_some_and(|report| {
+            (outcome == VerifyOutcome::Rejected || is_postcondition_refutation_report(report))
+                && report["atom"].as_str().is_some_and(|name| {
                     cert_results
                         .get(name)
                         .is_some_and(|(z3_result, _)| is_solver_inconclusive(z3_result))
                         || law_resource_observations
                             .get(name)
                             .is_some_and(|report| report.exhausted)
-                });
-        if report_content.is_none() || last_report_is_inconclusive {
+                })
+        });
+        if report_content.is_none() || report_conflicts_with_outcome {
             let mut payload = serde_json::json!({
                 "status": run_status,
                 "z3_version": verification::linked_z3_version_string(),
