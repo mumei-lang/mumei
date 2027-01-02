@@ -533,6 +533,271 @@ fn claims_rendering_rejects_invalid_audience_and_output_aliasing() {
     );
     assert_eq!(aliased.status.code(), Some(4));
     assert!(String::from_utf8_lossy(&aliased.stderr).contains("assurance-rendering.json"));
+
+    let cert_aliased = run_mumei(
+        &dir,
+        &[
+            "claims",
+            "main.mm",
+            "--out-dir",
+            out_dir.to_str().expect("utf-8"),
+            "--cert",
+            rendering_path.to_str().expect("utf-8"),
+            "--assurance-rendering",
+            "machine",
+        ],
+    );
+    assert_eq!(cert_aliased.status.code(), Some(4));
+    assert!(String::from_utf8_lossy(&cert_aliased.stderr).contains("assurance-rendering.json"));
+
+    let obs_aliased = run_mumei(
+        &dir,
+        &[
+            "claims",
+            "main.mm",
+            "--out-dir",
+            out_dir.to_str().expect("utf-8"),
+            "--observations",
+            rendering_path.to_str().expect("utf-8"),
+            "--assurance-rendering",
+            "machine",
+        ],
+    );
+    assert_eq!(obs_aliased.status.code(), Some(4));
+    assert!(String::from_utf8_lossy(&obs_aliased.stderr).contains("assurance-rendering.json"));
+}
+
+#[test]
+fn claims_rendering_hashes_raw_bom_source_and_omits_claimbook_artifact_under_format_md() {
+    let dir = fresh_dir("bom-and-md-artifact");
+    let source = dir.join("bom.mm");
+    let out_dir = dir.join("out");
+    let mut raw_bytes = vec![0xEF, 0xBB, 0xBF];
+    raw_bytes.extend_from_slice(SIMPLE_SOURCE.as_bytes());
+    fs::write(&source, &raw_bytes).expect("write UTF-8 BOM source");
+    let expected_sha = mumei_core::native_bundle::sha256(&raw_bytes);
+
+    let out = run_mumei(
+        &dir,
+        &[
+            "claims",
+            "bom.mm",
+            "--format",
+            "md",
+            "--out-dir",
+            out_dir.to_str().expect("utf-8"),
+            "--assurance-rendering",
+            "machine",
+        ],
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let rendering = read_json(&out_dir.join("assurance-rendering.json"));
+    let artifacts = rendering["artifacts"].as_array().expect("artifacts");
+    let input_art = artifacts
+        .iter()
+        .find(|a| a["id"] == "input")
+        .expect("input artifact");
+    assert_eq!(input_art["sha256"], expected_sha);
+    assert!(
+        !artifacts.iter().any(|a| a["id"] == "claimbook"),
+        "must not fabricate claimbook artifact under --format md: {artifacts:?}"
+    );
+}
+
+#[test]
+fn claims_rendering_omits_cert_provenance_for_uncertified_atom_and_preserves_cert_policy() {
+    let dir = fresh_dir("partial-cert-and-policy");
+    let source = dir.join("main.mm");
+    let out_dir = dir.join("out");
+    fs::write(&source, SIMPLE_SOURCE).expect("write initial source");
+
+    let verify_out = run_mumei(&dir, &["verify", "main.mm", "--proof-cert"]);
+    assert_eq!(verify_out.status.code(), Some(0));
+
+    // Append a new uncertified atom after certificate generation (leaving cert intact).
+    let expanded = format!(
+        "{SIMPLE_SOURCE}\natom brand_new(x: i64) -> i64\n  requires: x >= 0;\n  ensures: result == x;\n  effects: [];\n  body: x;\n"
+    );
+    fs::write(&source, expanded).expect("write expanded source");
+
+    let out = run_mumei(
+        &dir,
+        &[
+            "claims",
+            "main.mm",
+            "--out-dir",
+            out_dir.to_str().expect("utf-8"),
+            "--assurance-rendering",
+            "machine",
+        ],
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let rendering = read_json(&out_dir.join("assurance-rendering.json"));
+    let items = rendering["items"].as_array().expect("items");
+    let certified_item = items
+        .iter()
+        .find(|i| {
+            i["subject"] == "increment" && i["claim"] == "source_to_solver_or_kernel_obligation"
+        })
+        .expect("increment item");
+    assert!(certified_item["provenance"]
+        .as_array()
+        .expect("prov")
+        .iter()
+        .any(|p| p["source"] == "proof_certificate"));
+
+    let new_item = items
+        .iter()
+        .find(|i| {
+            i["subject"] == "brand_new" && i["claim"] == "source_to_solver_or_kernel_obligation"
+        })
+        .expect("brand_new item");
+    assert_eq!(new_item["state"], "unchecked");
+    assert!(
+        !new_item["provenance"]
+            .as_array()
+            .expect("prov")
+            .iter()
+            .any(|p| p["source"] == "proof_certificate"),
+        "uncertified atom must not reference proof_certificate: {new_item}"
+    );
+
+    // Patch verifier_policy_version on the certificate to simulate an older policy;
+    // rendering must report the certificate's policy version, not the current CLI's.
+    let cert_path = dir.join("main.proof.json");
+    let mut cert_json: Value = read_json(&cert_path);
+    cert_json["verifier_policy_version"] = serde_json::json!(70);
+    fs::write(
+        &cert_path,
+        serde_json::to_string_pretty(&cert_json).expect("serialize cert"),
+    )
+    .expect("write patched cert");
+
+    let legacy_out_dir = dir.join("out-legacy");
+    let legacy_out = run_mumei(
+        &dir,
+        &[
+            "claims",
+            "main.mm",
+            "--out-dir",
+            legacy_out_dir.to_str().expect("utf-8"),
+            "--assurance-rendering",
+            "machine",
+        ],
+    );
+    assert_eq!(legacy_out.status.code(), Some(0));
+    let legacy_rendering = read_json(&legacy_out_dir.join("assurance-rendering.json"));
+    assert_eq!(
+        legacy_rendering["source"]["verifier_policy"]["version"],
+        "70"
+    );
+}
+
+#[test]
+fn claims_rendering_trust_inventory_provenance_respects_format() {
+    let dir = fresh_dir("trust-inventory-provenance");
+    let source = dir.join("main.mm");
+    fs::write(
+        &source,
+        r#"
+trusted atom ext_call(x: i64) -> i64
+  requires: x >= 0;
+  ensures: result >= 0;
+  effects: [];
+  body: x;
+"#,
+    )
+    .expect("write source");
+
+    // Under --format json, trust-inventory.json is written and referenced with sha256.
+    let json_dir = dir.join("out-json");
+    let json_out = run_mumei(
+        &dir,
+        &[
+            "claims",
+            "main.mm",
+            "--format",
+            "json",
+            "--trust-inventory",
+            "--out-dir",
+            json_dir.to_str().expect("utf-8"),
+            "--assurance-rendering",
+            "machine",
+        ],
+    );
+    assert_eq!(
+        json_out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&json_out.stderr)
+    );
+    assert!(json_dir.join("trust-inventory.json").exists());
+    let json_rendering = read_json(&json_dir.join("assurance-rendering.json"));
+    let has_ti_artifact = json_rendering["artifacts"]
+        .as_array()
+        .expect("artifacts")
+        .iter()
+        .any(|a| {
+            a["id"] == "trust-inventory"
+                && a["path"] == "trust-inventory.json"
+                && a["sha256"].as_str().is_some_and(|s| s.len() == 64)
+        });
+    assert!(
+        has_ti_artifact,
+        "expected trust-inventory artifact with sha256"
+    );
+
+    // Under --format md, trust-inventory.json is NOT written and must not be claimed as a path.
+    let md_dir = dir.join("out-md");
+    let md_out = run_mumei(
+        &dir,
+        &[
+            "claims",
+            "main.mm",
+            "--format",
+            "md",
+            "--trust-inventory",
+            "--out-dir",
+            md_dir.to_str().expect("utf-8"),
+            "--assurance-rendering",
+            "machine",
+        ],
+    );
+    assert_eq!(
+        md_out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&md_out.stderr)
+    );
+    assert!(!md_dir.join("trust-inventory.json").exists());
+    let md_rendering = read_json(&md_dir.join("assurance-rendering.json"));
+    let ti_items: Vec<&Value> = md_rendering["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .filter(|item| item["claim"] == "trust_boundary")
+        .collect();
+    assert!(!ti_items.is_empty());
+    for item in ti_items {
+        for prov in item["provenance"].as_array().expect("provenance") {
+            if prov["source"] == "trust_inventory" {
+                assert!(
+                    prov.get("path").is_none(),
+                    "must not claim trust-inventory.json path under --format md: {prov}"
+                );
+            }
+        }
+    }
 }
 
 #[test]

@@ -418,6 +418,35 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
     let cert_path = cert_arg
         .map(PathBuf::from)
         .unwrap_or_else(|| super::verify::proof_certificate_path(input, None));
+    if rendering_audience.is_some() {
+        let rendering_output = output_dir.join(ASSURANCE_RENDERING_JSON);
+        for (flag, path) in [
+            ("input", Some(Path::new(input))),
+            ("--cert", Some(cert_path.as_path())),
+            ("--observations", observations.map(Path::new)),
+        ] {
+            let Some(path) = path else { continue };
+            if same_existing_file(path, &rendering_output) {
+                eprintln!("❌ {flag} must not refer to the {ASSURANCE_RENDERING_JSON} output");
+                std::process::exit(super::verify::EXIT_INPUT_ERROR);
+            }
+        }
+        for (flag, paths) in [
+            ("--require-evidence-acceptance", require_evidence_acceptance),
+            (
+                "--require-evidence-consumer-trust-inputs",
+                require_evidence_consumer_trust_inputs,
+            ),
+        ] {
+            if paths
+                .iter()
+                .any(|path| same_existing_file(Path::new(path), &rendering_output))
+            {
+                eprintln!("❌ {flag} must not refer to the {ASSURANCE_RENDERING_JSON} output");
+                std::process::exit(super::verify::EXIT_INPUT_ERROR);
+            }
+        }
+    }
     if let [bridge, _] = require_dual_checker {
         for path in [Path::new(bridge), cert_path.as_path(), Path::new(input)] {
             if report_outputs
@@ -578,6 +607,7 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
     }
 
     let mut claimbook_json_sha256: Option<String> = None;
+    let mut trust_inventory_json_sha256: Option<String> = None;
     if write_json {
         let path = output_dir.join(CLAIMBOOK_JSON);
         let json = match serde_json::to_string_pretty(&ClaimBookReport {
@@ -597,10 +627,15 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
         }
         if let Some(inventory) = &book.trust_inventory {
             let path = output_dir.join(TRUST_INVENTORY_JSON);
-            let result = serde_json::to_vec_pretty(inventory)
-                .map_err(std::io::Error::other)
-                .and_then(|json| fs::write(&path, json));
-            if let Err(error) = result {
+            let json = match serde_json::to_vec_pretty(inventory) {
+                Ok(json) => json,
+                Err(error) => {
+                    eprintln!("❌ Could not serialize Trust Inventory: {error}");
+                    std::process::exit(super::verify::EXIT_INTERNAL_ERROR);
+                }
+            };
+            trust_inventory_json_sha256 = Some(sha256(&json));
+            if let Err(error) = fs::write(&path, json) {
                 eprintln!("❌ Could not write '{}': {error}", path.display());
                 std::process::exit(super::verify::EXIT_INTERNAL_ERROR);
             }
@@ -634,17 +669,34 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
                     ),
                 )
             };
+        let input_sha256 = fs::read(input)
+            .ok()
+            .map(|bytes| sha256(&bytes))
+            .unwrap_or_else(|| sha256(source.as_bytes()));
         let cert_sha256 = cert
             .as_ref()
-            .and_then(|_| fs::read(&cert_path).ok())
+            .and_then(|_| {
+                super::input::read_regular(&cert_path, MAX_IMPORTED_CERTIFICATE_BYTES).ok()
+            })
             .map(|bytes| sha256(&bytes));
+        let (trust_inventory_path, trust_inventory_sha256) = match trust_inventory_json_sha256 {
+            Some(digest) => (Some(TRUST_INVENTORY_JSON.to_owned()), Some(digest)),
+            None => (None, None),
+        };
+        let verifier_policy_version = cert
+            .as_ref()
+            .map(|certificate| certificate.verifier_policy_version)
+            .filter(|&version| version > 0);
         let ctx = assurance_rendering::RenderingContext {
             matrix_artifact_path,
             matrix_artifact_sha256,
             matrix_artifact_description,
-            input_sha256: Some(sha256(source.as_bytes())),
+            input_sha256: Some(input_sha256),
             certificate_path: cert.as_ref().map(|_| cert_path.display().to_string()),
             certificate_sha256: cert_sha256,
+            trust_inventory_path,
+            trust_inventory_sha256,
+            verifier_policy_version,
             producer_version: Some(env!("CARGO_PKG_VERSION").to_owned()),
         };
         let rendering = assurance_rendering::project(&book, &matrix, audience, &ctx);

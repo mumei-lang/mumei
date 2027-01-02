@@ -6,7 +6,6 @@ use super::{
 };
 use crate::native_bundle::is_digest;
 use crate::proof_cert::{status, EvidenceGenerationMetadata};
-use crate::resolver::VERIFIER_POLICY_VERSION;
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::{Component, Path};
@@ -50,6 +49,9 @@ pub struct RenderingContext {
     pub input_sha256: Option<String>,
     pub certificate_path: Option<String>,
     pub certificate_sha256: Option<String>,
+    pub trust_inventory_path: Option<String>,
+    pub trust_inventory_sha256: Option<String>,
+    pub verifier_policy_version: Option<u32>,
     pub producer_version: Option<String>,
 }
 
@@ -232,40 +234,84 @@ pub struct MeasuredEffectiveness {
 }
 
 pub fn sanitize_relative_path(raw: &str, fallback: &str) -> String {
+    sanitize_relative_path_with_status(raw, fallback).0
+}
+
+fn sanitize_relative_path_with_status(raw: &str, fallback: &str) -> (String, bool) {
     let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return fallback.to_owned();
+    if trimmed.is_empty() || trimmed.chars().any(char::is_control) {
+        return (fallback.to_owned(), false);
+    }
+    let has_windows_drive = {
+        let bytes = trimmed.as_bytes();
+        bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
+    };
+    let has_unc_or_backslash = trimmed.contains('\\') || trimmed.starts_with("//");
+    if has_windows_drive || has_unc_or_backslash {
+        let normalized_sep = trimmed.replace('\\', "/");
+        let last = normalized_sep
+            .rsplit('/')
+            .find(|segment| !segment.is_empty() && *segment != "." && *segment != "..")
+            .filter(|segment| {
+                let b = segment.as_bytes();
+                !(b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':')
+            });
+        return (last.unwrap_or(fallback).to_owned(), false);
     }
     let path = Path::new(trimmed);
     let cwd = std::env::current_dir().ok();
-    let candidate = cwd
-        .as_ref()
-        .and_then(|cwd| path.strip_prefix(cwd).ok())
-        .unwrap_or(path);
+    let canonical_rel = cwd.as_ref().and_then(|cwd| {
+        let canon_cwd = cwd.canonicalize().ok()?;
+        let canon_path = path.canonicalize().ok()?;
+        canon_path
+            .strip_prefix(&canon_cwd)
+            .ok()
+            .map(Path::to_path_buf)
+    });
+    let candidate = if let Some(rel) = canonical_rel.as_deref() {
+        rel
+    } else {
+        cwd.as_ref()
+            .and_then(|cwd| path.strip_prefix(cwd).ok())
+            .unwrap_or(path)
+    };
     let has_unsafe_component = candidate.is_absolute()
         || candidate
             .components()
             .any(|component| matches!(component, Component::ParentDir | Component::Prefix(_)));
-    let normalized = if has_unsafe_component {
-        candidate
+    if has_unsafe_component {
+        let basename = candidate
             .file_name()
             .and_then(|name| name.to_str())
-            .map(str::to_owned)
-            .unwrap_or_default()
+            .filter(|name| !name.is_empty())
+            .unwrap_or(fallback);
+        (basename.to_owned(), false)
     } else {
-        candidate
+        let normalized = candidate
             .components()
             .filter_map(|component| match component {
                 Component::Normal(part) => part.to_str(),
                 _ => None,
             })
             .collect::<Vec<_>>()
-            .join("/")
-    };
-    if normalized.is_empty() {
-        fallback.to_owned()
+            .join("/");
+        if normalized.is_empty() {
+            (fallback.to_owned(), false)
+        } else {
+            (normalized, true)
+        }
+    }
+}
+
+fn format_shell_arg(value: &str) -> String {
+    if !value.is_empty()
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'/' | b'-'))
+    {
+        value.to_owned()
     } else {
-        normalized
+        format!("'{}'", value.replace('\'', "'\\''"))
     }
 }
 
@@ -318,6 +364,8 @@ fn freshness_for_row(book: &ClaimBook, row: &Row) -> ItemFreshness {
     let cert_integrity = Some(certificate_integrity_str(book.certificate_integrity));
     let state = if row.state == State::Stale {
         "stale"
+    } else if row.state == State::Unchecked {
+        "unchecked"
     } else if row.claim == "source_to_solver_or_kernel_obligation" {
         match book.claims.iter().find(|claim| claim.atom == row.subject) {
             Some(claim) => match claim.freshness {
@@ -334,13 +382,7 @@ fn freshness_for_row(book: &ClaimBook, row: &Row) -> ItemFreshness {
             None => "unchecked",
         }
     } else if row.correspondence.is_some() {
-        if row.state == State::Unchecked {
-            "unchecked"
-        } else {
-            "current"
-        }
-    } else if row.state == State::Unchecked {
-        "unchecked"
+        "current"
     } else {
         "not_applicable"
     };
@@ -621,7 +663,7 @@ fn scope_for_row(
 fn presentation_for_row(
     row: &Row,
     audience: Audience,
-    subject_module: &str,
+    command_target: Option<&str>,
     external_check: Option<&ExternalCheckRendering>,
 ) -> ItemPresentation {
     let summary = match row.state {
@@ -739,7 +781,9 @@ fn presentation_for_row(
                         reason: "Strengthen contracts or review surviving/unanalyzable mutants."
                             .to_owned(),
                         target: Some(row.subject.clone()),
-                        command: Some(format!("mumei controls {subject_module} --json")),
+                        command: command_target.map(|target| {
+                            format!("mumei controls {} --json", format_shell_arg(target))
+                        }),
                         artifact: None,
                     },
                     Some(
@@ -841,7 +885,8 @@ fn presentation_for_row(
                 reason: "Inspect the recorded conflict against the atom body and contract."
                     .to_owned(),
                 target: Some(row.subject.clone()),
-                command: Some(format!("mumei verify {subject_module} --json")),
+                command: command_target
+                    .map(|target| format!("mumei verify {} --json", format_shell_arg(target))),
                 artifact: None,
             },
             Some("inspect the recorded conflict and repair the body or contract".to_owned()),
@@ -852,7 +897,11 @@ fn presentation_for_row(
                 reason: "The recorded check ended undecided (unknown); adjust solver budget or simplify constraints.".to_owned(),
                 target: Some(row.subject.clone()),
                 command: (row.claim == "source_to_solver_or_kernel_obligation")
-                    .then(|| format!("mumei verify {subject_module} --proof-cert")),
+                    .then_some(command_target)
+                    .flatten()
+                    .map(|target| {
+                        format!("mumei verify {} --proof-cert", format_shell_arg(target))
+                    }),
                 artifact: None,
             },
             Some(
@@ -876,7 +925,11 @@ fn presentation_for_row(
                 reason: "Regenerate stale proof certificates or external evidence against current inputs.".to_owned(),
                 target: Some(row.subject.clone()),
                 command: (row.claim == "source_to_solver_or_kernel_obligation")
-                    .then(|| format!("mumei verify {subject_module} --proof-cert")),
+                    .then_some(command_target)
+                    .flatten()
+                    .map(|target| {
+                        format!("mumei verify {} --proof-cert", format_shell_arg(target))
+                    }),
                 artifact: None,
             },
             Some("regenerate evidence against the current source and toolchain".to_owned()),
@@ -887,7 +940,11 @@ fn presentation_for_row(
                 reason: "No supporting evidence is linked for this row yet.".to_owned(),
                 target: Some(row.subject.clone()),
                 command: (row.claim == "source_to_solver_or_kernel_obligation")
-                    .then(|| format!("mumei verify {subject_module} --proof-cert")),
+                    .then_some(command_target)
+                    .flatten()
+                    .map(|target| {
+                        format!("mumei verify {} --proof-cert", format_shell_arg(target))
+                    }),
                 artifact: None,
             },
             (audience == Audience::Practitioner).then(|| {
@@ -951,7 +1008,9 @@ pub fn project(
     audience: Audience,
     ctx: &RenderingContext,
 ) -> AssuranceRendering {
-    let subject_module = sanitize_relative_path(&book.input, "module.mm");
+    let (subject_module, subject_is_exact_cwd_relative) =
+        sanitize_relative_path_with_status(&book.input, "module.mm");
+    let command_target = subject_is_exact_cwd_relative.then_some(subject_module.as_str());
     let matrix_path = ctx
         .matrix_artifact_path
         .as_deref()
@@ -962,6 +1021,11 @@ pub fn project(
         .as_deref()
         .map(|path| sanitize_relative_path(path, "certificate.proof.json"));
     let cert_sha256 = valid_digest(ctx.certificate_sha256.as_deref());
+    let trust_inventory_path = ctx
+        .trust_inventory_path
+        .as_deref()
+        .map(|path| sanitize_relative_path(path, "trust-inventory.json"));
+    let trust_inventory_sha256 = valid_digest(ctx.trust_inventory_sha256.as_deref());
     let input_sha256 = valid_digest(ctx.input_sha256.as_deref());
 
     let producer_version = ctx
@@ -995,10 +1059,13 @@ pub fn project(
             version: producer_version,
         },
         checker: Some(parse_checker_identity(book)),
-        verifier_policy: Some(ToolIdentity {
-            name: "mumei.verifier-policy".to_owned(),
-            version: VERIFIER_POLICY_VERSION.to_string(),
-        }),
+        verifier_policy: ctx
+            .verifier_policy_version
+            .filter(|&version| version > 0)
+            .map(|version| ToolIdentity {
+                name: "mumei.verifier-policy".to_owned(),
+                version: version.to_string(),
+            }),
         mapping_revision: MAPPING_REVISION,
     };
 
@@ -1050,7 +1117,13 @@ pub fn project(
                 });
             }
             let mut row_artifacts = Vec::new();
+            let has_certificate_entry = book
+                .claims
+                .iter()
+                .find(|claim| claim.atom == row.subject)
+                .is_some_and(|claim| claim.freshness != Freshness::Uncertified);
             if row.claim == "source_to_solver_or_kernel_obligation"
+                && has_certificate_entry
                 && (cert_path.is_some() || cert_sha256.is_some())
             {
                 provenance.push(EvidenceRef {
@@ -1082,13 +1155,13 @@ pub fn project(
                 provenance.push(EvidenceRef {
                     source: "trust_inventory",
                     id: row_id,
-                    path: Some("trust-inventory.json".to_owned()),
-                    sha256: None,
+                    path: trust_inventory_path.clone(),
+                    sha256: trust_inventory_sha256.clone(),
                 });
             }
 
             let presentation =
-                presentation_for_row(row, audience, &subject_module, external_check.as_ref());
+                presentation_for_row(row, audience, command_target, external_check.as_ref());
 
             RenderingItem {
                 subject: row.subject.clone(),
@@ -1113,12 +1186,12 @@ pub fn project(
 
     let mut artifacts = vec![ArtifactRef {
         id: "input".to_owned(),
-        path: Some(subject_module.clone()),
+        path: subject_is_exact_cwd_relative.then(|| subject_module.clone()),
         sha256: input_sha256,
         schema_version: None,
         description: None,
     }];
-    if matrix_path.is_some() || matrix_sha256.is_some() {
+    if matrix_path.is_some() {
         artifacts.push(ArtifactRef {
             id: "claimbook".to_owned(),
             path: matrix_path,
@@ -1132,6 +1205,15 @@ pub fn project(
             id: "proof-certificate".to_owned(),
             path: cert_path,
             sha256: cert_sha256,
+            schema_version: None,
+            description: None,
+        });
+    }
+    if trust_inventory_path.is_some() || trust_inventory_sha256.is_some() {
+        artifacts.push(ArtifactRef {
+            id: "trust-inventory".to_owned(),
+            path: trust_inventory_path,
+            sha256: trust_inventory_sha256,
             schema_version: None,
             description: None,
         });
@@ -1494,5 +1576,139 @@ atom inc(n: i64) -> i64
             .non_established
             .iter()
             .any(|s| s.contains("failed") && s.contains("revalid")));
+    }
+
+    #[test]
+    fn sanitize_relative_path_handles_windows_unc_and_control_chars() {
+        assert_eq!(
+            sanitize_relative_path(r"C:\Users\alice\repo\app.mm", "module.mm"),
+            "app.mm"
+        );
+        assert_eq!(
+            sanitize_relative_path(r"\\server\share\dir\app.mm", "module.mm"),
+            "app.mm"
+        );
+        assert_eq!(sanitize_relative_path("C:\\", "module.mm"), "module.mm");
+        assert_eq!(
+            sanitize_relative_path("src/app.mm\nrm -rf /", "module.mm"),
+            "module.mm"
+        );
+        assert_eq!(format_shell_arg("src/app.mm"), "src/app.mm");
+        assert_eq!(format_shell_arg("my dir/app.mm"), "'my dir/app.mm'");
+    }
+
+    #[test]
+    fn unchecked_row_reports_unchecked_freshness_even_when_claim_is_fresh() {
+        let source = r#"
+atom inc(n: i64) -> i64
+  requires: n >= 0;
+  ensures: result == n + 1;
+  effects: [];
+  body: n + 1;
+"#;
+        let (mut book, mut matrix) = sample_book(source, "src/inc.mm");
+        book.claims[0].freshness = Freshness::Fresh;
+        let row = matrix
+            .rows
+            .iter_mut()
+            .find(|r| r.claim == "source_to_solver_or_kernel_obligation")
+            .expect("source row");
+        row.state = State::Unchecked;
+
+        let rendering = project(
+            &book,
+            &matrix,
+            Audience::Machine,
+            &RenderingContext::default(),
+        );
+        let item = rendering
+            .items
+            .iter()
+            .find(|i| i.claim == "source_to_solver_or_kernel_obligation")
+            .expect("source item");
+        assert_eq!(item.state, State::Unchecked);
+        assert_eq!(item.freshness.state, "unchecked");
+    }
+
+    #[test]
+    fn parent_dir_input_omits_ambiguous_input_path_and_commands() {
+        let source = r#"
+atom inc(n: i64) -> i64
+  requires: n >= 0;
+  ensures: result == n + 1;
+  effects: [];
+  body: n + 1;
+"#;
+        let (book, matrix) = sample_book(source, "../other/app.mm");
+        let rendering = project(
+            &book,
+            &matrix,
+            Audience::Practitioner,
+            &RenderingContext::default(),
+        );
+        assert_eq!(rendering.subject_module, "app.mm");
+        let input_artifact = rendering
+            .artifacts
+            .iter()
+            .find(|a| a.id == "input")
+            .expect("input artifact");
+        assert!(input_artifact.path.is_none());
+        for item in &rendering.items {
+            for action in &item.presentation.next_actions {
+                assert!(
+                    action.command.is_none(),
+                    "must not emit ambiguous command for parent-dir input: {:?}",
+                    action.command
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn verifier_policy_comes_only_from_recorded_certificate_version() {
+        let source = r#"
+atom inc(n: i64) -> i64
+  requires: n >= 0;
+  ensures: result == n + 1;
+  effects: [];
+  body: n + 1;
+"#;
+        let (book, matrix) = sample_book(source, "src/inc.mm");
+        let none_rendering = project(
+            &book,
+            &matrix,
+            Audience::Machine,
+            &RenderingContext::default(),
+        );
+        assert!(none_rendering.source.verifier_policy.is_none());
+
+        let zero_rendering = project(
+            &book,
+            &matrix,
+            Audience::Machine,
+            &RenderingContext {
+                verifier_policy_version: Some(0),
+                ..RenderingContext::default()
+            },
+        );
+        assert!(zero_rendering.source.verifier_policy.is_none());
+
+        let legacy_rendering = project(
+            &book,
+            &matrix,
+            Audience::Machine,
+            &RenderingContext {
+                verifier_policy_version: Some(70),
+                ..RenderingContext::default()
+            },
+        );
+        assert_eq!(
+            legacy_rendering
+                .source
+                .verifier_policy
+                .as_ref()
+                .map(|p| p.version.as_str()),
+            Some("70")
+        );
     }
 }
