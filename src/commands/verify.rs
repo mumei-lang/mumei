@@ -361,15 +361,93 @@ fn count_clause_mode_overrides(items: &[Item]) -> usize {
     items
         .iter()
         .map(|item| match item {
-            Item::Atom(atom) => verify_human::clause_mode_boundary_lines(atom).len(),
+            Item::Atom(atom) => verify_human::clause_mode_boundaries(atom).len(),
             Item::ImplBlock(impl_block) => impl_block
                 .methods
                 .iter()
-                .map(|method| verify_human::clause_mode_boundary_lines(method).len())
+                .map(|method| verify_human::clause_mode_boundaries(method).len())
                 .sum(),
             _ => 0,
         })
         .sum()
+}
+
+fn trust_boundaries_json(items: &[Item]) -> serde_json::Value {
+    #[derive(Default, serde::Serialize)]
+    struct Counts {
+        unverified_declared: usize,
+        trusted_atoms: usize,
+        clause_mode_overrides: usize,
+        assumed_requires: usize,
+        checked_requires: usize,
+        assumed_ensures: usize,
+        checked_ensures: usize,
+    }
+
+    let mut counts = Counts::default();
+    let mut atoms = Vec::new();
+    let mut record = |atom: &parser::Atom, struct_name: Option<&str>| {
+        let clause_boundaries = verify_human::clause_mode_boundaries(atom);
+        if atom.trust_level == parser::TrustLevel::Verified && clause_boundaries.is_empty() {
+            return;
+        }
+        let trust_level = match atom.trust_level {
+            parser::TrustLevel::Verified => "verified",
+            parser::TrustLevel::Unverified => {
+                counts.unverified_declared += 1;
+                "unverified"
+            }
+            parser::TrustLevel::Trusted => {
+                counts.trusted_atoms += 1;
+                "trusted"
+            }
+        };
+        counts.clause_mode_overrides += clause_boundaries.len();
+        for boundary in &clause_boundaries {
+            match (boundary.kind, boundary.mode) {
+                ("requires", "assume") => counts.assumed_requires += 1,
+                ("requires", "check") => counts.checked_requires += 1,
+                ("ensures", "assume") => counts.assumed_ensures += 1,
+                ("ensures", "check") => counts.checked_ensures += 1,
+                _ => unreachable!("unknown clause-mode boundary"),
+            }
+        }
+        let caller_trustworthy = atom.trust_level == parser::TrustLevel::Verified
+            && !clause_boundaries
+                .iter()
+                .any(|boundary| boundary.mode == "assume");
+        let name = struct_name.map_or_else(
+            || atom.name.clone(),
+            |name| format!("{name}::{}", atom.name),
+        );
+        atoms.push(json!({
+            "atom": name,
+            "trust_level": trust_level,
+            "caller_trustworthy": caller_trustworthy,
+            "clause_boundaries": clause_boundaries,
+        }));
+    };
+    for item in items {
+        match item {
+            Item::Atom(atom) => record(atom, None),
+            Item::ImplBlock(block) => {
+                for method in &block.methods {
+                    record(method, Some(&block.struct_name));
+                }
+            }
+            _ => {}
+        }
+    }
+    json!({
+        "schema_version": "mumei.verify-trust-boundaries/v1",
+        "has_boundaries": !atoms.is_empty(),
+        "caller_trustworthy": counts.unverified_declared == 0
+            && counts.trusted_atoms == 0
+            && counts.assumed_requires == 0
+            && counts.assumed_ensures == 0,
+        "counts": counts,
+        "atoms": atoms,
+    })
 }
 
 fn find_atom_trust_level<'a>(items: &'a [Item], name: &str) -> Option<&'a parser::TrustLevel> {
@@ -5321,6 +5399,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                 "warnings": &diagnostics,
                 "inferred_invariants": &inferred_invariants,
                 "outcome_class": outcome.feedback_class(&structured_feedbacks),
+                "trust_boundaries": trust_boundaries_json(&items),
             });
             if !session_analysis_skips.is_empty() {
                 payload["session_analysis_skips"] = serde_json::json!(session_analysis_skips);
@@ -5426,6 +5505,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                             serde_json::json!(verification::linked_z3_version_string());
                         payload["skipped_clauses"] = serde_json::json!(skipped_clauses);
                         payload["exit_code"] = serde_json::json!(outcome.exit_code());
+                        payload["trust_boundaries"] = trust_boundaries_json(&items);
                         let atom_name = payload["atom"].as_str().unwrap_or_default();
                         payload["inferred_invariants"] = serde_json::json!(inferred_invariants
                             .get(atom_name)
@@ -5803,6 +5883,44 @@ pub(crate) fn save_cross_spec_report(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn trust_boundaries_count_unique_dropped_conjuncts_only() {
+        let items = parser::parse_module(
+            r#"
+atom mixed(x: i64) -> i64
+    requires: x != 0;
+    requires assume: x != 0;
+    requires assume: x > 0 && x < 10;
+    requires assume: x > 0;
+    ensures check: result == x;
+    body: x;
+"#,
+        );
+        let boundaries = trust_boundaries_json(&items);
+        assert_eq!(
+            boundaries["counts"],
+            json!({
+                "unverified_declared": 0,
+                "trusted_atoms": 0,
+                "clause_mode_overrides": 3,
+                "assumed_requires": 2,
+                "checked_requires": 0,
+                "assumed_ensures": 0,
+                "checked_ensures": 1,
+            })
+        );
+        let clauses = boundaries["atoms"][0]["clause_boundaries"]
+            .as_array()
+            .unwrap();
+        assert_eq!(
+            clauses
+                .iter()
+                .map(|clause| &clause["clause"])
+                .collect::<Vec<_>>(),
+            [&json!("x > 0"), &json!("x < 10"), &json!("result == x")]
+        );
+    }
 
     #[test]
     fn atom_skip_report_survives_coarse_mtime() {
