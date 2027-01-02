@@ -473,6 +473,11 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
         None
     };
 
+    let input_sha256 = if rendering_audience.is_some() {
+        fs::read(input).ok().map(|bytes| sha256(&bytes))
+    } else {
+        None
+    };
     let (items, module_env, _imports, source) =
         match try_load_and_prepare_with_full_options_and_persistence(
             input,
@@ -669,10 +674,6 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
                     ),
                 )
             };
-        let input_sha256 = fs::read(input)
-            .ok()
-            .map(|bytes| sha256(&bytes))
-            .unwrap_or_else(|| sha256(source.as_bytes()));
         let cert_sha256 = cert
             .as_ref()
             .and_then(|_| {
@@ -691,7 +692,7 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
             matrix_artifact_path,
             matrix_artifact_sha256,
             matrix_artifact_description,
-            input_sha256: Some(input_sha256),
+            input_sha256,
             certificate_path: cert.as_ref().map(|_| cert_path.display().to_string()),
             certificate_sha256: cert_sha256,
             trust_inventory_path,

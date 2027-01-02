@@ -260,21 +260,10 @@ fn sanitize_relative_path_with_status(raw: &str, fallback: &str) -> (String, boo
     }
     let path = Path::new(trimmed);
     let cwd = std::env::current_dir().ok();
-    let canonical_rel = cwd.as_ref().and_then(|cwd| {
-        let canon_cwd = cwd.canonicalize().ok()?;
-        let canon_path = path.canonicalize().ok()?;
-        canon_path
-            .strip_prefix(&canon_cwd)
-            .ok()
-            .map(Path::to_path_buf)
-    });
-    let candidate = if let Some(rel) = canonical_rel.as_deref() {
-        rel
-    } else {
-        cwd.as_ref()
-            .and_then(|cwd| path.strip_prefix(cwd).ok())
-            .unwrap_or(path)
-    };
+    let candidate = cwd
+        .as_ref()
+        .and_then(|cwd| path.strip_prefix(cwd).ok())
+        .unwrap_or(path);
     let has_unsafe_component = candidate.is_absolute()
         || candidate
             .components()
