@@ -1320,13 +1320,17 @@ fn verify_single_atom(atom: &parser::Atom, name: &str, ctx: &mut VerifyContext<'
     let diagnostic_start = ctx.diagnostics.len();
     let imported_contract_trusted = ctx.module_env.is_verified(name);
     verify_single_atom_inner(atom, name, ctx);
+    let cert_result = ctx.cert_results.get(name);
     let report = std::fs::read_to_string(ctx.output_dir.join("report.json"))
         .ok()
         .and_then(|contents| serde_json::from_str::<serde_json::Value>(&contents).ok())
-        .filter(|report| report["atom"].as_str() == Some(name));
+        .filter(|report| {
+            report["atom"].as_str() == Some(name)
+                && !(is_postcondition_refutation_report(report)
+                    && cert_result.is_some_and(|(result, _)| is_solver_inconclusive(result)))
+        });
     let failure_diagnostics = ctx.failure_diagnostics[failure_start..].to_vec();
     let diagnostics = ctx.diagnostics[diagnostic_start..].to_vec();
-    let cert_result = ctx.cert_results.get(name);
     sarif
         .borrow_mut()
         .collect_atom(super::verify_sarif::AtomFindings {
@@ -2213,7 +2217,9 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
                     );
                 }
                 feedback.attach_outcome(&mut report);
-                if let Some(envelope) = report.get_mut("structured_feedback") {
+                if report["status"] == "inconclusive" && report.get("failure_type").is_none() {
+                    report["structured_feedback"] = serde_json::json!(&feedback);
+                } else if let Some(envelope) = report.get_mut("structured_feedback") {
                     feedback.attach_outcome(envelope);
                     if let Some(triage) = &feedback.failure_triage {
                         envelope["failure_triage"] = serde_json::json!(triage);
@@ -5288,19 +5294,18 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
             .as_ref()
             .and_then(|result| result.as_ref().ok())
             .and_then(|content| serde_json::from_str::<serde_json::Value>(content).ok());
-        let last_report_is_inconclusive = outcome == VerifyOutcome::Rejected
-            && report
-                .as_ref()
-                .and_then(|report| report["atom"].as_str())
-                .is_some_and(|name| {
+        let report_conflicts_with_outcome = report.as_ref().is_some_and(|report| {
+            (outcome == VerifyOutcome::Rejected || is_postcondition_refutation_report(report))
+                && report["atom"].as_str().is_some_and(|name| {
                     cert_results
                         .get(name)
                         .is_some_and(|(z3_result, _)| is_solver_inconclusive(z3_result))
                         || law_resource_observations
                             .get(name)
                             .is_some_and(|report| report.exhausted)
-                });
-        if report_content.is_none() || last_report_is_inconclusive {
+                })
+        });
+        if report_content.is_none() || report_conflicts_with_outcome {
             let mut payload = serde_json::json!({
                 "status": run_status,
                 "z3_version": verification::linked_z3_version_string(),

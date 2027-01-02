@@ -103,8 +103,12 @@ pub(crate) fn report_matches_error(
     error: &verification::MumeiError,
     solver_result: &str,
 ) -> bool {
-    report["failure_type"] != verification::FAILURE_POSTCONDITION_VIOLATED
+    !is_postcondition_refutation_report(report)
         || !is_inconclusive_error(error, Some(solver_result))
+}
+
+pub(crate) fn is_postcondition_refutation_report(report: &serde_json::Value) -> bool {
+    report["failure_type"] == verification::FAILURE_POSTCONDITION_VIOLATED
 }
 
 pub(crate) fn summary_outcome_class(feedbacks: &[StructuredFeedback]) -> OutcomeClass {

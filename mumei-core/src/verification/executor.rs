@@ -7,7 +7,9 @@ use super::translator::*;
 use super::types::*;
 use super::*;
 use crate::reconstruction_loss::ReconstructionLoss;
-use crate::structured_feedback::StructuredFeedback;
+use crate::structured_feedback::{
+    classify_outcome, OutcomeClass, OutcomeEvidence, StructuredFeedback,
+};
 use crate::verification::invariant_inference::InferredInvariant;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -3214,6 +3216,7 @@ fn verify_inner_impl(
         // failure or unknown so diagnostics cover every clause. The first
         // error is still the one returned, so atom verdicts are unchanged.
         let mut first_ensures_error: Option<MumeiError> = None;
+        let mut suppressed_ensures_refutation = false;
         // Only omit a literal true that stood alone before filtering assumptions.
         let omit_cost = is_literal_true(&atom.ensures);
         for ens_clause in split_top_level_conjunctions(&body_ensures) {
@@ -3712,6 +3715,8 @@ fn verify_inner_impl(
                                 Some(&diagnostics),
                                 Some(&extra_report_fields),
                             );
+                        } else {
+                            suppressed_ensures_refutation = true;
                         }
                         metrics.record_phase(
                             "Phase 5: ensures verification (failed)",
@@ -3850,6 +3855,39 @@ fn verify_inner_impl(
         }
         drop(recorded_after_ensures);
         if let Some(err) = first_ensures_error {
+            if suppressed_ensures_refutation {
+                let mut fields = ensures_outcome_summary(context_reachability, &ensures_outcomes);
+                let outcome_class = err.solver_unknown_reason().map_or(
+                    OutcomeClass::Unknown,
+                    |(reason, timeout_configured)| {
+                        if !reason.is_empty() {
+                            fields["raw_reason"] = json!(reason);
+                        }
+                        classify_outcome(OutcomeEvidence::SolverUnknown {
+                            reason,
+                            timeout_configured,
+                        })
+                    },
+                );
+                fields["outcome_class"] = json!(outcome_class);
+                save_visualizer_report(
+                    output_dir,
+                    "inconclusive",
+                    &atom.name,
+                    "N/A",
+                    "N/A",
+                    &err.to_string(),
+                    None,
+                    "",
+                    None,
+                    Some(&atom.span),
+                    None,
+                    None,
+                    None,
+                    Some(&diagnostics),
+                    Some(&fields),
+                );
+            }
             return Err(err);
         }
         if skipped_ensures {
@@ -4974,11 +5012,15 @@ pub(crate) fn save_visualizer_report(
     }
     // Use contextual suggestion when counterexample/unsat_core available, fallback to static
     let structured_unsat_core = semantic_feedback.and_then(|sf| sf.get("structured_unsat_core"));
-    report["suggestion"] = json!(build_contextual_suggestion(
-        failure_type,
-        counterexample,
-        structured_unsat_core,
-    ));
+    report["suggestion"] = if status == "inconclusive" && failure_type.is_empty() {
+        json!("Inspect solver diagnostics before changing the contract.")
+    } else {
+        json!(build_contextual_suggestion(
+            failure_type,
+            counterexample,
+            structured_unsat_core,
+        ))
+    };
     if let Some(s) = span {
         report["span"] = json!({
             "file": s.file,

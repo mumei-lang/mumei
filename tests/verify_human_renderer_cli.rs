@@ -910,39 +910,159 @@ fn machine_solver_unknown_is_inconclusive_without_counterexample_evidence() {
 fn mixed_ensures_reports_follow_the_selected_verdict() {
     let clause = "x * x * x + y * y * y != z * z * z";
     for (ensures, expected_exit) in [
-        (format!("{clause} && result > 0"), 3),
+        (
+            format!("{clause} && result > 0 && result == x**y && result <= 1"),
+            3,
+        ),
         (format!("result > 0 && {clause}"), 1),
     ] {
         let dir = temp_case("mixed-ensures");
         let source = UNKNOWN_SOURCE.replace(clause, &ensures);
-        let output = run_verify(dir.path(), &source, &["--json", "--solver-timeout", "50"]);
+        let output = run_verify(
+            dir.path(),
+            &source,
+            &["--json", "--solver-timeout", "50", "--emit", "sarif"],
+        );
         let stdout = stdout(&output);
         let payload: serde_json::Value = serde_json::from_str(&stdout).expect("one JSON document");
         assert_eq!(output.status.code(), Some(expected_exit), "{stdout}");
         assert_eq!(payload["exit_code"], expected_exit);
         let diagnostic = &payload["diagnostics"][0];
-        let report = dir.path().join("report.json");
+        let report: serde_json::Value =
+            serde_json::from_slice(&fs::read(dir.path().join("report.json")).expect("read report"))
+                .expect("parse report");
         if expected_exit == 3 {
             assert_eq!(payload["status"], "inconclusive");
             assert!(diagnostic.get("failure_type").is_none(), "{diagnostic}");
             assert!(payload.get("counterexample").is_none(), "{stdout}");
             assert!(!stdout.contains("postcondition_violated"), "{stdout}");
+            for artifact in [&payload, &report] {
+                assert_eq!(artifact["status"], "inconclusive");
+                assert_eq!(artifact["skipped_clauses"], 1);
+                assert_eq!(artifact["partial"], true);
+                assert!(artifact.get("counterexample").is_none(), "{artifact}");
+                assert!(artifact.get("failure_type").is_none(), "{artifact}");
+                let outcomes = artifact["ensures_outcomes"]
+                    .as_array()
+                    .expect("ensures outcomes");
+                assert_eq!(
+                    outcomes[0],
+                    serde_json::json!({"clause": clause, "outcome": "unknown"})
+                );
+                assert_eq!(outcomes[1]["outcome"], "always_false");
+                assert_eq!(outcomes[2]["outcome"], "skipped");
+                assert_eq!(outcomes[3]["outcome"], "proved");
+            }
+            let sarif: serde_json::Value = serde_json::from_slice(
+                &fs::read(dir.path().join("report.sarif")).expect("read SARIF"),
+            )
+            .expect("parse SARIF");
+            let results = sarif["runs"][0]["results"]
+                .as_array()
+                .expect("SARIF results");
             assert!(
-                !report.exists(),
-                "must not publish a refutation report for this outcome"
+                results.iter().any(|result| {
+                    result["ruleId"] == "unknown" && result["properties"]["clause"] == clause
+                }),
+                "{sarif}"
+            );
+            assert!(
+                results.iter().any(|result| result["ruleId"] == "skipped"),
+                "{sarif}"
+            );
+            assert!(
+                !results
+                    .iter()
+                    .any(|result| result["ruleId"] == "postcondition_violated"),
+                "{sarif}"
             );
         } else {
             assert_eq!(payload["status"], "failed");
             assert_eq!(diagnostic["failure_type"], "postcondition_violated");
             assert!(payload["counterexample"].is_object(), "{stdout}");
-            let report: serde_json::Value =
-                serde_json::from_slice(&fs::read(report).expect("read refutation report"))
-                    .expect("parse refutation report");
             assert_eq!(report["outcome_class"], "refuted");
             assert_eq!(report["failure_type"], "postcondition_violated");
             assert_eq!(report["failed_clause"], "result > 0");
         }
     }
+}
+
+#[test]
+fn mixed_ensures_with_resource_limit_only_report_refutation_when_selected() {
+    let clause = "x * x * x + y * y * y != z * z * z";
+    let source = UNKNOWN_SOURCE.replace(clause, &format!("{clause} && result > 0"));
+    for (limit, timeout, expected_exit) in [("10000", "5000", 3), ("100000000", "50", 1)] {
+        let dir = temp_case("mixed-ensures-resource-limit");
+        let output = run_verify(
+            dir.path(),
+            &source,
+            &[
+                "--json",
+                "--solver-timeout",
+                timeout,
+                "--verifier-resource-limit",
+                limit,
+            ],
+        );
+        let stdout = stdout(&output);
+        let payload: serde_json::Value = serde_json::from_str(&stdout).expect("one JSON document");
+        assert_eq!(output.status.code(), Some(expected_exit), "{stdout}");
+        assert_eq!(payload["exit_code"], expected_exit);
+        assert_eq!(payload["verifier_resource"]["unknown_retry_fired"], true);
+        if expected_exit == 3 {
+            assert_eq!(payload["verifier_resource"]["exhausted"], true);
+            assert_eq!(payload["outcome_class"], "resource_limit");
+            assert!(payload.get("counterexample").is_none(), "{stdout}");
+            assert!(!stdout.contains("postcondition_violated"), "{stdout}");
+        } else {
+            assert_eq!(payload["verifier_resource"]["exhausted"], false);
+            assert_eq!(payload["outcome_class"], "refuted");
+            assert_eq!(payload["failure_type"], "postcondition_violated");
+            assert_eq!(payload["failed_clause"], "result > 0");
+            assert!(payload["counterexample"].is_object(), "{stdout}");
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn stale_refutation_report_is_ignored_when_unlink_fails() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = temp_case("stale-refutation-report");
+    let refuted = UNKNOWN_SOURCE.replace("x * x * x + y * y * y != z * z * z", "result > 0");
+    let args = ["--json", "--solver-timeout", "50", "--emit", "sarif"];
+    let output = run_verify(dir.path(), &refuted, &args);
+    assert_eq!(output.status.code(), Some(1), "{}", stdout(&output));
+    let report = dir.path().join("report.json");
+    assert!(fs::read_to_string(&report)
+        .expect("read refutation report")
+        .contains("postcondition_violated"));
+
+    let permissions = fs::metadata(dir.path())
+        .expect("report directory")
+        .permissions();
+    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o555))
+        .expect("prevent removal of the report");
+    let output = run_verify(dir.path(), UNKNOWN_SOURCE, &args);
+    fs::set_permissions(dir.path(), permissions).expect("restore directory permissions");
+
+    let stdout = stdout(&output);
+    let payload: serde_json::Value = serde_json::from_str(&stdout).expect("one JSON document");
+    assert_eq!(output.status.code(), Some(3), "{stdout}");
+    assert_eq!(payload["exit_code"], 3);
+    assert_eq!(payload["status"], "inconclusive");
+    assert!(payload.get("counterexample").is_none(), "{stdout}");
+    assert!(!stdout.contains("postcondition_violated"), "{stdout}");
+    let sarif: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.path().join("report.sarif")).expect("read SARIF"))
+            .expect("parse SARIF");
+    let results = sarif["runs"][0]["results"]
+        .as_array()
+        .expect("SARIF results");
+    assert_eq!(results.len(), 1, "{sarif}");
+    assert_eq!(results[0]["ruleId"], "unknown");
+    assert_eq!(results[0]["kind"], "review");
 }
 
 #[test]
