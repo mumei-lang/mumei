@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub mod assurance_matrix;
+pub mod assurance_rendering;
 pub mod dual_checker;
 pub mod external_check;
 pub mod trust_gate;

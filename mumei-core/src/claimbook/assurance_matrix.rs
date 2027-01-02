@@ -16,9 +16,9 @@ pub const SCHEMA: &str = "mumei.assurance-matrix/v1";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct SourceEvidence {
-    trusted: bool,
+    pub(super) trusted: bool,
     result: Option<String>,
-    solver_result: Option<String>,
+    pub(super) solver_result: Option<String>,
     profile: Option<EvidenceGenerationMetadata>,
 }
 
@@ -53,7 +53,7 @@ macro_rules! states {
         impl State {
             const ALL: &'static [Self] = &[$(Self::$variant),+];
 
-            fn as_str(self) -> &'static str {
+            pub fn as_str(self) -> &'static str {
                 match self { $(Self::$variant => $key),+ }
             }
         }
@@ -76,30 +76,30 @@ states! {
 
 #[derive(Serialize)]
 pub struct AssuranceMatrix {
-    schema: &'static str,
-    by_state: BTreeMap<State, usize>,
-    rows: Vec<Row>,
-    trusted_base: TrustedBase,
+    pub(super) schema: &'static str,
+    pub(super) by_state: BTreeMap<State, usize>,
+    pub(super) rows: Vec<Row>,
+    pub(super) trusted_base: TrustedBase,
 }
 
 #[derive(Serialize)]
-struct Row {
-    subject: String,
-    claim: String,
-    state: State,
-    detail: &'static str,
+pub(super) struct Row {
+    pub(super) subject: String,
+    pub(super) claim: String,
+    pub(super) state: State,
+    pub(super) detail: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
-    semantic_profile: Option<EvidenceGenerationMetadata>,
+    pub(super) semantic_profile: Option<EvidenceGenerationMetadata>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    correspondence: Option<TransformationCellSummary>,
+    pub(super) correspondence: Option<TransformationCellSummary>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    assumed_clauses: Vec<String>,
+    pub(super) assumed_clauses: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    limiting_premises: Vec<LimitingPremise>,
+    pub(super) limiting_premises: Vec<LimitingPremise>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    observation: Option<ClaimObservation>,
+    pub(super) observation: Option<ClaimObservation>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    negative_controls: Option<ClaimDiscrimination>,
+    pub(super) negative_controls: Option<ClaimDiscrimination>,
 }
 
 impl Row {

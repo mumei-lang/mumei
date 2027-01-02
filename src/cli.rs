@@ -588,6 +588,9 @@ pub(crate) enum Command {
         /// Directory for Claim Book artifacts (default: current directory)
         #[arg(long, default_value = ".")]
         out_dir: String,
+        /// Emit a mumei.assurance-rendering/v1 projection artifact (`assurance-rendering.json`) for the chosen audience
+        #[arg(long, value_name = "AUDIENCE", value_parser = ["machine", "practitioner", "adopter"])]
+        assurance_rendering: Option<String>,
         /// Inventory trust boundaries by module and list their dependent atoms
         #[arg(long)]
         trust_inventory: bool,

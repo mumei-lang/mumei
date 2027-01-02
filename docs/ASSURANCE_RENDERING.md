@@ -13,7 +13,13 @@ The rendering is **not** a second source of truth. `mumei.assurance-matrix/v1` r
 
 A renderer projects; it does not re-adjudicate. In particular, it must not recompute a matrix row state from `correspondence.status`, proof-certificate status, Lean metadata, field effectiveness, or an external tool exit code.
 
-This document does not add a command or change default `verify`, `claims`, certificate, Claim Book, or MCP output. Future producers should expose the projection as explicit opt-in output or a separate artifact while preserving existing byte-stable and machine-key consumers.
+This contract does not change default `verify`, `claims`, certificate, Claim Book, or MCP output. To emit the projection as an explicit opt-in artifact alongside a Claim Book, run:
+
+```sh
+mumei claims app.mm --out-dir reports --assurance-rendering practitioner
+```
+
+Accepted `--assurance-rendering` audience values are `machine`, `practitioner`, and `adopter`. The command writes `reports/assurance-rendering.json` projected directly from the canonical `mumei.assurance-matrix/v1` while leaving existing `claimbook.json`, `CLAIMBOOK.md`, and `verify --json` outputs unchanged.
 
 ## Machine-readable shape
 
