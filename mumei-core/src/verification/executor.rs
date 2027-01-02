@@ -3688,23 +3688,31 @@ fn verify_inner_impl(
                                 extra_report_fields["counterexample_provenance"] = provenance;
                             }
                         }
-                        save_visualizer_report(
-                            output_dir,
-                            "failed",
-                            &atom.name,
-                            &ce_a,
-                            &ce_b,
-                            &failure_reason,
-                            ce_value.as_ref(),
-                            FAILURE_POSTCONDITION_VIOLATED,
-                            semantic_fb.as_ref(),
-                            Some(&atom.span),
-                            Some(&constraint_mappings),
-                            data_flow_trace.as_ref(),
-                            loss_vector.as_ref(),
-                            Some(&diagnostics),
-                            Some(&extra_report_fields),
-                        );
+                        let prior_inconclusive =
+                            first_ensures_error.as_ref().is_some_and(|first| {
+                                first.verdict() == Some(VerdictKind::Inconclusive)
+                            });
+                        let replaces_inconclusive =
+                            prior_inconclusive && super::resource_limit::report().is_some();
+                        if !prior_inconclusive || replaces_inconclusive {
+                            save_visualizer_report(
+                                output_dir,
+                                "failed",
+                                &atom.name,
+                                &ce_a,
+                                &ce_b,
+                                &failure_reason,
+                                ce_value.as_ref(),
+                                FAILURE_POSTCONDITION_VIOLATED,
+                                semantic_fb.as_ref(),
+                                Some(&atom.span),
+                                Some(&constraint_mappings),
+                                data_flow_trace.as_ref(),
+                                loss_vector.as_ref(),
+                                Some(&diagnostics),
+                                Some(&extra_report_fields),
+                            );
+                        }
                         metrics.record_phase(
                             "Phase 5: ensures verification (failed)",
                             phase_start.elapsed(),
@@ -3762,12 +3770,7 @@ fn verify_inner_impl(
                                 );
                             }
                         }
-                        if first_ensures_error.is_none()
-                            || (super::resource_limit::report().is_some()
-                                && first_ensures_error.as_ref().is_some_and(|first| {
-                                    first.verdict() == Some(VerdictKind::Inconclusive)
-                                }))
-                        {
+                        if first_ensures_error.is_none() || replaces_inconclusive {
                             first_ensures_error = Some(err);
                         }
                         continue;

@@ -1183,25 +1183,19 @@ fn refresh_assurance_classification(
 }
 
 fn failure_classification_for_diagnostic(
-    output_dir: &Path,
-    atom_name: &str,
+    report: Option<&serde_json::Value>,
+    error: &verification::MumeiError,
     error_text: &str,
     is_encoding_error: bool,
 ) -> (Option<String>, Option<String>) {
     if is_encoding_error {
         return (Some(verification::FAILURE_ENCODING_ERROR.to_string()), None);
     }
-    let report = std::fs::read_to_string(output_dir.join("report.json"))
-        .ok()
-        .and_then(|contents| serde_json::from_str::<serde_json::Value>(&contents).ok())
-        .filter(|report| report["atom"].as_str() == Some(atom_name));
     let failure_type = report
-        .as_ref()
         .and_then(|report| report["failure_type"].as_str())
         .map(str::to_string)
-        .or_else(|| infer_failure_type_from_error_text(error_text).map(str::to_string));
+        .or_else(|| infer_failure_type_from_error(error, error_text).map(str::to_string));
     let violation_type = report
-        .as_ref()
         .and_then(|report| report["violation_type"].as_str())
         .map(str::to_string);
     (failure_type, violation_type)
@@ -2026,10 +2020,18 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
                     ctx.loss_vectors.push(loss_vector);
                 }
             }
+            let report = if ctx.verifier_resource_limit.is_some() {
+                captured_report.filter(|report| report["atom"].as_str() == Some(name))
+            } else {
+                report_cleared
+                    .then(|| read_atom_report(ctx.output_dir, name))
+                    .flatten()
+            }
+            .filter(|report| report_matches_error(report, &e, &z3_result));
             let (failure_type, violation_type) = if status == "failed" {
                 failure_classification_for_diagnostic(
-                    ctx.output_dir,
-                    name,
+                    report.as_ref(),
+                    &e,
                     &error_text,
                     is_encoding_error,
                 )
@@ -2080,13 +2082,6 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
             let definite_rejection = status == "failed" && !is_solver_inconclusive(&z3_result);
             ctx.cert_results
                 .insert(name.to_string(), (z3_result.clone(), status.to_string()));
-            let report = if ctx.verifier_resource_limit.is_some() {
-                captured_report.filter(|report| report["atom"].as_str() == Some(name))
-            } else {
-                report_cleared
-                    .then(|| read_atom_report(ctx.output_dir, name))
-                    .flatten()
-            };
             if let Some(results) = report
                 .as_ref()
                 .and_then(|report| report.get("cover_results"))
@@ -2101,7 +2096,7 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
                 if is_encoding_error {
                     Some(verification::FAILURE_ENCODING_ERROR)
                 } else {
-                    infer_failure_type_from_error_text(&error_text)
+                    infer_failure_type_from_error(&e, &error_text)
                 },
                 &e,
             );

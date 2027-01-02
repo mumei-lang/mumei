@@ -83,8 +83,28 @@ pub(crate) fn structured_feedback_for_error(
     {
         feedback.set_outcome_class(classify_outcome(OutcomeEvidence::Rejected));
     }
+    if feedback.error_type.is_none() && is_inconclusive_error(error, legacy_solver_result) {
+        if let Some(triage) = &feedback.failure_triage {
+            feedback.feedback_instruction = triage.guidance.join(" ");
+        }
+    }
     feedback.raw_reason.get_or_insert(error_text);
     feedback
+}
+
+fn is_inconclusive_error(error: &verification::MumeiError, solver_result: Option<&str>) -> bool {
+    error.verdict() == Some(verification::VerdictKind::Inconclusive)
+        || error.solver_unknown_reason().is_some()
+        || solver_result.is_some_and(crate::commands::verify::is_solver_inconclusive)
+}
+
+pub(crate) fn report_matches_error(
+    report: &serde_json::Value,
+    error: &verification::MumeiError,
+    solver_result: &str,
+) -> bool {
+    report["failure_type"] != verification::FAILURE_POSTCONDITION_VIOLATED
+        || !is_inconclusive_error(error, Some(solver_result))
 }
 
 pub(crate) fn summary_outcome_class(feedbacks: &[StructuredFeedback]) -> OutcomeClass {
@@ -102,7 +122,20 @@ pub(crate) fn summary_outcome_class(feedbacks: &[StructuredFeedback]) -> Outcome
     }
 }
 
-pub(crate) fn infer_failure_type_from_error_text(error_text: &str) -> Option<&'static str> {
+pub(crate) fn infer_failure_type_from_error(
+    error: &verification::MumeiError,
+    error_text: &str,
+) -> Option<&'static str> {
+    if is_inconclusive_error(
+        error,
+        verification::z3_result_from_error_message(error_text),
+    ) {
+        return None;
+    }
+    infer_failure_type_from_error_text(error_text)
+}
+
+fn infer_failure_type_from_error_text(error_text: &str) -> Option<&'static str> {
     let lower = error_text.to_lowercase();
     if lower.contains("termination measure") {
         Some(verification::FAILURE_TERMINATION_MEASURE_VIOLATED)
@@ -502,8 +535,8 @@ pub(crate) fn resolve_budget_policy_fingerprint(cli_value: Option<String>) -> Op
 #[cfg(test)]
 mod tests {
     use super::{
-        counterexample_model_from_error, infer_failure_type_from_error_text,
-        reconstruction_loss_from_error, verification,
+        counterexample_model_from_error, infer_failure_type_from_error,
+        infer_failure_type_from_error_text, reconstruction_loss_from_error, verification,
     };
     use verification::MumeiError;
 
@@ -540,6 +573,31 @@ mod tests {
         assert_eq!(
             infer_failure_type_from_error_text("effect is not declared"),
             Some(verification::FAILURE_EFFECT_NOT_ALLOWED)
+        );
+    }
+
+    #[test]
+    fn postcondition_wording_does_not_infer_a_violation_for_inconclusive_errors() {
+        let message = "Could not decide the ensures clause.";
+        let error =
+            MumeiError::verification(message).with_verdict(verification::VerdictKind::Inconclusive);
+        assert_eq!(infer_failure_type_from_error(&error, message), None);
+
+        for message in [
+            "Z3 returned unknown while checking the postcondition.",
+            "Z3 nlsat timeout while checking the postcondition.",
+            "Spurious counterexample: model does not violate ensures under Mumei semantics.",
+        ] {
+            let error = MumeiError::verification(message);
+            assert_eq!(infer_failure_type_from_error(&error, message), None);
+        }
+
+        let message = "Postcondition (ensures) is not satisfied.";
+        let error =
+            MumeiError::verification(message).with_verdict(verification::VerdictKind::Rejected);
+        assert_eq!(
+            infer_failure_type_from_error(&error, message),
+            Some(verification::FAILURE_POSTCONDITION_VIOLATED)
         );
     }
 

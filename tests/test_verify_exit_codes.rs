@@ -871,6 +871,22 @@ fn json_run_status_matches_exit_code_in_both_atom_orders() {
                     "{name}/{other}"
                 );
             }
+            if *name == "timeout" || *other == "timeout" {
+                let unknown_diagnostic = payload["diagnostics"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|entry| {
+                        entry["tags"]
+                            .as_array()
+                            .is_some_and(|tags| tags.iter().any(|tag| tag == "z3_unknown"))
+                    })
+                    .expect("solver-unknown diagnostic");
+                assert!(
+                    unknown_diagnostic.get("failure_type").is_none(),
+                    "{name}/{other}"
+                );
+            }
             if *exit == EXIT_INCONCLUSIVE && *other == "refuted" {
                 let report: serde_json::Value =
                     serde_json::from_slice(&std::fs::read(case.join("report.json")).unwrap())

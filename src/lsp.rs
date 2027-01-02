@@ -15,7 +15,9 @@
 //! - `shutdown` / `exit`
 use crate::agent;
 use crate::commands::verify_human;
-use crate::feedback::{infer_failure_type_from_error_text, structured_feedback_for_error};
+use crate::feedback::{
+    infer_failure_type_from_error, report_matches_error, structured_feedback_for_error,
+};
 use mumei_core::parser;
 use mumei_core::parser::{lexer::Lexer, token::Token};
 use mumei_core::proof_cert;
@@ -1120,9 +1122,9 @@ fn lsp_failure_feedback(
     z3_result: &str,
 ) -> StructuredFeedback {
     let mut feedback = structured_feedback_for_error(
-        report,
+        report.filter(|report| report_matches_error(report, error, z3_result)),
         &atom.span,
-        infer_failure_type_from_error_text(&error.to_detail().message),
+        infer_failure_type_from_error(error, &error.to_detail().message),
         error,
     );
     let outcome = match z3_result {
@@ -1151,6 +1153,11 @@ fn lsp_failure_feedback(
     };
     if outcome != feedback.outcome_class {
         feedback.set_outcome_class(outcome);
+    }
+    if feedback.error_type.is_none() && crate::commands::verify::is_solver_inconclusive(z3_result) {
+        if let Some(triage) = &feedback.failure_triage {
+            feedback.feedback_instruction = triage.guidance.join(" ");
+        }
     }
     feedback
 }
@@ -1188,7 +1195,9 @@ fn record_lsp_atom(
     };
     if let Err(error) = result {
         let (z3_result, escalation) = classify_lsp_failure(atom, module_env, &error);
-        let mut report = report.filter(|report| report["atom"] == atom.name);
+        let mut report = report.filter(|report| {
+            report["atom"] == atom.name && report_matches_error(report, &error, &z3_result)
+        });
         let mut feedback = lsp_failure_feedback(atom, &error, report.as_ref(), &z3_result);
         verification.status = match feedback.outcome_class {
             OutcomeClass::Passed => "verification error",
@@ -2467,6 +2476,8 @@ mod tests {
             });
             let feedback = lsp_failure_feedback(&atom, &error, Some(&report), solver_result);
             assert_eq!(feedback.outcome_class, outcome);
+            assert_eq!(feedback.error_type, None);
+            assert!(!feedback.feedback_instruction.contains("ensures"));
             assert!(feedback
                 .failure_triage
                 .unwrap()

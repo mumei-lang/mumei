@@ -651,6 +651,8 @@ fn unknown_output_is_neither_success_nor_counterexample() {
         !stdout.contains("counterexample inputs for 'fermat3'"),
         "{stdout}"
     );
+    assert!(!stdout.contains("violated clause:"), "{stdout}");
+    assert!(!stdout.contains("repair candidates:"), "{stdout}");
     assert!(
         stderr.contains("including 1 solver-inconclusive, not counterexample evidence"),
         "{stderr}"
@@ -880,6 +882,7 @@ fn machine_solver_unknown_is_inconclusive_without_counterexample_evidence() {
     );
     let diagnostic = &payload["diagnostics"][0];
     assert_eq!(diagnostic["atom"], "fermat3");
+    assert!(diagnostic.get("failure_type").is_none(), "{diagnostic}");
     assert!(diagnostic["tags"]
         .as_array()
         .expect("diagnostic tags")
@@ -887,11 +890,59 @@ fn machine_solver_unknown_is_inconclusive_without_counterexample_evidence() {
         .any(|tag| tag == "z3_unknown"));
     let feedback = &payload["structured_feedback"][0];
     assert_eq!(feedback["outcome_class"], payload["outcome_class"]);
+    assert_eq!(feedback["error_type"], serde_json::Value::Null);
+    assert_eq!(
+        feedback["failure_triage"]["category"],
+        "solver_inconclusive"
+    );
+    assert_eq!(
+        feedback["feedback_instruction"],
+        feedback["failure_triage"]["guidance"][0]
+    );
     assert!(payload.get("counterexample").is_none(), "{stdout}");
     assert_eq!(
         feedback.get("reconstruction_loss"),
         Some(&serde_json::Value::Null)
     );
+}
+
+#[test]
+fn mixed_ensures_reports_follow_the_selected_verdict() {
+    let clause = "x * x * x + y * y * y != z * z * z";
+    for (ensures, expected_exit) in [
+        (format!("{clause} && result > 0"), 3),
+        (format!("result > 0 && {clause}"), 1),
+    ] {
+        let dir = temp_case("mixed-ensures");
+        let source = UNKNOWN_SOURCE.replace(clause, &ensures);
+        let output = run_verify(dir.path(), &source, &["--json", "--solver-timeout", "50"]);
+        let stdout = stdout(&output);
+        let payload: serde_json::Value = serde_json::from_str(&stdout).expect("one JSON document");
+        assert_eq!(output.status.code(), Some(expected_exit), "{stdout}");
+        assert_eq!(payload["exit_code"], expected_exit);
+        let diagnostic = &payload["diagnostics"][0];
+        let report = dir.path().join("report.json");
+        if expected_exit == 3 {
+            assert_eq!(payload["status"], "inconclusive");
+            assert!(diagnostic.get("failure_type").is_none(), "{diagnostic}");
+            assert!(payload.get("counterexample").is_none(), "{stdout}");
+            assert!(!stdout.contains("postcondition_violated"), "{stdout}");
+            assert!(
+                !report.exists(),
+                "must not publish a refutation report for this outcome"
+            );
+        } else {
+            assert_eq!(payload["status"], "failed");
+            assert_eq!(diagnostic["failure_type"], "postcondition_violated");
+            assert!(payload["counterexample"].is_object(), "{stdout}");
+            let report: serde_json::Value =
+                serde_json::from_slice(&fs::read(report).expect("read refutation report"))
+                    .expect("parse refutation report");
+            assert_eq!(report["outcome_class"], "refuted");
+            assert_eq!(report["failure_type"], "postcondition_violated");
+            assert_eq!(report["failed_clause"], "result > 0");
+        }
+    }
 }
 
 #[test]
