@@ -13,12 +13,14 @@
 
 ```sh
 gh release download v0.7.8 --repo mumei-lang/mumei \
-  -p 'mumei-x86_64-unknown-linux-gnu.tar.gz' -p 'SHA256SUMS.txt' -D /tmp/mumei-v078-release
-cd /tmp/mumei-v078-release
-awk '$2 == "mumei-x86_64-unknown-linux-gnu.tar.gz" { print }' SHA256SUMS.txt | sha256sum --check --strict
-tar -xzf mumei-x86_64-unknown-linux-gnu.tar.gz
-sha256sum ./mumei
-./mumei --version
+  -p 'mumei-x86_64-unknown-linux-gnu.tar.gz' -p 'SHA256SUMS.txt' -D /tmp/mumei-v078-release &&
+(
+  cd /tmp/mumei-v078-release &&
+  awk '$2 == "mumei-x86_64-unknown-linux-gnu.tar.gz" { print }' SHA256SUMS.txt | sha256sum --check --strict &&
+  tar -xzf mumei-x86_64-unknown-linux-gnu.tar.gz &&
+  sha256sum ./mumei &&
+  ./mumei --version
+)
 ```
 
 - アーカイブの SHA-256 は `3a2afec83a4e219717018b62334b2de875b0135527697f8487baedb63e1c29c2`（照合結果: `OK`）、展開した実行ファイルは `a6663eaa4bdb373555334ecafc75bd5adaad0354cb5fe458dcd443dc422e1a5f`。ただし `./mumei --version` は `GLIBC_2.36`、`GLIBC_2.38` と弱参照の `GLIBC_2.39` が見つからず、終了コード 1。**以降は公式配布物の実測ではない。**
@@ -35,11 +37,25 @@ run z3 --version
 run "$BIN" --version
 ```
 
-`z3 --version` は `Z3 version 4.14.1 - 64 bit`。一方、環境を初期化するとこのバイナリがリンクする Z3 は **4.8.12**（JSON の `z3_version: "4.8.12.0"`）。対照として `run env LD_LIBRARY_PATH=/opt/z3-4.14.1/lib "$BIN" ...` を別の新規ディレクトリ群で実行し、JSON が `"4.14.1.0"` になることも確認した。
+`z3 --version` は `Z3 version 4.14.1 - 64 bit`。一方、環境を初期化するとこのバイナリがリンクする Z3 は **4.8.12**（JSON の `z3_version: "4.8.12.0"`）。対照では別の新規ディレクトリ群を用い、子プロセスの環境に `LD_LIBRARY_PATH=/opt/z3-4.14.1/lib` だけを追加した。上記の関数では `run env LD_LIBRARY_PATH=/opt/z3-4.14.1/lib "$BIN" …` に相当し、JSON は `"4.14.1.0"` になった。以下の一時パスは再現手順用で、元の採取ディレクトリは削除済み。
 
 ## 1. 初回検証
 
-空の作業ディレクトリで `run "$BIN" init` と `run "$BIN" init sample`、生成先の `sample/` で `run "$BIN" verify` と `run "$BIN" verify src/main.mm` を順に実行した。
+次の順に実行した。引数なしの 2 回は、使い方エラーを観測するための呼び出しで、通常の導線には含まれない。
+
+```sh
+(
+  mkdir "$ROOT/golden" && cd "$ROOT/golden" || exit 1
+  rc=0
+  run "$BIN" init || rc=$?
+  [ "$rc" -eq 2 ] || exit 1
+  run "$BIN" init sample && cd sample || exit 1
+  rc=0
+  run "$BIN" verify || rc=$?
+  [ "$rc" -eq 2 ] || exit 1
+  run "$BIN" verify src/main.mm
+)
+```
 
 | 引数 | 終了 | 壁時計 (ms) | stdout (B) | stderr (B) |
 | --- | ---: | ---: | ---: | ---: |
@@ -60,7 +76,9 @@ env -i HOME="$BASE_HOME" PATH="$Z3BIN:/usr/bin:/bin" LANG=C.UTF-8 LC_ALL=C.UTF-8
   python3 scripts/measure_ux_baseline.py --mumei-bin "$BIN" --output-dir /tmp/mumei-ux-baseline-out
 ```
 
-`init sample` は 11.574 ms、`verify src/main.mm` は 267.531 ms。それぞれの終了コード（0、0）と stdout/stderr サイズ（344/0 B、1056/170 B）が一致した。スクリプトが記録した全 13 呼び出しで内部メトリクス・Rust デバッグ表現は 0 件。[前回の v0.7.7 ローカル測定](2026-12-27-ux-baseline.md)では生成直後の検証は終了 4 だった。
+`init sample` は 11.574 ms、`verify src/main.mm` は 267.531 ms。それぞれの終了コード（0、0）と stdout/stderr サイズ（344/0 B、1056/170 B）が一致した。採取スクリプト側はパスの置換などでサニタイズした後のバイト数、上表は加工前のバイト数。スクリプトが記録した全 13 呼び出しで内部メトリクス・Rust デバッグ表現は 0 件。[前回の v0.7.7 ローカル測定](2026-12-27-ux-baseline.md)では生成直後の検証は終了 4 だった。
+
+ソースにも同じ導線を確認する統合テスト [`init_template_verifies_successfully`](../../tests/verify_output_hygiene_cli.rs) があり、[Core CI](../../.github/workflows/core-tests.yml) の `--test '*'` レーンの対象。この計測で実行したのはローカルバイナリであり、その CI や公式配布物の実行結果ではない。
 
 ## 2. 反例 → 本体修正 → 再検証
 
@@ -103,7 +121,7 @@ stderr は `input.mm:1:1` の atom 宣言を指し、`Verification Error: Postco
 
 ## 3. 人間向け出力と JSON の比較
 
-同一入力でもキャッシュ再利用が起きないよう、ケース・形式ごとに新規ディレクトリを用意した。`input.mm` の出典は [tests/verify_human_renderer_cli.rs](../../tests/verify_human_renderer_cli.rs) の下表の定数（Rust の raw string の中身）。反例は上記の `n + 0` 版。各ディレクトリで `run "$BIN" verify input.mm` または `run "$BIN" verify input.mm --json` を実行した。`UNKNOWN_SOURCE` だけは双方とも `input.mm` の直後に `--solver-timeout 50` を付けた。
+同一入力でもキャッシュ再利用が起きないよう、ケース・形式ごとに新規ディレクトリを用意した。`input.mm` の出典は [tests/verify_human_renderer_cli.rs](../../tests/verify_human_renderer_cli.rs) の下表の定数（Rust の raw string の中身）。反例は上記の `n + 0` 版。各ディレクトリで `run "$BIN" verify input.mm` または `run "$BIN" verify input.mm --json` を実行した。`UNKNOWN_SOURCE` だけは双方とも `input.mm` の直後に `--solver-timeout 50` を付けた。50 ms はソルバーに渡すタイムアウト設定で、再試行なども含む CLI 全体の壁時計時間の上限ではない。
 
 | ケース／文字列定数 | 人間／JSON 終了 | 壁時計 人間／JSON (ms) | 人間 stdout/stderr (B) | JSON stdout/stderr (B) |
 | --- | ---: | ---: | ---: | ---: |
@@ -118,7 +136,7 @@ stderr は `input.mm:1:1` の atom 宣言を指し、`Verification Error: Postco
 | --- | --- | --- |
 | 検証成功 | 範囲付き `verified` と `not established`。 | `status: success`、`outcome_class: passed`、`ensures_outcomes[].outcome: proved`。契約結果は一致。JSON の `Verified safe.` だけでは範囲を読み取れない。 |
 | 反例 | `refuted`、`result > n`、`n = 0`、`exact`。 | `failed / refuted`、`failed_clause: "result > n"`、`counterexample: {"n":"0"}`、`counterexample_fidelity: exact`。主要な証拠は一致。 |
-| ソルバー未確定 | `unsupported/unverifiable` と ``solver result `unknown` is not a counterexample``。 | `inconclusive / unsupported_fragment`、理由 `(incomplete (theory arithmetic))`、診断タグ `z3_unknown`、`verified: 0`、反例なし。成功には昇格しないが、内側の `failure_type: postcondition_violated` と修正助言は反例があるかのように読める。 |
+| ソルバー未確定 | `unsupported/unverifiable` と ``solver result `unknown` is not a counterexample``。stderr の集計は `1 failed` に含めるが、反例ではないと注記する。 | `inconclusive / unsupported_fragment`、理由 `(incomplete (theory arithmetic))`、診断タグ `z3_unknown`、`verified: 0`、`failed: 1`、反例なし。成功には昇格しないが、内側の `failure_type: postcondition_violated` と修正助言は反例があるかのように読める。 |
 | 仮定付き | ``requires `x > 0` is a body assumption and not a caller obligation``。 | `success / passed` と `result > 0: proved`。事後条件の結果は一致するが、stdout の JSON には `requires assume` の境界がなく、`diagnostics: []`、`warnings: []`。 |
 | 未対応 | `unverifiable`、`1 skipped clause(s)`。未対応のべき乗節は stderr に出る。 | `unverifiable / unsupported_fragment`、`partial: true`。`result == x ** y` は `skipped`、`result == x` は `proved`。atom 全体を成功には昇格しない。人間向け出力はスキップを隠さないが、成功した部分節は個別表示しない。 |
 | 信頼に使えない宣言 | atom は `unverified`。呼出側の信頼根拠にならないと表示するが、総括は `1 item(s) verified`。 | `success / passed`、`result == x: proved`。JSON stdout に `unverified` 宣言の境界はなく、警告は stderr のみ。契約をチェックした事実と呼出側の信頼可否は別であり、JSON の成功を後者への昇格と解釈してはいけない。 |
@@ -127,13 +145,13 @@ stderr は `input.mm:1:1` の atom 宣言を指し、`Verification Error: Postco
 
 ### `mumei.assurance-rendering/v1` は別の検証対象
 
-`verify --json` は Core の実行結果であり、[投影契約](../ASSURANCE_RENDERING.md)の成果物ではない。v0.7.8 の `verify --help` にこの投影を出力するフラグはなく、実行時に正典 `mumei.assurance-matrix/v1` の行を投影した結果との直接比較はできない。例えば Core の `passed` / `refuted` は、投影元の正典行の `deductively_established` / `inconsistent` を置き換える語ではない。`requires assume` や `unverified` も正典の行状態 `unchecked` と同一視しない。
+`verify --json` は Core の実行結果であり、[投影契約](../ASSURANCE_RENDERING.md)の成果物ではない。計測したローカルバイナリの `verify --help` にこの投影を出力するフラグはなく、実行時に正典 `mumei.assurance-matrix/v1` の行を投影した結果との直接比較はできない。例えば Core の `passed` / `refuted` は、投影元の正典行の `deductively_established` / `inconsistent` を置き換える語ではない。`requires assume` や `unverified` も正典の行状態 `unchecked` と同一視しない。
 
 リポジトリ直下で `python3 -m pytest tests/test_assurance_rendering_schema.py -v` を実行: **26 passed in 0.33s**。machine / practitioner / adopter の正例、`unknown`・`unsupported`・`stale`・`unchecked` の昇格や状態別件数の欠落・不一致を拒否する負例を確認した。これは契約とフィクスチャの検証であり、実 CLI によるこれらの全状態の投影保証ではない。`stale` および正典上の `unchecked` の実 CLI 出力は未測定。
 
 ## 4. 読みやすさと推奨
 
-初回利用者は生成後の案内だけで検証を実行でき、成功時に「どの契約をどの意味論で確認したか」「実行時やホスト言語との同値性は確認していない」を読み分けられる。反例も式と入力値を一箇所で確認できる。レビュー時に判断を誤りやすいのは、限定付きの成功が緑の総括や JSON の `success` だけで伝わる場合と、未確定が内側の診断で契約違反と読める場合だった。
+初回利用者向けの案内には次の検証コマンドがあり、成功時は atom 名、ソルバーの意味論、実行時挙動やホスト言語との同値性を確かめていない範囲が表示される。一方、成功した契約節の一覧は既定出力にはなく、各 atom の節を確認するにはソースも読む必要がある。反例では式と入力値が一箇所に出る。出力を読む立場からは、限定付きの成功を緑の総括や JSON の `success` だけで判断することと、未確定を内側の診断に従って契約違反と読むことが主なリスクと評価した。以下は誤読を防ぐ優先順の提案であり、利用者調査による順位ではない。
 
 1. **契約の証明と信頼可否を分ける。** 総括では通常の証明件数と仮定／宣言上の未検証件数を分ける。既存 JSON のキーや値を変えず、仮定・呼出側での扱いをバージョン付きの証拠として明示する。
 2. **未確定と実際の反例に異なる助言を出す。** ソルバー未確定では内側の診断も予算・断片・再試行を案内する。反例では違反節そのものの位置と評価値を人間向けに出し、再現成果物があるときだけその場所を案内する。
